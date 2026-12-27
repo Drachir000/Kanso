@@ -2,14 +2,24 @@ import { getAdapters } from '@/adapters';
 import { clampFraction, clampPercent, readStatusFor } from '@/core/reading-progress';
 import type { Progress } from '@/core/types';
 
-export interface ProgressUpdate {
-  locationCfi: string;
-  chapterIndex: number;
-  /** Position within the chapter, 0..1. */
+interface PositionInBook {
+  /** Position within the chapter, or within the page of a comic, 0..1. */
   scrollFraction: number;
   /** Position within the book, 0..100. */
   percent: number;
 }
+
+export interface EbookProgress extends PositionInBook {
+  locationCfi: string;
+  chapterIndex: number;
+}
+
+export interface ComicProgress extends PositionInBook {
+  /** Counted from 0. */
+  pageIndex: number;
+}
+
+export type ProgressUpdate = EbookProgress | ComicProgress;
 
 interface ProgressRow {
   book_id: string;
@@ -60,20 +70,28 @@ export async function saveProgress(bookId: string, update: ProgressUpdate): Prom
   const { database } = getAdapters();
   const now = Date.now();
   const percent = clampPercent(update.percent);
+  const { locationCfi, chapterIndex, pageIndex } = {
+    locationCfi: null,
+    chapterIndex: 0,
+    pageIndex: 0,
+    ...update,
+  };
   await Promise.all([
     database.execute(
-      `INSERT INTO progress (book_id, location_cfi, chapter_index, scroll_fraction, percent, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO progress (book_id, location_cfi, chapter_index, page_index, scroll_fraction, percent, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (book_id) DO UPDATE SET
          location_cfi = excluded.location_cfi,
          chapter_index = excluded.chapter_index,
+         page_index = excluded.page_index,
          scroll_fraction = excluded.scroll_fraction,
          percent = excluded.percent,
          updated_at = excluded.updated_at`,
       [
         bookId,
-        update.locationCfi,
-        update.chapterIndex,
+        locationCfi,
+        chapterIndex,
+        pageIndex,
         clampFraction(update.scrollFraction),
         percent,
         now,

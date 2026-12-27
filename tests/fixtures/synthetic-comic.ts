@@ -84,3 +84,61 @@ export const comicFilesWithInfo = (info: ComicInfoFields | null = LANTERN_INFO):
 /** A comic with nested chapters, metadata and junk. Give it any file name, such as `x.cbr`. */
 export const createCbz = (info: ComicInfoFields | null = LANTERN_INFO): Uint8Array =>
   createZip([...JUNK, ...comicFilesWithInfo(info).map(({ path, data }) => ({ name: path, data }))]);
+
+/*
+ * A longer comic for the viewer. No two pages have the same width, so it tells which one is shown.
+ */
+
+const NORMAL_PAGE = { width: 600, height: 900 };
+/** A drawing across two pages. */
+export const WIDE_PAGE = 5;
+/** Too large for graphics chips, so the viewer shows a smaller copy. */
+export const OVERSIZED_PAGE = 8;
+
+/** Counts pages from 0, like the viewer. */
+export const READER_PAGES = Array.from({ length: 12 }, (_, index) => {
+  if (index === WIDE_PAGE) return { width: 1600, height: 900 };
+  if (index === OVERSIZED_PAGE) return { width: 2900, height: 4200 };
+  return { width: NORMAL_PAGE.width + index, height: NORMAL_PAGE.height };
+});
+
+/** As many bars as the number of the page. */
+function drawReaderPage(index: number): Uint8Array {
+  const { width, height } = READER_PAGES[index] ?? NORMAL_PAGE;
+  const bars = index + 1;
+  return createPng(
+    width,
+    height,
+    (_, y) =>
+      Math.floor((y * bars * 2) / height) % 2 ? [40 + index * 15, 90, 160] : [250, 245, 235],
+    // Saving the image again would lose this, and with it change the hash.
+    `Scan of page ${index + 1}`,
+  );
+}
+
+let drawn: Uint8Array[] | undefined;
+/** Drawing takes a moment, so all tests of a file share the pages. */
+export const readerPages = (): Uint8Array[] =>
+  (drawn ??= READER_PAGES.map((_, index) => drawReaderPage(index)));
+
+export const createReaderCbz = (info: ComicInfoFields): Uint8Array =>
+  createZip([
+    ...readerPages().map((data, index) => ({ name: `page ${index + 1}.png`, data, stored: true })),
+    { name: 'ComicInfo.xml', data: createComicInfo(info) },
+  ]);
+
+/** Too long for graphics chips. The colour says how far down a point is. */
+export const STRIP = { width: 400, height: 9000 };
+export const stripColorAt = (y: number): [number, number, number] => [
+  Math.floor((y / STRIP.height) * 250),
+  80,
+  200,
+];
+
+export const createStripCbz = (info: ComicInfoFields): Uint8Array =>
+  createZip([
+    { name: '1.png', data: comicPage(1) },
+    { name: '2.png', data: createPng(STRIP.width, STRIP.height, (_, y) => stripColorAt(y)) },
+    { name: '3.png', data: comicPage(3) },
+    { name: 'ComicInfo.xml', data: createComicInfo(info) },
+  ]);

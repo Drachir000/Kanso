@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-/** Two to four options side by side, of which exactly one is active. */
+/** Two to five options side by side, of which exactly one is active. The first of five stands alone. */
 export function ChoiceGroup<T extends string>(props: {
   label: string;
   options: readonly { value: T; label: string }[];
@@ -11,7 +11,11 @@ export function ChoiceGroup<T extends string>(props: {
   disabled?: boolean;
 }) {
   const id = useId();
-  const columns = props.options.length === 3 ? 'grid-cols-3' : 'grid-cols-2';
+  const { length } = props.options;
+  const columns =
+    length === 3
+      ? 'grid-cols-3'
+      : `grid-cols-2 ${length === 5 ? '[&>:first-child]:col-span-2' : ''}`;
 
   return (
     <fieldset

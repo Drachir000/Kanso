@@ -1,4 +1,10 @@
 import { create } from 'zustand';
+import {
+  COMIC_PRESET_KEY,
+  DEFAULT_COMIC_PRESET,
+  type ComicPreset,
+  type ComicReadingMode,
+} from '@/core/comic-settings';
 import type { CustomFont } from '@/core/fonts';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@/core/types';
 import {
@@ -25,6 +31,12 @@ interface SettingsState extends AppSettings {
   changePreset: (profile: TextProfile, changes: Partial<TypographyPreset>) => Promise<void>;
   adjustPreset: (profile: TextProfile, changes: Partial<TypographyPreset>) => void;
   resetPreset: (profile: TextProfile) => Promise<void>;
+  /** Applies to all comics. */
+  changeComicPreset: (changes: Partial<ComicPreset>) => Promise<void>;
+  /** Resets everything about the pages. How comics are read by default stays. */
+  resetComicLayout: () => Promise<void>;
+  /** Applies to one comic. Null means that it is detected again. */
+  setComicMode: (bookId: string, mode: ComicReadingMode | null) => Promise<void>;
   /** Must be called from a user gesture, because it opens the file picker. */
   importFont: () => Promise<FontImportResult>;
   deleteFont: (font: CustomFont) => Promise<void>;
@@ -93,6 +105,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => {
     },
 
     resetPreset: (profile) => get().change(presetKey(profile), DEFAULT_PRESETS[profile]),
+
+    changeComicPreset: (changes) =>
+      get().change(COMIC_PRESET_KEY, { ...get()[COMIC_PRESET_KEY], ...changes }),
+
+    resetComicLayout: () => {
+      const { readingMode } = get()[COMIC_PRESET_KEY];
+      return get().change(COMIC_PRESET_KEY, { ...DEFAULT_COMIC_PRESET, readingMode });
+    },
+
+    setComicMode: async (bookId, mode) => {
+      const { [bookId]: current, ...others } = get().comicReadingModes;
+      if ((current ?? null) === mode) return;
+      await get().change('comicReadingModes', mode ? { ...others, [bookId]: mode } : others);
+    },
 
     importFont: async () => {
       const result = await importFont(get().customFonts);

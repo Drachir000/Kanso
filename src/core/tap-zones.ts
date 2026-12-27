@@ -1,3 +1,5 @@
+import type { ComicReadingMode } from './comic-settings';
+import type { Point, Size } from './lightbox-transform';
 import { stepTowards, type PageDirection } from './reading-mode';
 import type { ReadingFlow } from './types';
 
@@ -12,7 +14,8 @@ export type TapAction =
   /** Almost a screen up or down. There are no pages to turn while scrolling. */
   | 'scroll-back'
   | 'scroll-forward'
-  | 'toggle-hud';
+  | 'toggle-hud'
+  | 'none';
 
 export interface TapZoneConfig {
   /** Share of the width that each side zone covers, from 0 to 0.5. */
@@ -56,4 +59,32 @@ export function resolveTapAction(
   config: TapZoneConfig = DEFAULT_TAP_ZONES,
 ): TapAction {
   return config.actions[tapZoneAt(x, width, config.sideFraction)];
+}
+
+/** Bands from top to bottom, for comics whose pages follow each other downwards. */
+const VERTICAL_ACTIONS = {
+  top: 'previous-page',
+  center: 'toggle-hud',
+  bottom: 'next-page',
+} as const satisfies Record<string, TapAction>;
+
+/** `point` is relative to the top left corner of the reading area. */
+export function resolveComicTap(
+  { x, y }: Point,
+  { width, height }: Size,
+  mode: ComicReadingMode,
+): TapAction {
+  switch (mode) {
+    case 'manga-rtl':
+      return resolveTapAction(x, width, tapZonesFor('paginated', 'rtl'));
+    case 'comic-ltr':
+      return resolveTapAction(x, width, tapZonesFor('paginated', 'ltr'));
+    case 'vertical-paginated': {
+      const band = tapZoneAt(y, height, SIDE_FRACTION);
+      return VERTICAL_ACTIONS[band === 'left' ? 'top' : band === 'right' ? 'bottom' : 'center'];
+    }
+    case 'webtoon':
+      // Nothing to turn. Taps next to the center are often only meant to stop the scrolling.
+      return tapZoneAt(x, width, SIDE_FRACTION) === 'center' ? 'toggle-hud' : 'none';
+  }
 }

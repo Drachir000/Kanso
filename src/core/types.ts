@@ -1,3 +1,9 @@
+import {
+  DEFAULT_COMIC_PRESET,
+  type COMIC_PRESET_KEY,
+  type ComicPreset,
+  type ComicReadingModes,
+} from './comic-settings';
 import type { CustomFont } from './fonts';
 import { DEFAULT_CUSTOM_THEME, type ThemeColors, type ThemeId } from './themes';
 import { DEFAULT_PRESETS, type PresetKey, type TypographyPreset } from './typography';
@@ -184,6 +190,8 @@ export interface AppSettings extends Record<PresetKey, TypographyPreset> {
   /** Books with vertical text remember their own flow, because scrolling turns their lines. */
   verticalReadingFlow: ReadingFlow;
   furigana: FuriganaMode;
+  [COMIC_PRESET_KEY]: ComicPreset;
+  comicReadingModes: ComicReadingModes;
 }
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
@@ -196,4 +204,6 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   readingFlow: 'paginated',
   verticalReadingFlow: 'paginated',
   furigana: 'show',
+  'preset:comic': DEFAULT_COMIC_PRESET,
+  comicReadingModes: {},
 };

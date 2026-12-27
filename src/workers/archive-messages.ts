@@ -22,6 +22,12 @@ export interface ComicPageEntry {
   mimeType: string;
   /** The usual file extension of this type, without a dot. */
   format: string;
+  /**
+   * In pixels, as noted at the start of the image. Null if it is not there. A photo that is meant
+   * to be shown rotated still has the size from before.
+   */
+  width: number | null;
+  height: number | null;
 }
 
 /** The answer to `openArchive`. */

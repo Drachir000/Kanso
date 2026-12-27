@@ -9,6 +9,7 @@ import {
 } from '@/services/library-service';
 import { saveSetting } from '@/services/settings-service';
 import { describeImport } from './import-message';
+import { useSettingsStore } from './settings-store';
 import { useUiStore } from './ui-store';
 
 interface LibraryState {
@@ -62,6 +63,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   removeBook: async (book) => {
     try {
       await deleteBook(book.id);
+      await useSettingsStore.getState().setComicMode(book.id, null);
       notify(`Removed “${book.title}”.`);
     } catch (error) {
       console.error('Could not remove the book', error);

@@ -99,6 +99,11 @@ Kanso/
 │   │   ├── lightbox-transform.ts    # Zoom around a point, pan limits, dismiss thresholds
 │   │   ├── natural-sort.ts          # Natural numeric page & volume comparator
 │   │   ├── comic-info.ts            # ComicInfo.xml parser & image filter rules
+│   │   ├── image-size.ts            # Image width & height from header bytes
+│   │   ├── comic-settings.ts        # Comic reading modes, preset:comic schema & defaults
+│   │   ├── comic-layout.ts          # Slots, 2-up pairing, wide pages, position & step math
+│   │   ├── preload-window.ts        # Which comic pages stay in memory
+│   │   ├── display-copy.ts          # Display copies above 4096 px, long strips as columns
 │   │   ├── zip-directory.ts         # ZIP central directory reader (incl. ZIP64)
 │   │   ├── archive-headers.ts       # RAR4/RAR5/7z: complete, solid, encrypted?
 │   │   ├── archive-path.ts          # Entry name decoding & path normalization
@@ -123,6 +128,7 @@ Kanso/
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
 │   │   ├── index.ts                 # Runtime adapter registry / singleton factory
 │   │   ├── chunked-write.ts         # Large files over the Capacitor bridge, 3 MB at a time
+│   │   ├── read-response.ts         # Large files into one buffer of known size
 │   │   ├── filesystem/
 │   │   │   ├── types.ts             # FileSystemAdapter interface
 │   │   │   ├── android-fs.ts        # Capacitor + KansoNativePlugin (All Files / SAF)
@@ -144,9 +150,10 @@ Kanso/
 │   │   ├── kuromoji.worker.ts       # kuromoji-es morphological tokenizer
 │   │   └── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
 │   ├── engines/                     # LAYER 3: Rendering Engines
+│   │   ├── pinch.ts                 # Two-finger spread, shared by both readers
 │   │   ├── epub/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
-│   │   │   ├── section-gestures.ts  # Tap, swipe & pinch detection inside chapter documents
+│   │   │   ├── section-gestures.ts  # Tap & swipe detection inside chapter documents
 │   │   │   ├── book-metadata.ts     # Title, author, language & cover without rendering
 │   │   │   ├── style-injector.ts    # Placement of styles & margins, @font-face per chapter
 │   │   │   ├── seamless-scroll.ts   # Chapter-stitching controller for continuous scroll
@@ -179,7 +186,8 @@ Kanso/
 │   │   └── backup-service.ts        # Full JSON export/import & merge
 │   ├── store/                       # LAYER 4: Zustand State Stores
 │   │   ├── library-store.ts
-│   │   ├── reader-store.ts
+│   │   ├── reader-store.ts          # The open ebook
+│   │   ├── comic-store.ts           # The open comic
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -191,7 +199,8 @@ Kanso/
 │   └── components/                  # LAYER 4: UI Components
 │       ├── common/                  # BottomNav, Toast, Modal, SafeAreaFrame
 │       ├── library/                 # BookCard, BookGrid, SeriesView, ShelfManager
-│       ├── reader/                  # EpubViewport, ComicViewport, ReaderHud, SettingsSheet
+│       ├── reader/                  # EbookReader, ComicReader, EpubViewport, ComicViewport,
+│       │                            # ComicScroller, ReaderHud, SettingsSheet
 │       │                            # (tabs in settings/),
 │       │                            # SelectionMenu, PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
@@ -226,7 +235,7 @@ Kanso/
 1. User opens a `.cbz`/`.cbr`/`.cb7` → `ComicArchive` reads the first 16 bytes and runs `detectArchiveType()` (`src/core/magic-bytes.ts`).
 2. ZIP archives route to `fflate` inside `archive.worker.ts`; RAR4/RAR5/7z route to `libarchive.js` WASM inside `archive.worker.ts`. RAR files that libarchive cannot read, such as solid RAR4, route to UnRAR WASM.
 3. Worker lists entries, extracts `ComicInfo.xml` if present, filters out non-image junk via entry extension + magic-byte validation on decode, flattens folders, and sorts via `naturalCompare()`.
-4. `ComicPreloader` requests pages `[i-1, i, i+1, i+2]` asynchronously. If an image exceeds safe WebView GPU dimensions (e.g., `> 4096px` on either edge on mobile), `ImageDecoder` creates a downscaled display bitmap for rendering while keeping raw bytes accessible on demand for lossless export. Evicted pages immediately call `URL.revokeObjectURL()`.
+4. `ComicPreloader` requests pages `[i-1, i, i+1, i+2]` asynchronously, one at a time (previous, current and next spread in 2-up). If an image exceeds safe WebView GPU dimensions (e.g., `> 4096px` on either edge on mobile), `ImageDecoder` creates a downscaled display bitmap for rendering (long strips are laid out in columns, so they keep their width) while keeping raw bytes accessible on demand for lossless export. Evicted pages immediately call `URL.revokeObjectURL()`.
 
 ### C. Spoiler-Free Series First-Mention Lookup
 1. When an EPUB is imported, `indexer.worker.ts` extracts plain text per spine section (preserving chapter index and character offsets) and batch-inserts rows into `book_text_fts` (`tokenize='trigram'`).

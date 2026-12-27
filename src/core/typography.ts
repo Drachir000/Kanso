@@ -3,8 +3,8 @@ import type { TextLayout } from './reading-mode';
 import type { BookFormat } from './types';
 
 /**
- * What a preset belongs to: a kind of book and the direction of its text. `comic` is reserved, so
- * comics can get their own preset under the same scheme of keys. It has no typography.
+ * What a preset belongs to: a kind of book and the direction of its text. Comics have no typography.
+ * Their preset is in `comic-settings.ts` and follows the same scheme of keys.
  */
 export const PRESET_PROFILES = ['epub:horizontal', 'epub:vertical-rl', 'comic'] as const;
 export type PresetProfile = (typeof PRESET_PROFILES)[number];

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTapAction, tapZoneAt, tapZonesFor, type TapZoneConfig } from '@/core/tap-zones';
+import { COMIC_READING_MODES } from '@/core/comic-settings';
+import {
+  resolveComicTap,
+  resolveTapAction,
+  tapZoneAt,
+  tapZonesFor,
+  type TapZoneConfig,
+} from '@/core/tap-zones';
 
 describe('tap zones', () => {
   describe.each([
@@ -44,5 +51,37 @@ describe('tap zones', () => {
   ] as const)('%s book, pages running %s', (flow, direction, expected) => {
     const zones = tapZonesFor(flow, direction);
     expect([10, 200, 390].map((x) => resolveTapAction(x, 400, zones))).toEqual(expected);
+  });
+});
+
+describe('tap zones of comics', () => {
+  const PHONE = { width: 400, height: 800 };
+  const left = { x: 10, y: 400 };
+  const right = { x: 390, y: 400 };
+  const top = { x: 200, y: 10 };
+  const bottom = { x: 200, y: 790 };
+
+  it.each([
+    ['manga-rtl', left, 'next-page'],
+    ['manga-rtl', right, 'previous-page'],
+    ['manga-rtl', top, 'toggle-hud'],
+    ['manga-rtl', bottom, 'toggle-hud'],
+    ['comic-ltr', left, 'previous-page'],
+    ['comic-ltr', right, 'next-page'],
+    ['comic-ltr', top, 'toggle-hud'],
+    ['vertical-paginated', top, 'previous-page'],
+    ['vertical-paginated', bottom, 'next-page'],
+    ['vertical-paginated', left, 'toggle-hud'],
+    ['vertical-paginated', right, 'toggle-hud'],
+    ['webtoon', left, 'none'],
+    ['webtoon', right, 'none'],
+    ['webtoon', top, 'toggle-hud'],
+    ['webtoon', bottom, 'toggle-hud'],
+  ] as const)('%s at %o: %s', (mode, point, action) => {
+    expect(resolveComicTap(point, PHONE, mode)).toBe(action);
+  });
+
+  it.each(COMIC_READING_MODES)('%s shows the controls after a tap in the middle', (mode) => {
+    expect(resolveComicTap({ x: 200, y: 400 }, PHONE, mode)).toBe('toggle-hud');
   });
 });

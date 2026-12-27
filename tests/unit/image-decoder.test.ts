@@ -98,6 +98,40 @@ describe('decodeForDisplay', () => {
     expect(urls.get(displayUrl)?.type).toBe('image/jpeg');
   });
 
+  describe('with a long strip', () => {
+    it('puts its pieces next to each other, if the caller can handle that', async () => {
+      const image = png(800, 18_000);
+      const { displayUrl, ...rest } = await decodeForDisplay(image, { allowColumns: true });
+
+      expect(rest).toMatchObject({
+        naturalWidth: 800,
+        naturalHeight: 18_000,
+        displayWidth: 4080,
+        displayHeight: 3616,
+        wasDownscaled: true,
+        columns: { columnCount: 5, columnWidth: 800, columnHeight: 3600 },
+      });
+      expect([...urls.keys()]).toEqual([displayUrl]);
+      // The last drawing of every piece is the one that counts: from where, and to where.
+      const pieces = drawImage.mock.calls
+        .filter((_, index) => index % 2 === 1)
+        .map(([, ...numbers]: unknown[]) => numbers);
+      expect(pieces).toEqual([
+        [0, 0, 800, 3608, 8, 8, 800, 3608],
+        [0, 3592, 800, 3616, 824, 0, 800, 3616],
+        [0, 7192, 800, 3616, 1640, 0, 800, 3616],
+        [0, 10_792, 800, 3616, 2456, 0, 800, 3616],
+        [0, 14_392, 800, 3608, 3272, 0, 800, 3608],
+      ]);
+    });
+
+    it('makes it smaller otherwise', async () => {
+      const shown = await decodeForDisplay(png(800, 18_000));
+      expect(shown).toMatchObject({ displayWidth: 182, displayHeight: 4096 });
+      expect(shown).not.toHaveProperty('columns');
+    });
+  });
+
   describe('when createImageBitmap refuses an image', () => {
     const decode = vi.fn<() => Promise<void>>();
 
@@ -119,6 +153,23 @@ describe('decodeForDisplay', () => {
       const { displayUrl, ...rest } = await decodeForDisplay(png(5000, 100));
       expect(rest).toMatchObject({ naturalWidth: 5000, displayWidth: 4096, wasDownscaled: true });
       expect([...urls.keys()]).toEqual([displayUrl]);
+    });
+
+    it('never holds two URLs at once', async () => {
+      let atDecoding = 0;
+      decode.mockImplementation(() => {
+        atDecoding = urls.size;
+        return Promise.resolve();
+      });
+      const freed = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+        // The one for the screen does not exist yet.
+        expect([...urls.keys()]).toEqual([url]);
+        urls.delete(url);
+      });
+      await decodeForDisplay(png(10, 10));
+      expect(atDecoding).toBe(1);
+      expect(freed).toHaveBeenCalledTimes(1);
+      expect(urls.size).toBe(1);
     });
 
     it('rejects if that fails too, and frees everything', async () => {

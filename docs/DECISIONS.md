@@ -242,8 +242,47 @@ hostile file cannot block the import. It never throws: without usable data, the 
 Larger images can stay blank in a WebView, because the graphics chip cannot hold them. `decodeForDisplay()`
 therefore shrinks them, and only them. The original bytes stay as they are and are what gets exported.
 
-This is wrong for webtoons, where one strip can be 800 x 20000 px: it would become 164 px wide. The webtoon mode has to
-cut such strips into tiles instead.
+This would be wrong for webtoons, where one strip can be 800 x 20000 px: it would become 164 px wide. Decision 030 is
+the answer to that.
+
+## 028: The browser scrolls the pages of a comic, in every mode
+
+All pages lie in one scroll container with their exact sizes, and only the few in memory have an image. CSS scroll
+snapping turns the pages. No script follows a finger as smoothly, and all four reading modes share one way to move,
+measure and resume.
+
+Snapping has a flaw with pages that are longer than the screen, such as a wide page at full height: a fast swipe
+stopped somewhere inside of it (in Chromium and on the Pixel, at 2.2 screens instead of 2). So such a page offers only
+its start and its end to snap to, until it has been reached. `ComicScroller` then marks it with `data-settled`, and it
+can be panned freely. With that, both stop exactly on every edge.
+
+## 029: The size of every page is read from its first bytes
+
+Pairs of pages, the length of a webtoon and the exact place to resume at depend on the shape of all pages, also of
+those that are not loaded. Decoding them all first would make every comic slow to open. `core/image-size.ts` finds the size in the first
+64 KB while the worker lists the archive. An unreadable size counts as 2:3. When a page is decoded, its real size
+replaces the first one, for example for a photo that is stored rotated, and the reader stays at the same place.
+
+## 030: Long strips are shown in columns from one copy
+
+A strip above 4096 px is cut into pieces, which stand next to each other on **one** copy, like the columns of a
+newspaper. The page puts them below each other again. 800 x 20000 px stays 800 px wide that way. One image per piece
+would have been simpler, but then the number of images in memory would no longer be the number of pages.
+
+Every piece has a margin of 8 px that repeats what is next to it. Otherwise scaling would blend the edges with the
+empty space and show lines. Only `ComicPreloader` asks for columns. The image viewer still shows the original.
+
+## 031: A tap in a comic waits 200 ms
+
+A double tap anywhere opens the original page and must not turn the page before. So a single tap can only count once a
+second one is ruled out. Swipes and keys do not wait. The other choice was to turn the page at once and turn it
+back later, which would flicker and could save a wrong position.
+
+## 032: The reading mode of one comic is a setting
+
+`books.writing_mode` is for ebooks, and its CHECK allows neither vertical pages nor webtoons. The schema is locked, and one
+small choice is no reason for a migration. So the setting `comicReadingModes` maps the id of a book to a mode. Removing
+the book removes the entry.
 
 ## Open points for later work
 

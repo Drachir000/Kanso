@@ -1,101 +1,53 @@
-import { useEffect } from 'react';
-import { MessageScreen } from '@/components/common/MessageScreen';
-import { TocPanel } from '@/components/panels/TocPanel';
-import { ComicDetails } from '@/components/reader/ComicDetails';
-import { EpubViewport } from '@/components/reader/EpubViewport';
-import { ReaderHud } from '@/components/reader/ReaderHud';
-import { SettingsSheet } from '@/components/reader/SettingsSheet';
-import { formatPercent } from '@/core/reading-progress';
-import { setImmersiveReading } from '@/services/system-service';
-import { useReaderStore } from '@/store/reader-store';
-import { useUiStore } from '@/store/ui-store';
+import { useEffect, useState } from 'react';
+import { ComicReader } from '@/components/reader/ComicReader';
+import { EbookReader } from '@/components/reader/EbookReader';
+import { OpeningMessage, ReaderProblem } from '@/components/reader/ReaderMessages';
+import { isComicFormat } from '@/core/book-format';
+import { getBookById, type LibraryBook } from '@/services/library-service';
 
+type Lookup =
+  | { status: 'searching' | 'missing' }
+  | { status: 'found'; book: LibraryBook }
+  | { status: 'failed'; problem: string };
+
+/** Comics and ebooks share nothing but the address, so each kind has a reader of its own. */
 export function ReaderPage({ bookId }: { bookId: string }) {
-  const { phase, book, position, hudVisible, setHudVisible, handleKey } = useReaderStore();
-  const panel = useUiStore((state) => state.panel?.kind);
-  const failed = phase === 'missing' || phase === 'unreadable';
-  const showsPages = !failed && phase !== 'comic';
-  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && showsPages));
-
-  useEffect(() => {
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [handleKey]);
-
+  const lookup = useBook(bookId);
   return (
     <div className="fixed inset-0 overflow-hidden bg-bg text-ink">
-      <EpubViewport bookId={bookId} />
-      {phase === 'opening' && (
-        <p
-          role="status"
-          className="absolute inset-0 grid animate-[fade-in_200ms_600ms_both] place-items-center text-muted"
-        >
-          Opening the book…
-        </p>
-      )}
-      {phase === 'reading' && (
-        <>
-          <footer className="pointer-events-none absolute inset-x-0 bottom-0 grid h-[max(env(safe-area-inset-bottom),3rem)] place-items-center text-xs text-muted tabular-nums">
-            {position && formatPercent(position.percent)}
-          </footer>
-          {/* Taps show the controls. This is the way in for keyboards and screen readers. */}
-          {!hudVisible && (
-            <button
-              type="button"
-              onClick={() => setHudVisible(true)}
-              className="sr-only top-4 left-4 rounded-lg bg-ink px-5 py-3 text-bg focus-visible:not-sr-only focus-visible:absolute"
-            >
-              Show controls
-            </button>
-          )}
-          <ReaderHud />
-          {panel === 'toc' && <TocPanel />}
-          {panel === 'reader-settings' && <SettingsSheet />}
-        </>
-      )}
-      {phase === 'comic' && book && (
-        <div className="absolute inset-0 overflow-y-auto">
-          <ComicDetails book={book} />
-        </div>
-      )}
-      {failed && (
-        <div className="absolute inset-0 overflow-y-auto">
-          <ReaderProblem missing={phase === 'missing'} />
-        </div>
-      )}
+      {lookup.status === 'searching' && <OpeningMessage />}
+      {lookup.status === 'missing' && <ReaderProblem missing problem={null} />}
+      {lookup.status === 'failed' && <ReaderProblem missing={false} problem={lookup.problem} />}
+      {lookup.status === 'found' &&
+        (isComicFormat(lookup.book.format) ? (
+          <ComicReader book={lookup.book} />
+        ) : (
+          <EbookReader bookId={bookId} />
+        ))}
     </div>
   );
 }
 
-function ReaderProblem({ missing }: { missing: boolean }) {
-  const goBack = useUiStore((state) => state.goBack);
-  const problem = useReaderStore((state) => state.problem);
-  return (
-    <MessageScreen
-      title={missing ? 'This book isn’t in your library' : 'This book can’t be opened'}
-      action={{ label: 'Back to library', onClick: goBack }}
-      {...(problem !== null && { detail: problem })}
-    >
-      {missing
-        ? 'It may have been removed. You can import it again from the library.'
-        : 'Its file may be damaged. Your place in the book is kept.'}
-    </MessageScreen>
-  );
-}
+function useBook(bookId: string): Lookup {
+  const [result, setResult] = useState<{ bookId: string; lookup: Lookup } | null>(null);
 
-/** Hides Android's system bars while reading and brings them back with the controls. */
-function useImmersiveMode(enabled: boolean): void {
   useEffect(() => {
-    const report = (error: unknown) => console.error('Could not change the system bars', error);
-    setImmersiveReading(enabled).catch(report);
-  }, [enabled]);
+    let isCurrent = true;
+    const show = (lookup: Lookup) => {
+      if (isCurrent) setResult({ bookId, lookup });
+    };
+    getBookById(bookId).then(
+      (book) => show(book ? { status: 'found', book } : { status: 'missing' }),
+      (error: unknown) => {
+        console.error('Could not look up the book', error);
+        show({ status: 'failed', problem: error instanceof Error ? error.message : String(error) });
+      },
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [bookId]);
 
-  useEffect(
-    () => () => {
-      setImmersiveReading(false).catch((error: unknown) =>
-        console.error('Could not restore the system bars', error),
-      );
-    },
-    [],
-  );
+  // The address may already name another book.
+  return result?.bookId === bookId ? result.lookup : { status: 'searching' };
 }

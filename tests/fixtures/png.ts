@@ -21,16 +21,18 @@ export function createPng(
   color: Rgb | ((x: number, y: number) => Rgb),
   comment?: string,
 ): Uint8Array {
-  const colorAt = typeof color === 'function' ? color : () => color;
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header.set([8, 2], 8); // 8 bits per channel, RGB
-  const pixels = Buffer.concat(
-    Array.from({ length: height }, (_, y) =>
-      Buffer.from([0, ...Array.from({ length: width }, (_, x) => colorAt(x, y)).flat()]),
-    ),
-  );
+  // Every line starts with a byte for its filter.
+  const lineLength = 1 + width * 3;
+  const pixels = Buffer.alloc(lineLength * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      pixels.set(typeof color === 'function' ? color(x, y) : color, y * lineLength + 1 + x * 3);
+    }
+  }
   return new Uint8Array(
     Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

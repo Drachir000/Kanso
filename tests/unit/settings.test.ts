@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { runMigrations } from '@/adapters/database/migrations';
 import { MemoryDatabase } from '@/adapters/database/web-db';
+import { DEFAULT_COMIC_PRESET } from '@/core/comic-settings';
 import { DEFAULT_CUSTOM_THEME } from '@/core/themes';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import { DEFAULT_PRESETS } from '@/core/typography';
@@ -33,6 +34,8 @@ describe('settings service', () => {
       readingFlow: 'paginated',
       verticalReadingFlow: 'paginated',
       furigana: 'show',
+      'preset:comic': DEFAULT_COMIC_PRESET,
+      comicReadingModes: {},
     });
   });
 
@@ -105,6 +108,59 @@ describe('settings service', () => {
 
 describe('settings store', () => {
   beforeEach(() => useSettingsStore.getState().hydrate(DEFAULT_APP_SETTINGS));
+
+  describe('for comics', () => {
+    const store = () => useSettingsStore.getState();
+    const storedKeys = async () =>
+      (await db.query<{ key: string }>('SELECT key FROM app_settings ORDER BY key')).map(
+        ({ key }) => key,
+      );
+
+    it('stores the preset without touching those of ebooks, and the other way round', async () => {
+      await store().changeComicPreset({ readingMode: 'webtoon', background: 'theme' });
+      expect(await storedKeys()).toEqual(['preset:comic']);
+      const comic = { ...DEFAULT_COMIC_PRESET, readingMode: 'webtoon', background: 'theme' };
+      expect(await loadSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, 'preset:comic': comic });
+
+      await store().changePreset('epub:horizontal', { fontSize: 20 });
+      expect(await loadSettings()).toMatchObject({
+        'preset:comic': comic,
+        'preset:epub:horizontal': { fontSize: 20 },
+        'preset:epub:vertical-rl': DEFAULT_PRESETS['epub:vertical-rl'],
+      });
+    });
+
+    it('repairs only what is broken', async () => {
+      await db.execute(
+        `INSERT INTO app_settings VALUES ('preset:comic', '{"fitMode":"huge","coverSolo":false}', 1)`,
+      );
+      await db.execute(
+        `INSERT INTO app_settings VALUES ('comicReadingModes', '{"a":"webtoon","b":"huge"}', 1)`,
+      );
+      expect(await loadSettings()).toEqual({
+        ...DEFAULT_APP_SETTINGS,
+        'preset:comic': { ...DEFAULT_COMIC_PRESET, coverSolo: false },
+        comicReadingModes: { a: 'webtoon' },
+      });
+    });
+
+    it('resets the layout of the pages, but not how comics are read', async () => {
+      await store().changeComicPreset({ readingMode: 'comic-ltr', fitMode: 'fit-width' });
+      await store().resetComicLayout();
+      expect((await loadSettings())['preset:comic']).toEqual({
+        ...DEFAULT_COMIC_PRESET,
+        readingMode: 'comic-ltr',
+      });
+    });
+
+    it('remembers the mode of single comics, and forgets it again', async () => {
+      await store().setComicMode('a', 'webtoon');
+      await store().setComicMode('b', 'comic-ltr');
+      expect((await loadSettings()).comicReadingModes).toEqual({ a: 'webtoon', b: 'comic-ltr' });
+      await store().setComicMode('a', null);
+      expect((await loadSettings()).comicReadingModes).toEqual({ b: 'comic-ltr' });
+    });
+  });
 
   it('saves a new theme', async () => {
     await useSettingsStore.getState().change('theme', 'dark');

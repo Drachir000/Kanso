@@ -76,6 +76,25 @@ describe('saveProgress', () => {
     });
   });
 
+  it('stores the page of a comic, and where on it the reader was', async () => {
+    await saveProgress('b', { pageIndex: 6, scrollFraction: 0.375, percent: 58.3 });
+
+    await db.close();
+    await startApp();
+    expect(await getProgress('b')).toMatchObject({
+      locationCfi: null,
+      chapterIndex: 0,
+      pageIndex: 6,
+      scrollFraction: 0.375,
+      percent: 58.3,
+    });
+    expect((await readBookRow())?.read_status).toBe('reading');
+
+    await saveProgress('b', { pageIndex: 11, scrollFraction: 0, percent: 100 });
+    expect(await getProgress('b')).toMatchObject({ pageIndex: 11, scrollFraction: 0 });
+    expect((await readBookRow())?.read_status).toBe('finished');
+  });
+
   it('moves the book from unread to reading to finished, and back when paging back', async () => {
     const seen = [(await readBookRow())?.read_status];
     for (const percent of [1, 98.9, 99, 40]) {

@@ -1,11 +1,11 @@
 import type { LibarchiveModule } from 'libarchive.js/src/webworker/wasm-gen/libarchive.js';
 import { decodeEntryName } from '@/core/archive-path';
+import { MAX_IMAGE_HEAD_BYTES } from '@/core/image-size';
 import { ArchiveError } from '@/workers/archive-messages';
 import {
   ArchiveContents,
   classifyEntry,
   createUnpackedReader,
-  HEAD_BYTES,
   type ArchiveReader,
 } from './archive-reader';
 
@@ -53,7 +53,7 @@ function readOnDemand(library: Libarchive): ArchiveReader {
     const kind = classifyEntry(path, size);
     if (kind === 'comic-info') contents.addComicInfo(path, read(size));
     if (kind === 'page') {
-      contents.addPage(path, size, read(Math.min(size, HEAD_BYTES)), () => index);
+      contents.addPage(path, size, read(Math.min(size, MAX_IMAGE_HEAD_BYTES)), () => index);
     }
   });
   return {

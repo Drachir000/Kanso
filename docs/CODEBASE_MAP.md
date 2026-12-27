@@ -37,6 +37,11 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/archive-path.ts`                        | Names of files in archives: encodings, separators                                                        |
 | `src/core/natural-sort.ts`                        | Order of comic pages                                                                                     |
 | `src/core/comic-info.ts`                          | Reads `ComicInfo.xml`; which files in an archive are junk                                                |
+| `src/core/image-size.ts`                          | Width and height of an image from its first bytes                                                        |
+| `src/core/comic-settings.ts`                      | Reading modes and `preset:comic`: defaults, schemas, which mode fits a comic                             |
+| `src/core/comic-layout.ts`                        | Where every page lies: pairs, wide pages, position, steps, percent                                       |
+| `src/core/preload-window.ts`                      | Which pages of a comic may be in memory                                                                  |
+| `src/core/display-copy.ts`                        | How an image above 4096 px is shown, also long strips                                                    |
 | `src/core/image-file.ts`                          | `ImageFile`: original bytes with name and type; what the viewer shows                                    |
 | `src/core/lightbox-transform.ts`                  | Zoom, pan and dismiss rules of the image viewer, without a DOM                                           |
 | `src/core/book-text.ts`                           | Sort titles, authors and languages from messy metadata                                                   |
@@ -46,9 +51,11 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/adapters/filesystem/`                        | App files and file pickers                                                                               |
 | `src/adapters/native/`                            | Android features and their browser fallbacks. See [modules/android-native.md](modules/android-native.md) |
 | `src/adapters/chunked-write.ts`                   | Writes large files on Android in pieces of 3 MB                                                          |
+| `src/adapters/read-response.ts`                   | Reads large files on Android without growing a buffer                                                    |
 | `src/workers/sqlite.worker.ts`                    | Owns the web database (OPFS works only in workers)                                                       |
 | `src/workers/archive.worker.ts`, `archive/`       | Unpacks comics with fflate, libarchive and UnRAR                                                         |
-| `src/engines/comic/`                              | Comics: archive, metadata, images. See [modules/comic-engine.md](modules/comic-engine.md)                |
+| `src/engines/comic/`                              | Comics: archive, metadata, images, preloader. See [modules/comic-engine.md](modules/comic-engine.md)     |
+| `src/engines/pinch.ts`                            | Two fingers that spread. Used by both readers                                                            |
 | `src/engines/epub/`                               | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
 | `src/services/app-startup.ts`                     | Startup sequence and failure reasons                                                                     |
 | `src/services/settings-service.ts`                | Reads and writes `app_settings`, validated with Zod                                                      |
@@ -59,15 +66,16 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/media-service.ts`                   | `exportImage()`: saves the exact bytes of an image                                                       |
 | `src/store/settings-store.ts`                     | Current settings; `change()` saves at once, `adjust()` after a slider rests                              |
 | `src/store/library-store.ts`                      | Books, import, grid or list                                                                              |
-| `src/store/reader-store.ts`                       | The open book: engine, saver, controls, position, mode, styles, fonts                                    |
+| `src/store/reader-store.ts`                       | The open ebook: engine, saver, controls, position, mode, styles, fonts                                   |
+| `src/store/comic-store.ts`                        | The open comic: preloader, saver, controls, position, mode                                               |
 | `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast                          |
 | `src/pages/`                                      | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
 | `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
 | `src/styles/reader-themes.css`                    | Colours until the saved theme is known                                                                   |
 | `src/styles/index.css`                            | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`)                             |
 
-Comics are imported, but there is no viewer yet: `reader-store` sets the phase `comic`, and `ReaderPage` shows
-`ComicDetails`. The format in the database comes from the content, so a ZIP named `.cbr` is stored as `cbz`.
+`ReaderPage` looks the book up and shows `ComicReader` or `EbookReader`. They share `ReaderHud`, `use-reader-page.ts` and
+`ReaderMessages`, but no store. `reader-store` refuses comics. The format in the database comes from the content, so a ZIP named `.cbr` is stored as `cbz`.
 
 A book lives in `books/<id>.<ext>` and `covers/<id>.<ext>`. Import writes the files first and the row
 last, delete does the opposite, so a listed book always has its file. The same goes for imported fonts:
@@ -77,7 +85,10 @@ last, delete does the opposite, so a listed book always has its file. The same g
 
 Every key of `AppSettings` is one row in `app_settings` with its own Zod schema, so a broken value never
 affects another one. Typography and margins are saved per profile (`preset:<profile>`):
-`textProfileFor(layout.chosen)` picks horizontal or vertical. `comic` is reserved.
+`textProfileFor(layout.chosen)` picks horizontal or vertical.
+
+Comics have `preset:comic`, and `comicReadingModes` for the mode of single comics. The order is: choice for this comic,
+`ComicInfo.xml`, default from the preset (`comicModeFor()`).
 
 To add a typography setting: field, range, default and schema in `typography.ts`, a rule in `reader-css.ts`,
 a control in `components/reader/settings/`.
@@ -85,7 +96,8 @@ a control in `components/reader/settings/`.
 ## Image viewer
 
 `uiStore.openLightbox(image)` shows any `ImageFile` on the whole screen. The viewer knows nothing about books, so
-comics can use it as it is. Books call it through `FoliateWrapper.onImageActivate`.
+it is the same one for both readers. Ebooks call it through `FoliateWrapper.onImageActivate`, comics through
+`comicStore.openPage()`, which reads the original from the archive again.
 
 - The browser history only holds the marker `{ kind: 'lightbox' }`, never the bytes. Without an image, for example
   after a reload, the marker is ignored.
@@ -136,7 +148,7 @@ knows no MIME type for most comic formats. Picked books are read one at a time, 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer and comic import on the production build, where workers, WASM, fonts and code loaded on
+settings, image viewer, comic import and comic viewer on the production build, where workers, WASM, fonts and code loaded on
 demand can break).
 
 ## Invariants
@@ -147,6 +159,9 @@ demand can break).
 - `fflate`, `libarchive.js` and `node-unrar-js` are imported only in `src/workers`.
 - A comic archive that is cut off or encrypted is refused, never imported with a part of its pages.
 - Only positions with `reason: 'navigation'` are saved, and nothing may resize the page while reading.
+- In comics, only `ComicScroller` events `onMove` are saved. Opening, rotating and other settings never are.
+- At most 4 pages of a comic are in memory (6 with two pages side by side). Only `ComicPreloader` creates and
+  revokes their addresses.
 - Which side is forward is decided by `stepTowards()` alone, for taps, keys and swipes.
 - Styles that move text go into `BookStyles.layout`, all others into `paint`. Nobody checks where the text
   went after a change of `paint`.

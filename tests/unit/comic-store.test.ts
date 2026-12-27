@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComicInfo } from '@/core/comic-info';
+import { DEFAULT_APP_SETTINGS } from '@/core/types';
+import type { DisplayImage } from '@/engines/comic/image-decoder';
+import type * as LibraryService from '@/services/library-service';
+import type { ProgressUpdate } from '@/services/progress-service';
+import { comicModeFor, useComicStore, type ComicView } from '@/store/comic-store';
+import { useSettingsStore } from '@/store/settings-store';
+import { useUiStore } from '@/store/ui-store';
+
+const ORIGINAL = { bytes: Uint8Array.of(1, 2, 3), mimeType: 'image/png', filename: '1.png' };
+
+const mocks = vi.hoisted(() => ({
+  getProgress: vi.fn(),
+  loadBookBytes: vi.fn(),
+  markOpened: vi.fn(() => Promise.resolve()),
+  schedule: vi.fn<(update: ProgressUpdate) => void>(),
+  closeSaver: vi.fn(() => Promise.resolve()),
+  saveSetting: vi.fn(() => Promise.resolve()),
+  openArchive: vi.fn(),
+  extractRawPage: vi.fn(),
+  closeArchive: vi.fn(() => Promise.resolve()),
+  decode: vi.fn(),
+}));
+
+vi.mock('@/engines/comic/comic-archive', () => ({ ComicArchive: { open: mocks.openArchive } }));
+vi.mock('@/engines/comic/image-decoder', () => ({ decodeForDisplay: mocks.decode }));
+vi.mock('@/services/library-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof LibraryService>()),
+  loadBookBytes: mocks.loadBookBytes,
+  listBooks: () => Promise.resolve([]),
+}));
+vi.mock('@/services/settings-service', () => ({ saveSetting: mocks.saveSetting }));
+vi.mock('@/services/progress-service', () => ({
+  getProgress: mocks.getProgress,
+  markOpened: mocks.markOpened,
+  ProgressSaver: vi.fn(() => ({ schedule: mocks.schedule, close: mocks.closeSaver })),
+}));
+
+const book = { id: 'c', format: 'cbz', title: 'Tide' } as LibraryService.LibraryBook;
+const revoke = vi.fn<(url: string) => void>();
+const store = () => useComicStore.getState();
+const info = (isManga: boolean | null) => ({ isManga }) as ComicInfo;
+
+function provideComic(comicInfo: ComicInfo | null = null, pageCount = 12) {
+  mocks.openArchive.mockResolvedValue({
+    getManifest: () => ({
+      archiveType: 'zip',
+      comicInfo,
+      pages: Array.from({ length: pageCount }, (_, index) => ({
+        path: `${index}.png`,
+        width: index === 1 ? null : 600,
+        height: index === 1 ? null : 900,
+      })),
+    }),
+    extractRawPage: mocks.extractRawPage,
+    close: mocks.closeArchive,
+  });
+}
+
+async function open(): Promise<() => void> {
+  const close = store().openComic(book);
+  await vi.waitFor(() => expect(store().phase).toBe('reading'));
+  return close;
+}
+
+function attachView() {
+  const view = { step: vi.fn(), goTo: vi.fn(), focus: vi.fn() } satisfies ComicView;
+  store().attachView(view);
+  return view;
+}
+
+const press = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) => {
+  const event = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true, ...init });
+  target.addEventListener('keydown', (heard) => store().handleKey(heard as KeyboardEvent), {
+    once: true,
+  });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  document.body.replaceChildren();
+  useSettingsStore.getState().hydrate(DEFAULT_APP_SETTINGS);
+  useUiStore.setState({ panel: null, lightbox: null, toast: null });
+  mocks.loadBookBytes.mockResolvedValue(Uint8Array.of(9));
+  mocks.getProgress.mockResolvedValue(null);
+  mocks.extractRawPage.mockResolvedValue(ORIGINAL);
+  mocks.decode.mockImplementation((): Promise<DisplayImage> =>
+    Promise.resolve({
+      displayUrl: 'blob:x',
+      naturalWidth: 600,
+      naturalHeight: 900,
+      displayWidth: 600,
+      displayHeight: 900,
+      wasDownscaled: false,
+    }),
+  );
+  // jsdom has no object URLs.
+  Object.assign(URL, { revokeObjectURL: revoke });
+  provideComic();
+});
+
+describe('opening a comic', () => {
+  it('goes to the saved page, and never saves the position it opened at', async () => {
+    mocks.getProgress.mockResolvedValue({ pageIndex: 7, scrollFraction: 0.4 });
+    const close = await open();
+    expect(store().position).toEqual({ pageIndex: 7, fraction: 0.4 });
+    // A large comic must not be in memory twice.
+    expect(mocks.openArchive).toHaveBeenCalledWith(Uint8Array.of(9), { transfer: true });
+    expect(mocks.markOpened).toHaveBeenCalledWith('c');
+
+    store().showPages({ first: 7, last: 7 }, false);
+    await vi.waitFor(() => expect(store().pages.size).toBe(4));
+    expect(mocks.schedule).not.toHaveBeenCalled();
+
+    store().moveTo({ pageIndex: 8, fraction: 0 }, 75);
+    expect(mocks.schedule.mock.calls).toEqual([[{ pageIndex: 8, scrollFraction: 0, percent: 75 }]]);
+
+    close();
+    expect(mocks.closeSaver).toHaveBeenCalled();
+    expect(mocks.closeArchive).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledTimes(4);
+    expect(store()).toMatchObject({ phase: 'opening', book: null, sizes: [] });
+    expect(store().pages.size).toBe(0);
+  });
+
+  it('starts at the last page if the file has become shorter', async () => {
+    mocks.getProgress.mockResolvedValue({ pageIndex: 99, scrollFraction: 0 });
+    await open();
+    expect(store().position.pageIndex).toBe(11);
+  });
+
+  it('corrects the size of a page as soon as it was decoded', async () => {
+    await open();
+    expect(store().sizes[1]).toBeNull();
+    store().showPages({ first: 0, last: 0 }, false);
+    await vi.waitFor(() => expect(store().sizes[1]).toEqual({ width: 600, height: 900 }));
+    const { sizes } = store();
+    store().showPages({ first: 4, last: 4 }, false);
+    await vi.waitFor(() => expect(store().pages.has(3)).toBe(true));
+    // The layout depends on this, and nothing about it has changed.
+    expect(store().sizes).toBe(sizes);
+  });
+
+  it('says why a comic cannot be opened', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.openArchive.mockRejectedValue(new Error('A part of the archive is missing'));
+    store().openComic(book);
+    await vi.waitFor(() => expect(store().phase).toBe('unreadable'));
+    expect(store().problem).toBe('A part of the archive is missing');
+    expect(mocks.markOpened).not.toHaveBeenCalled();
+  });
+
+  it('closes an archive that was still opening when the reader left', async () => {
+    const close = store().openComic(book);
+    await vi.waitFor(() => expect(mocks.openArchive).toHaveBeenCalled());
+    close();
+    await vi.waitFor(() => expect(mocks.closeArchive).toHaveBeenCalledTimes(1));
+    expect(store().phase).toBe('opening');
+  });
+
+  it('does not even open the archive if the reader left before that', async () => {
+    const close = store().openComic(book);
+    close();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(mocks.openArchive).not.toHaveBeenCalled();
+  });
+});
+
+describe('the reading mode', () => {
+  const settings = () => useSettingsStore.getState();
+  const mode = () => comicModeFor(store(), settings());
+
+  it.each([
+    [true, 'manga-rtl'],
+    [false, 'comic-ltr'],
+    [null, 'manga-rtl'],
+  ] as const)(
+    'is detected if the comic says about being a manga: %s',
+    async (isManga, expected) => {
+      provideComic(info(isManga));
+      await open();
+      expect(mode()).toBe(expected);
+    },
+  );
+
+  it('can be chosen for one comic, and be detected again', async () => {
+    provideComic(info(true));
+    await open();
+    await settings().setComicMode('c', 'webtoon');
+    await settings().setComicMode('other', 'comic-ltr');
+    expect(mode()).toBe('webtoon');
+    expect(mocks.saveSetting).toHaveBeenLastCalledWith('comicReadingModes', {
+      c: 'webtoon',
+      other: 'comic-ltr',
+    });
+    await settings().setComicMode('c', null);
+    expect(mode()).toBe('manga-rtl');
+    expect(settings().comicReadingModes).toEqual({ other: 'comic-ltr' });
+  });
+
+  it('follows the default otherwise', async () => {
+    await open();
+    await settings().changeComicPreset({ readingMode: 'vertical-paginated' });
+    expect(mode()).toBe('vertical-paginated');
+  });
+});
+
+describe('keys', () => {
+  it.each([
+    ['manga-rtl', 'ArrowLeft', 'forward'],
+    ['manga-rtl', 'ArrowRight', 'back'],
+    ['comic-ltr', 'ArrowLeft', 'back'],
+    ['comic-ltr', 'ArrowRight', 'forward'],
+    ['vertical-paginated', 'ArrowDown', 'forward'],
+    ['vertical-paginated', 'ArrowUp', 'back'],
+    ['webtoon', 'ArrowRight', 'forward'],
+    ['webtoon', 'ArrowLeft', 'back'],
+  ] as const)('%s: %s goes %s and hides the controls', async (mode, key, direction) => {
+    await open();
+    const view = attachView();
+    await useSettingsStore.getState().setComicMode('c', mode);
+    store().setHudVisible(true);
+    expect(press(key)).toBe(true);
+    expect(view.step.mock.calls).toEqual([[direction]]);
+    expect(store().hudVisible).toBe(false);
+  });
+
+  it('leaves scrolling a webtoon to the browser, which needs the focus there', async () => {
+    await open();
+    const view = attachView();
+    await useSettingsStore.getState().setComicMode('c', 'webtoon');
+    for (const key of ['ArrowDown', 'ArrowUp', ' ', 'PageDown']) expect(press(key)).toBe(false);
+    expect(view.focus).toHaveBeenCalledTimes(4);
+    expect(view.step).not.toHaveBeenCalled();
+    press(' ', {}, document.body.appendChild(document.createElement('button')));
+    expect(view.focus).toHaveBeenCalledTimes(4);
+  });
+
+  it('ignores keys with another meaning', async () => {
+    await open();
+    const view = attachView();
+    press('ArrowLeft', { altKey: true });
+    press('ArrowLeft', { ctrlKey: true });
+    press('ArrowLeft', { shiftKey: true });
+    press('ArrowLeft', {}, document.body.appendChild(document.createElement('input')));
+    press('ArrowLeft', {}, document.body.appendChild(document.createElement('dialog')));
+    press('a');
+    expect(view.step).not.toHaveBeenCalled();
+  });
+});
+
+describe('opening a page on the whole screen', () => {
+  it('shows the original, and leaves the controls as they were', async () => {
+    await open();
+    store().setHudVisible(true);
+    await store().openPage(0);
+    expect(useUiStore.getState().lightbox).toBe(ORIGINAL);
+    expect(store().hudVisible).toBe(true);
+  });
+
+  it('does nothing if the reader has turned the page in the meantime', async () => {
+    await open();
+    const opening = store().openPage(0);
+    store().showPages({ first: 1, last: 1 }, false);
+    await opening;
+    expect(useUiStore.getState().lightbox).toBeNull();
+  });
+
+  it('says so if it fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await open();
+    mocks.extractRawPage.mockRejectedValue(new Error('damaged'));
+    await store().openPage(0);
+    expect(useUiStore.getState().toast?.message).toBe('Couldn’t open the page.');
+  });
+});

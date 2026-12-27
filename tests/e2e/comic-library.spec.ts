@@ -10,6 +10,7 @@ import {
 } from '../fixtures/synthetic-comic';
 import { createZip } from '../fixtures/zip';
 import { allBooks, epubFile, importBooks, openFromLibrary, type UploadFile } from './book-helpers';
+import { expectPages } from './comic-helpers';
 import { BOOK_TRACE, expect, test } from './fixtures';
 
 /*
@@ -156,23 +157,23 @@ test('recognizes a comic that is already there, and removes it', async ({ page }
   await expect(page.getByText('Your library is empty')).toBeVisible();
 });
 
-test('shows details instead of opening a comic as an ebook', async ({ page }) => {
+test('opens a comic in its own viewer, never as an ebook', async ({ page }) => {
   await page.goto('/');
   await importBooks(page, upload('lantern.cbz', createCbz()));
   await allBooks(page).getByRole('button', { name: 'The Paper Lantern' }).first().click();
 
-  await expect(page.getByRole('heading', { name: 'The Paper Lantern' })).toBeVisible();
-  await expect(page.getByText('Mio Kanda, Ren Abe')).toBeVisible();
-  await expect(page.getByText(/^CBZ · 4 pages · [\d.]+ KB$/)).toBeVisible();
-  await expect(page.getByText('Kanso can’t show its pages yet')).toBeVisible();
-  // Reading keys and taps belong to the pages of ebooks.
-  await page.keyboard.press('ArrowRight');
-  await page.mouse.click(5, 300);
+  await expectPages(page, [0]);
+  await expect(page.locator('foliate-view')).toHaveCount(0);
+  await expect(page.locator('iframe')).toHaveCount(0);
+  // A direct visit to the address leads to the same place.
+  await page.reload();
+  await expectPages(page, [0]);
   await expect(page.locator('foliate-view')).toHaveCount(0);
 
-  await page.reload();
+  await page.keyboard.press('Tab');
+  await page.getByRole('button', { name: 'Show controls' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'The Paper Lantern' })).toBeVisible();
   await page.getByRole('button', { name: 'Back to library' }).click();
   await expect(comicCard(page, 'The Paper Lantern')).toBeVisible();
-  await expect(page.getByText('Continue Reading')).toHaveCount(0);
+  await expect(page.getByText('Continue Reading')).toBeVisible();
 });

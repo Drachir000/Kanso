@@ -7,8 +7,8 @@ and usable as a web app on the desktop. No accounts, no ads, no tracking.
 
 ## Status
 
-Early development. You can import EPUB books, read them, and always continue exactly where you stopped.
-Comics can be added to the library, but not read yet.
+Early development. You can import EPUB books, manga and comics, read them, and always continue exactly where you
+stopped.
 
 - [x] App shell for Android and web, local database, themes, test and build tooling
 - [x] EPUB reader with library, table of contents and exact resume
@@ -16,7 +16,7 @@ Comics can be added to the library, but not read yet.
 - [x] Typography settings, custom themes and fonts
 - [x] Full-screen image viewer with lossless export
 - [x] Comics in the library (CBZ, CBR, CB7), with cover, title and author
-- [ ] Manga and comic viewer
+- [x] Manga and comic viewer: right to left, left to right, vertical pages and webtoons
 - [ ] Bookmarks, highlights and notes
 - [ ] Full-text search and spoiler-free "First Mention" lookup
 - [ ] Series grouping, shelves and device file browser
@@ -30,7 +30,7 @@ Comics can be added to the library, but not read yet.
   MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
 - **Add comics**: the same button takes `.cbz`, `.cbr` and `.cb7` files. Kanso looks at the content, so a wrong
   file ending does not matter. Title and author come from `ComicInfo.xml` if the comic has one. Archives with a password
-  or in several parts are not supported. Opening a comic shows its details for now.
+  or in several parts are not supported.
 - **Turn pages**: tap the left or right side, swipe, or press the arrow keys. In books that run from right
   to left, the next page is on the left.
 - **Controls**: tap the middle for the title, reading settings, table of contents and a slider for the whole
@@ -49,6 +49,15 @@ Comics can be added to the library, but not read yet.
 
   Typography and layout are saved separately for horizontal books and vertical Japanese ones.
 
+- **Manga and comics** have settings of their own, behind the same button:
+  - _Reading Mode_: Manga (RTL), Comic (LTR), Vertical Pages or Webtoon. "Auto" follows `ComicInfo.xml`, and otherwise your
+    default. You can choose another one for a single comic.
+  - _Page Layout_: how pages fit the screen, two pages side by side on wide windows, the cover alone, wide pages at full
+    height, and the background.
+  - Wide pages fill the height of the phone. Move them with a finger, or tap to see the next part before the page turns.
+  - With vertical pages, tap the bottom or the top to turn. In a webtoon, just scroll.
+  - Tap a page twice, or spread two fingers on it, to see the original on the whole screen. Because of that, a single
+    tap takes a moment to turn the page.
 - **Images**: tap an illustration, or spread two fingers on it, to see it on the whole screen without anything
   around it.
   - Zoom with two fingers, a double tap or the mouse wheel, up to 8 times. Move it with a finger or the mouse.

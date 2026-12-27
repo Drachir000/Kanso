@@ -1,0 +1,248 @@
+import { create } from 'zustand';
+import type { ComicInfo } from '@/core/comic-info';
+import type { ComicPosition } from '@/core/comic-layout';
+import { detectComicMode, type ComicReadingMode } from '@/core/comic-settings';
+import type { ImageSize } from '@/core/image-size';
+import type { VisiblePages } from '@/core/preload-window';
+import { stepTowards } from '@/core/reading-mode';
+import type { AppSettings } from '@/core/types';
+import { ComicArchive } from '@/engines/comic/comic-archive';
+import { ComicPreloader, type LivePages } from '@/engines/comic/preloader';
+import { loadBookBytes, type LibraryBook } from '@/services/library-service';
+import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
+import { useLibraryStore } from './library-store';
+import { useSettingsStore } from './settings-store';
+import { useUiStore } from './ui-store';
+
+/** What the store needs from the area with the pages. */
+export interface ComicView {
+  /** Turns the page, or shows more of one that is longer than the screen. */
+  step: (direction: 'forward' | 'back') => void;
+  goTo: (position: ComicPosition) => void;
+  /** Lets the browser scroll with keys such as Space. */
+  focus: () => void;
+}
+
+interface ComicData {
+  phase: 'opening' | 'reading' | 'unreadable';
+  /** Technical reason why a comic is unreadable. */
+  problem: string | null;
+  book: LibraryBook | null;
+  info: ComicInfo | null;
+  /** Null for pages whose size is not known yet. */
+  sizes: readonly (ImageSize | null)[];
+  /** The pages that are in memory. */
+  pages: LivePages;
+  /** Where the reader is. Only changes when they move, never because the layout does. */
+  position: ComicPosition;
+  visible: VisiblePages;
+  /** Title and controls. Hidden while reading. */
+  hudVisible: boolean;
+}
+
+interface ComicState extends ComicData {
+  /** Shows a comic where the reader left off. Returns a function that saves and closes it. */
+  openComic: (book: LibraryBook) => () => void;
+  attachView: (view: ComicView) => () => void;
+  /** Loads what is on the screen now, and drops what is too far away. */
+  showPages: (visible: VisiblePages, isTwoUp: boolean) => void;
+  /** Remembers where the reader went. */
+  moveTo: (position: ComicPosition, percent: number) => void;
+  step: (direction: 'forward' | 'back') => void;
+  /** Counts from 0. */
+  jumpToPage: (pageIndex: number) => void;
+  /** Shows the original of a page on the whole screen. */
+  openPage: (pageIndex: number) => Promise<void>;
+  setHudVisible: (visible: boolean) => void;
+  /** Turns pages with the arrow keys. */
+  handleKey: (event: KeyboardEvent) => void;
+}
+
+const CLOSED: ComicData = {
+  phase: 'opening',
+  problem: null,
+  book: null,
+  info: null,
+  sizes: [],
+  pages: new Map(),
+  position: { pageIndex: 0, fraction: 0 },
+  visible: { first: 0, last: 0 },
+  hudVisible: false,
+};
+
+/** The reader's choice for this comic, or else what fits best. */
+export function comicModeFor(
+  { book, info }: Pick<ComicData, 'book' | 'info'>,
+  settings: Pick<AppSettings, 'preset:comic' | 'comicReadingModes'>,
+): ComicReadingMode {
+  const chosen = book ? settings.comicReadingModes[book.id] : undefined;
+  return chosen ?? detectComicMode(info, settings['preset:comic'].readingMode);
+}
+
+export const useComicMode = (): ComicReadingMode => {
+  const book = useComicStore((state) => state.book);
+  const info = useComicStore((state) => state.info);
+  return useSettingsStore((settings) => comicModeFor({ book, info }, settings));
+};
+
+/** The browser scrolls with these on its own, but only what has the focus. */
+const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
+
+export const useComicStore = create<ComicState>()((set, get) => {
+  let preloader: ComicPreloader | null = null;
+  let saver: ProgressSaver | null = null;
+  let view: ComicView | null = null;
+
+  /** Decoding shows the real size, for example of a photo that is stored rotated. */
+  const correctSizes = (pages: LivePages) => {
+    const { sizes } = get();
+    const wrong = [...pages].flatMap(([index, page]) => {
+      if (page.status !== 'ready') return [];
+      const { naturalWidth: width, naturalHeight: height } = page.image;
+      const known = sizes[index];
+      return known?.width === width && known.height === height ? [] : [{ index, width, height }];
+    });
+    if (wrong.length === 0) return sizes;
+    const corrected = [...sizes];
+    for (const { index, width, height } of wrong) corrected[index] = { width, height };
+    return corrected;
+  };
+
+  return {
+    ...CLOSED,
+
+    openComic: (book) => {
+      let closed = false;
+      // A function, because TypeScript assumes that a variable stays the same across an `await`.
+      const isClosed = () => closed;
+      let ownPreloader: ComicPreloader | null = null;
+      const ownSaver = new ProgressSaver(book.id, (error) => {
+        console.error('Could not save the reading position', error);
+        useUiStore.getState().showToast('Couldn’t save your reading position.');
+      });
+      saver = ownSaver;
+      set({ ...CLOSED, book });
+
+      const load = async () => {
+        const [bytes, progress] = await Promise.all([loadBookBytes(book), getProgress(book.id)]);
+        if (isClosed()) return;
+        // Handing the bytes over keeps a large comic from being in memory twice.
+        const archive = await ComicArchive.open(bytes, { transfer: true });
+        if (isClosed()) {
+          await archive.close();
+          return;
+        }
+        const { pages, comicInfo } = archive.getManifest();
+        ownPreloader = new ComicPreloader(archive, (livePages) => {
+          if (!isClosed()) set({ pages: livePages, sizes: correctSizes(livePages) });
+        });
+        preloader = ownPreloader;
+        set({
+          phase: 'reading',
+          info: comicInfo,
+          sizes: pages.map(({ width, height }) => (width && height ? { width, height } : null)),
+          position: {
+            pageIndex: Math.min(progress?.pageIndex ?? 0, pages.length - 1),
+            fraction: progress?.scrollFraction ?? 0,
+          },
+        });
+        markOpened(book.id).catch((error: unknown) =>
+          console.error('Could not mark the comic as opened', error),
+        );
+      };
+      load().catch((error: unknown) => {
+        if (isClosed()) return;
+        console.error('Could not open the comic', error);
+        const problem = error instanceof Error ? error.message : String(error);
+        set({ phase: 'unreadable', problem });
+      });
+
+      return () => {
+        closed = true;
+        ownPreloader?.destroy();
+        if (saver === ownSaver) {
+          saver = null;
+          preloader = null;
+          set(CLOSED);
+        }
+        void ownSaver.close().then(() => useLibraryStore.getState().refresh());
+      };
+    },
+
+    attachView: (attached) => {
+      view = attached;
+      return () => {
+        if (view === attached) view = null;
+      };
+    },
+
+    showPages: (visible, isTwoUp) => {
+      const shown = get().visible;
+      if (shown.first !== visible.first || shown.last !== visible.last) set({ visible });
+      preloader?.show(visible, { isTwoUp });
+    },
+
+    moveTo: (position, percent) => {
+      set({ position });
+      const { pageIndex, fraction } = position;
+      saver?.schedule({ pageIndex, scrollFraction: fraction, percent });
+    },
+
+    step: (direction) => {
+      set({ hudVisible: false });
+      view?.step(direction);
+    },
+
+    jumpToPage: (pageIndex) => view?.goTo({ pageIndex, fraction: 0 }),
+
+    openPage: async (pageIndex) => {
+      const source = preloader;
+      if (!source) return;
+      // Unpacking may take a moment, in which the reader may have moved on.
+      const isStillShown = () => {
+        const { first, last } = get().visible;
+        return source === preloader && pageIndex >= first && pageIndex <= last;
+      };
+      try {
+        const original = await source.getRawPageForLightbox(pageIndex);
+        if (isStillShown()) useUiStore.getState().openLightbox(original);
+      } catch (error) {
+        if (!isStillShown()) return;
+        console.error('Could not open the page', error);
+        useUiStore.getState().showToast('Couldn’t open the page.');
+      }
+    },
+
+    setHudVisible: (hudVisible) => {
+      if (hudVisible !== get().hudVisible) set({ hudVisible });
+    },
+
+    handleKey: (event) => {
+      const { key, altKey, ctrlKey, metaKey, shiftKey, defaultPrevented } = event;
+      // Alt+Left is Back, and sliders and dialogs have their own use for these keys.
+      if (altKey || ctrlKey || metaKey || defaultPrevented) return;
+      const target = event.target as Partial<Element> | null;
+      if (target?.closest?.('input, textarea, select, dialog')) return;
+
+      const mode = comicModeFor(get(), useSettingsStore.getState());
+      const step = shiftKey ? null : stepForKey(key, mode);
+      if (step) {
+        event.preventDefault();
+        get().step(step);
+        // A button needs Space for itself.
+      } else if (SCROLL_KEYS.includes(key) && !target?.closest?.('button')) {
+        view?.focus();
+      }
+    },
+  };
+});
+
+function stepForKey(key: string, mode: ComicReadingMode): 'forward' | 'back' | null {
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (mode === 'vertical-paginated') return null;
+    const side = key === 'ArrowRight' ? 'right' : 'left';
+    return stepTowards(side, mode === 'manga-rtl' ? 'rtl' : 'ltr');
+  }
+  if (mode !== 'vertical-paginated') return null;
+  return key === 'ArrowDown' ? 'forward' : key === 'ArrowUp' ? 'back' : null;
+}

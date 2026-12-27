@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ArchiveError,
@@ -12,6 +13,7 @@ import {
   comicFiles,
   comicFilesWithInfo,
   comicPage,
+  comicPageSize,
   createCbz,
   PAGE_PATHS,
 } from '../fixtures/synthetic-comic';
@@ -39,6 +41,23 @@ const open = (bytes: Uint8Array, archiveId = 'a') =>
 const extract = (path: string, archiveId = 'a') =>
   host.handle({ type: 'extractEntry', archiveId, path }) as Promise<ExtractedEntry>;
 const close = (archiveId = 'a') => host.handle({ type: 'closeArchive', archiveId });
+
+/** The beginning of a JPEG file of 500 x 700 pixels, with comments in front of its size. */
+function jpegWithNote(note: string): Uint8Array {
+  const segment = (marker: number, content: Buffer) =>
+    Buffer.concat([
+      Buffer.from([0xff, marker, (content.length + 2) >> 8, (content.length + 2) & 0xff]),
+      content,
+    ]);
+  const comments = note.match(/.{1,60000}/g) ?? [];
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      ...comments.map((comment) => segment(0xfe, Buffer.from(comment))),
+      segment(0xc0, Buffer.from([8, 700 >> 8, 700 & 0xff, 500 >> 8, 500 & 0xff, 3])),
+    ]),
+  );
+}
 
 const pathsOf = ({ pages }: ArchiveManifest) => pages.map(({ path }) => path);
 
@@ -76,7 +95,27 @@ describe('ZIP', () => {
       size: comicPage(1).length,
       mimeType: 'image/png',
       format: 'png',
+      ...comicPageSize(1),
     });
+    expect(manifest.pages.map(({ width, height }) => ({ width, height }))).toEqual(
+      [1, 2, 3, 4].map(comicPageSize),
+    );
+  });
+
+  it('finds the size of an image behind a long note', async () => {
+    const note = randomBytes(40_000).toString('base64url');
+    const late = jpegWithNote(note);
+    const manifest = await open(
+      createZip([
+        { name: '1.jpg', data: late },
+        { name: '2.jpg', data: late, stored: true },
+        { name: '3.jpg', data: jpegWithNote(note + note) },
+      ]),
+    );
+    const size = { width: 500, height: 700 };
+    // The third one would take unpacking too much of the file.
+    const unknown = { width: null, height: null };
+    expect(manifest.pages).toMatchObject([size, size, unknown]);
   });
 
   it('does not load any WASM', async () => {

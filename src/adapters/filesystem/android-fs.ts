@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { writeInChunks } from '@/adapters/chunked-write';
 import { KansoNative, orFallback } from '@/adapters/native/kanso-native';
+import { readWithSize } from '@/adapters/read-response';
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
 import { pickFile, pickFiles } from './file-input';
@@ -20,11 +21,13 @@ export class AndroidFileSystem implements FileSystemAdapter {
     if (storageKind !== 'internal') {
       throw new Error(`Storage kind "${storageKind}" is not supported on this device yet`);
     }
+    const target = locate(path);
+    const file = await Filesystem.stat(target).catch(() => null);
+    if (!file) throw new Error(`File not found: ${path}`);
     // Served by the WebView's local server, which avoids pushing base64 through the bridge.
-    const { uri } = await Filesystem.getUri(locate(path));
-    const response = await fetch(Capacitor.convertFileSrc(uri));
+    const response = await fetch(Capacitor.convertFileSrc(file.uri));
     if (!response.ok) throw new Error(`File not found: ${path}`);
-    return new Uint8Array(await response.arrayBuffer());
+    return readWithSize(response, file.size);
   }
 
   async writeAppFile(relativePath: string, data: Uint8Array): Promise<string> {

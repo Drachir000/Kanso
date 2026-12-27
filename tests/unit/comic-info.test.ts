@@ -66,6 +66,7 @@ describe('parseComicInfoXml', () => {
       author: 'Mio Kanda, Ren Abe',
       languageIso: 'ja',
       direction: 'rtl',
+      isManga: true,
       pageCount: 4,
       coverIndex: 2,
     });
@@ -82,6 +83,7 @@ describe('parseComicInfoXml', () => {
       author: '',
       languageIso: '',
       direction: 'auto',
+      isManga: null,
       pageCount: null,
       coverIndex: null,
     };
@@ -91,14 +93,14 @@ describe('parseComicInfoXml', () => {
   });
 
   it.each([
-    ['YesAndRightToLeft', 'rtl'],
-    ['yesandrighttoleft', 'rtl'],
-    ['No', 'ltr'],
-    ['Yes', 'auto'],
-    ['Unknown', 'auto'],
-    ['', 'auto'],
-  ])('understands Manga=%s as %s', (manga, direction) => {
-    expect(parse(`<Manga>${manga}</Manga>`)?.direction).toBe(direction);
+    ['YesAndRightToLeft', 'rtl', true],
+    ['yesandrighttoleft', 'rtl', true],
+    ['No', 'ltr', false],
+    ['Yes', 'auto', true],
+    ['Unknown', 'auto', null],
+    ['', 'auto', null],
+  ])('understands Manga=%s as %s', (manga, direction, isManga) => {
+    expect(parse(`<Manga>${manga}</Manga>`)).toMatchObject({ direction, isManga });
   });
 
   it.each([

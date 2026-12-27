@@ -36,6 +36,12 @@ ImageLightbox -> media-service.exportImage() -> AndroidNativeHooks.exportImageLo
 
 In a browser, `web-native.ts` downloads a `Blob` with the same bytes, and frees its URL after 10 s.
 
+## Reading large files
+
+`android-fs.ts` reads files through the local server of the WebView, because base64 over the bridge would need several times
+the memory. That server sends no `Content-Length`, so `arrayBuffer()` would have to grow and copy its buffer again and again.
+`readWithSize()` gets the size from `stat()` and fills one buffer of the right length.
+
 ## Testing on a phone
 
 Unit tests replace the plugin, so changes in Kotlin need a real device. A debug build can be controlled from the

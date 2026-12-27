@@ -153,11 +153,12 @@ describe('opening a book', () => {
   });
 
   it.each(['cbz', 'cbr', 'cb7'])('never gives a %s comic to the engine', async (format) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const comic = { id: 'b', filePath: `books/b.${format}`, format, writingMode: 'auto' };
     services.getBookById.mockResolvedValue(comic);
     const close = open();
-    await vi.waitFor(() => expect(phase()).toBe('comic'));
-    expect(useReaderStore.getState().book).toBe(comic);
+    await vi.waitFor(() => expect(phase()).toBe('unreadable'));
+    expect(logged).toHaveBeenCalled();
 
     close();
     expect(services.loadBookBytes).not.toHaveBeenCalled();

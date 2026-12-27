@@ -13,7 +13,8 @@ import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-m
 import { adaptStyles, manageChapterLoading } from './chapter-loading';
 import { extractImage, illustrationAt } from './image-extractor';
 import { SeamlessScrollController } from './seamless-scroll';
-import { detectPinch, detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
+import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
+import { detectPinch } from '@/engines/pinch';
 import {
   DEFAULT_BOOK_STYLES,
   FontFaceInjector,

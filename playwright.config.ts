@@ -30,6 +30,7 @@ export default defineConfig({
         'reader-settings.spec.ts',
         'lightbox.spec.ts',
         'comic-library.spec.ts',
+        'comic-reader.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },

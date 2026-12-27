@@ -1,3 +1,4 @@
+import { planDisplayCopy, type DisplayCopy } from '@/core/display-copy';
 import type { ImageFile } from '@/core/image-file';
 
 /**
@@ -16,6 +17,14 @@ export interface DisplayImage {
   displayHeight: number;
   /** True if `displayUrl` is a smaller copy instead of the original. */
   wasDownscaled: boolean;
+  /** Set if the copy shows a long strip in pieces that stand next to each other. */
+  columns?: DisplayCopy;
+}
+
+interface DecodeOptions {
+  maxDimension?: number;
+  /** Set if the caller can put the pieces of a long strip together again. */
+  allowColumns?: boolean;
 }
 
 const COPY_QUALITY = 0.92;
@@ -26,14 +35,14 @@ const COPY_QUALITY = 0.92;
  */
 export async function decodeForDisplay(
   { bytes, mimeType }: Pick<ImageFile, 'bytes' | 'mimeType'>,
-  { maxDimension = MAX_DISPLAY_DIMENSION }: { maxDimension?: number } = {},
+  { maxDimension = MAX_DISPLAY_DIMENSION, allowColumns = false }: DecodeOptions = {},
 ): Promise<DisplayImage> {
   const original = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeType });
   const decoded = await decode(original);
   try {
     const { width: naturalWidth, height: naturalHeight } = decoded;
-    const scale = maxDimension / Math.max(naturalWidth, naturalHeight);
-    if (scale >= 1) {
+    const plan = planDisplayCopy(decoded, maxDimension, { allowColumns });
+    if (!plan) {
       return {
         displayUrl: URL.createObjectURL(original),
         naturalWidth,
@@ -43,18 +52,17 @@ export async function decodeForDisplay(
         wasDownscaled: false,
       };
     }
-    const displayWidth = Math.max(1, Math.round(naturalWidth * scale));
-    const displayHeight = Math.max(1, Math.round(naturalHeight * scale));
     // Other types may be transparent, which JPEG cannot store.
     const type = mimeType === 'image/jpeg' ? mimeType : 'image/webp';
-    const copy = await drawCopy(decoded.source, displayWidth, displayHeight, type);
+    const copy = await drawCopy(decoded, plan, type);
     return {
       displayUrl: URL.createObjectURL(copy),
       naturalWidth,
       naturalHeight,
-      displayWidth,
-      displayHeight,
+      displayWidth: plan.width,
+      displayHeight: plan.height,
       wasDownscaled: true,
+      ...(plan.columnCount > 1 && { columns: plan }),
     };
   } finally {
     decoded.release();
@@ -86,29 +94,32 @@ async function decodeWithElement(image: Blob): Promise<DecodedImage> {
   try {
     await element.decode();
   } catch (error) {
-    URL.revokeObjectURL(url);
     throw new Error('The image cannot be shown', { cause: error });
+  } finally {
+    // The element keeps the image. The caller counts on at most one address per page.
+    URL.revokeObjectURL(url);
   }
   return {
     source: element,
     width: element.naturalWidth,
     height: element.naturalHeight,
-    release: () => URL.revokeObjectURL(url),
+    release: () => undefined,
   };
 }
 
 async function drawCopy(
-  source: ImageBitmap | HTMLImageElement,
-  width: number,
-  height: number,
+  { source, width: sourceWidth }: DecodedImage,
+  plan: DisplayCopy,
   type: string,
 ): Promise<Blob> {
+  const { width, height } = plan;
   const draw = (
     context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null,
   ): void => {
     if (!context) throw new Error('The image is too large to be shown');
     context.imageSmoothingQuality = 'high';
-    context.drawImage(source, 0, 0, width, height);
+    if (plan.columnCount === 1) context.drawImage(source, 0, 0, width, height);
+    else drawColumns(context, source, sourceWidth, plan);
   };
 
   if (typeof OffscreenCanvas !== 'undefined') {
@@ -127,4 +138,34 @@ async function drawCopy(
       COPY_QUALITY,
     ),
   );
+}
+
+/** Cuts a strip into pieces. Each one starts a little early and ends a little late. */
+function drawColumns(
+  context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  source: ImageBitmap | HTMLImageElement,
+  sourceWidth: number,
+  { columnCount, columnWidth, columnHeight, stripHeight, margin, scale }: DisplayCopy,
+): void {
+  for (let index = 0; index < columnCount; index += 1) {
+    const start = Math.max(0, index * columnHeight - margin);
+    const end = Math.min(stripHeight, (index + 1) * columnHeight + margin);
+    const left = index * (columnWidth + 2 * margin) + margin;
+    const top = margin - (index * columnHeight - start);
+    // The first, slightly larger one fills the space around the piece. When the browser scales the
+    // copy, the edges would otherwise blend with the emptiness next to them and show up as lines.
+    for (const extra of [margin, 0]) {
+      context.drawImage(
+        source,
+        0,
+        start / scale,
+        sourceWidth,
+        (end - start) / scale,
+        left - extra,
+        top - extra,
+        columnWidth + 2 * extra,
+        end - start + 2 * extra,
+      );
+    }
+  }
 }

@@ -45,7 +45,7 @@
 - Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open. On the web, `PRAGMA locking_mode = EXCLUSIVE;` must come first, which limits Kanso to one open tab.
 - **Single-Statement Rule**: Every `db.execute(sql, params)` call MUST contain strictly ONE SQL statement (required by `@capgo/capacitor-fast-sql`).
 - Every schema change increments `schema_migrations.version` and runs inside a transaction.
-- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`; `preset:comic` is reserved), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`.
+- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`, `preset:comic`), `comicReadingModes` (book id → reading mode, only for comics where the user chose one), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`.
 
 ```sql
 -- Migration tracking
@@ -351,7 +351,9 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 
 - **Excluded Archive Entries**: Ignore `__MACOSX/`, dotfiles (`/.`), `Thumbs.db`, `desktop.ini`, `ComicInfo.xml` (parsed separately for metadata), and any entry failing image magic-byte check.
 - **Damaged Archives**: Cut-off, encrypted or multi-part archives are refused with a reason. Only a single entry that is empty, no image or cannot be unpacked is left out (`docs/DECISIONS.md` 024).
-- **Oversized Texture Guard**: If `bitmap.width > 4096 || bitmap.height > 4096` (common in tall Webtoon strips or high-res colored scans), downscale display copy cleanly to `<= 4096px` max dimension while retaining original archive entry index so Lightbox Lossless Export always writes the 100% original file bytes.
+- **Oversized Texture Guard**: If `bitmap.width > 4096 || bitmap.height > 4096` (common in tall Webtoon strips or high-res colored scans), downscale display copy cleanly to `<= 4096px` max dimension while retaining original archive entry index so Lightbox Lossless Export always writes the 100% original file bytes. Long strips that would become too narrow are laid out in columns on one copy of at most 4096 x 4096 px and put together again on the page (`docs/DECISIONS.md` 030).
+- **Page Sizes**: The worker reads width and height from at most the first 64 KB of each page while listing the archive. Unknown sizes are laid out as 2:3 and corrected after decoding.
+- **Live Page Limit**: `[i-1, i, i+1, i+2]`, at most 4 Blob URLs. In 2-up the previous, current and next spread, at most 6. If 4 or more flat strips are visible at once, exactly the visible ones.
 
 ---
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getAdapters } from '@/adapters';
+import { comicPresetSchema, comicReadingModesSchema } from '@/core/comic-settings';
 import { customFontsSchema } from '@/core/fonts';
 import { customThemeSchema, THEME_IDS } from '@/core/themes';
 import {
@@ -24,6 +25,8 @@ const SETTING_SCHEMAS: {
   readingFlow: z.enum(READING_FLOWS),
   verticalReadingFlow: z.enum(READING_FLOWS),
   furigana: z.enum(FURIGANA_MODES),
+  'preset:comic': comicPresetSchema,
+  comicReadingModes: comicReadingModesSchema,
 };
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
@@ -42,6 +45,8 @@ export async function loadSettings(): Promise<AppSettings> {
     readingFlow: readSetting(stored, 'readingFlow'),
     verticalReadingFlow: readSetting(stored, 'verticalReadingFlow'),
     furigana: readSetting(stored, 'furigana'),
+    'preset:comic': readSetting(stored, 'preset:comic'),
+    comicReadingModes: readSetting(stored, 'comicReadingModes'),
   };
 }
 

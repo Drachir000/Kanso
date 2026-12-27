@@ -13,6 +13,8 @@ export interface ComicInfo {
   languageIso: string;
   /** `auto` if the file does not say. */
   direction: 'rtl' | 'ltr' | 'auto';
+  /** Null if the file does not say. Some mangas were flipped, so this is no direction yet. */
+  isManga: boolean | null;
   pageCount: number | null;
   /** Which page is the front cover, counted from 0. */
   coverIndex: number | null;
@@ -66,6 +68,7 @@ export function parseComicInfoXml(xml: string): ComicInfo | null {
     author: joinNames(writer, penciller) || text('author'),
     languageIso: text('languageiso'),
     direction: parseDirection(text('manga')),
+    isManga: parseIsManga(text('manga')),
     pageCount: parseNumber(text('pagecount')),
     coverIndex: findCover(pages),
   };
@@ -81,6 +84,11 @@ function parseDirection(manga: string): ComicInfo['direction'] {
     default:
       return 'auto';
   }
+}
+
+function parseIsManga(manga: string): boolean | null {
+  const value = manga.toLowerCase();
+  return value.startsWith('yes') ? true : value === 'no' ? false : null;
 }
 
 /** Programs write -1 for "unknown". */

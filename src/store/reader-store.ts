@@ -28,8 +28,7 @@ interface OpenBookOptions {
 }
 
 interface ReaderData {
-  /** `comic` shows what is known about the comic instead of its pages. */
-  phase: 'opening' | 'reading' | 'comic' | 'missing' | 'unreadable';
+  phase: 'opening' | 'reading' | 'missing' | 'unreadable';
   /** Technical reason why a book is unreadable. */
   problem: string | null;
   book: LibraryBook | null;
@@ -194,11 +193,8 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           return;
         }
         set({ book });
-        // The engine for ebooks must never get to see a comic.
-        if (isComicFormat(book.format)) {
-          set({ phase: 'comic' });
-          return;
-        }
+        // Comics have a store and an engine of their own. This one must never get to see them.
+        if (isComicFormat(book.format)) throw new Error('A comic is no ebook');
         applyPreferences();
         const [bytes, progress] = await Promise.all([
           loadBookBytes(book),

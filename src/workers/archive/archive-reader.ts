@@ -1,4 +1,5 @@
 import { isComicInfoPath, isExcludedArchiveEntry } from '@/core/comic-info';
+import { readImageSize } from '@/core/image-size';
 import { detectImageFormat } from '@/core/magic-bytes';
 import { ArchiveError, type ComicPageEntry } from '@/workers/archive-messages';
 
@@ -17,9 +18,6 @@ export interface WasmFiles {
   libarchive: () => Promise<ArrayBuffer>;
   unrar: () => Promise<ArrayBuffer>;
 }
-
-/** Enough to recognize every kind of image. */
-export const HEAD_BYTES = 16;
 
 /** No page is that large. Damaged archives may claim any size. */
 const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
@@ -47,8 +45,9 @@ export class ArchiveContents<Location> {
   addPage(path: string, size: number, head: Uint8Array, location: () => Location): void {
     const format = detectImageFormat(head);
     if (!format) return;
+    const { width, height } = readImageSize(head) ?? { width: null, height: null };
     this.found.set(path, {
-      page: { path, size, mimeType: format.mimeType, format: format.extension },
+      page: { path, size, mimeType: format.mimeType, format: format.extension, width, height },
       location: location(),
     });
   }
