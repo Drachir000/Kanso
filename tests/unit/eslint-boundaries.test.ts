@@ -43,6 +43,19 @@ describe('layer boundaries', () => {
     ['src/adapters/x.ts', "import 'foliate-js/view.js';"],
     ['src/services/x.ts', "import 'foliate-js/view.js';"],
     ['src/components/reader/x.tsx', "import 'foliate-js/view.js';"],
+    ['src/core/x.ts', "import 'fflate';"],
+    ['src/adapters/x.ts', "import 'fflate';"],
+    ['src/engines/comic/x.ts', "import 'fflate';"],
+    ['src/engines/comic/x.ts', "import 'node-unrar-js';"],
+    ['src/engines/comic/x.ts', "import 'libarchive.js/dist/libarchive.js';"],
+    ['src/services/x.ts', "import 'libarchive.js';"],
+    ['src/components/reader/x.tsx', "import 'fflate';"],
+    ['src/components/reader/x.tsx', "import 'libarchive.js';"],
+    ['src/components/reader/x.tsx', "import '@/workers/archive.worker';"],
+    ['src/pages/x.tsx', "import '../workers/archive.worker';"],
+    ['src/store/x.ts', "import 'node-unrar-js';"],
+    ['src/workers/x.ts', "import 'react';"],
+    ['src/workers/x.ts', "import 'foliate-js/view.js';"],
     ['src/App.tsx', "import './adapters';"],
     ['src/App.tsx', "import './adapters/index';"],
   ])('%s may not contain %s', async (filePath, code) => {
@@ -60,6 +73,8 @@ describe('layer boundaries', () => {
     ['src/adapters/x.ts', "import '@capacitor/core'; import '@/core/types';"],
     ['src/services/x.ts', "import '@/adapters'; import '@/core/types';"],
     ['src/engines/epub/x.ts', "import 'foliate-js/view.js'; import '@/core/types';"],
+    ['src/engines/comic/x.ts', "import '@/workers/archive-messages'; import '@/core/types';"],
+    ['src/workers/x.ts', "import 'fflate'; import 'libarchive.js'; import 'node-unrar-js';"],
     ['src/pages/x.tsx', "import 'react'; import '@/services/app-startup'; import '@/core/types';"],
   ])('%s may contain %s', async (filePath, code) => {
     expect(await violations(filePath, code)).toEqual([]);

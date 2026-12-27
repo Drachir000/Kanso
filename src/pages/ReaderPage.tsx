@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { MessageScreen } from '@/components/common/MessageScreen';
 import { TocPanel } from '@/components/panels/TocPanel';
+import { ComicDetails } from '@/components/reader/ComicDetails';
 import { EpubViewport } from '@/components/reader/EpubViewport';
 import { ReaderHud } from '@/components/reader/ReaderHud';
 import { SettingsSheet } from '@/components/reader/SettingsSheet';
@@ -10,10 +11,11 @@ import { useReaderStore } from '@/store/reader-store';
 import { useUiStore } from '@/store/ui-store';
 
 export function ReaderPage({ bookId }: { bookId: string }) {
-  const { phase, position, hudVisible, setHudVisible, handleKey } = useReaderStore();
+  const { phase, book, position, hudVisible, setHudVisible, handleKey } = useReaderStore();
   const panel = useUiStore((state) => state.panel?.kind);
   const failed = phase === 'missing' || phase === 'unreadable';
-  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && !failed));
+  const showsPages = !failed && phase !== 'comic';
+  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && showsPages));
 
   useEffect(() => {
     window.addEventListener('keydown', handleKey);
@@ -50,6 +52,11 @@ export function ReaderPage({ bookId }: { bookId: string }) {
           {panel === 'toc' && <TocPanel />}
           {panel === 'reader-settings' && <SettingsSheet />}
         </>
+      )}
+      {phase === 'comic' && book && (
+        <div className="absolute inset-0 overflow-y-auto">
+          <ComicDetails book={book} />
+        </div>
       )}
       {failed && (
         <div className="absolute inset-0 overflow-y-auto">

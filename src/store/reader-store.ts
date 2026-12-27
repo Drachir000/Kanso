@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isComicFormat } from '@/core/book-format';
 import { fontStackFor } from '@/core/fonts';
 import { stepTowards, type ReadingLayout, type ReadingPreferences } from '@/core/reading-mode';
 import { resolveTapAction, tapZonesFor } from '@/core/tap-zones';
@@ -27,7 +28,8 @@ interface OpenBookOptions {
 }
 
 interface ReaderData {
-  phase: 'opening' | 'reading' | 'missing' | 'unreadable';
+  /** `comic` shows what is known about the comic instead of its pages. */
+  phase: 'opening' | 'reading' | 'comic' | 'missing' | 'unreadable';
   /** Technical reason why a book is unreadable. */
   problem: string | null;
   book: LibraryBook | null;
@@ -192,6 +194,11 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           return;
         }
         set({ book });
+        // The engine for ebooks must never get to see a comic.
+        if (isComicFormat(book.format)) {
+          set({ phase: 'comic' });
+          return;
+        }
         applyPreferences();
         const [bytes, progress] = await Promise.all([
           loadBookBytes(book),

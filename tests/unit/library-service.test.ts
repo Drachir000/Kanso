@@ -10,13 +10,18 @@ import {
   loadBookBytes,
   loadCoverObjectUrl,
   saveWritingMode,
+  type BookFile,
   type ImportResult,
   type LibraryBook,
 } from '@/services/library-service';
+import { createRar } from '../fixtures/rar';
+import { ENCRYPTED_7Z, SOLID_7Z } from '../fixtures/seven-zip';
+import { comicPage, createCbz, LANTERN_INFO } from '../fixtures/synthetic-comic';
 import { createSyntheticEpub, type SyntheticEpubOptions } from '../fixtures/synthetic-epub';
 import { createZip } from '../fixtures/zip';
 import { installDomParsing } from '../helpers/dom-parsing';
 import { countRows } from '../helpers/fixtures';
+import { InThreadArchiveWorker } from '../helpers/in-thread-archive-worker';
 import { createTestAdapters, type TestAdapters } from '../helpers/test-adapters';
 
 const current = vi.hoisted((): { adapters: unknown } => ({ adapters: undefined }));
@@ -33,12 +38,20 @@ beforeEach(async () => {
   await runMigrations(db);
   adapters = createTestAdapters(db);
   current.adapters = adapters;
+  vi.stubGlobal('Worker', InThreadArchiveWorker);
 });
 
 afterEach(() => db.close());
 
 const small = (options: SyntheticEpubOptions = {}) =>
   createSyntheticEpub({ chapters: 2, paragraphsPerChapter: 2, ...options });
+
+const file = (name: string, bytes: Uint8Array): BookFile => ({
+  name,
+  read: () => Promise.resolve(bytes),
+});
+
+const page = { path: '1.png', data: comicPage(1) };
 
 function imported(result: ImportResult | undefined): LibraryBook {
   if (result?.status !== 'imported') throw new Error(`Not imported: ${JSON.stringify(result)}`);
@@ -48,7 +61,7 @@ function imported(result: ImportResult | undefined): LibraryBook {
 describe('importing', () => {
   it('stores metadata, the original file and the original cover', async () => {
     const { bytes, cover } = small({ title: 'The Lamp', author: 'Ada Example', language: 'en-GB' });
-    const [result] = await importBookFiles([{ name: 'lamp.epub', bytes }]);
+    const [result] = await importBookFiles([file('lamp.epub', bytes)]);
 
     const book = imported(result);
     expect(book).toMatchObject({
@@ -75,35 +88,30 @@ describe('importing', () => {
 
   it('reads EPUB 2 files, including their cover', async () => {
     const { bytes, cover } = small({ version: 2 });
-    const book = imported((await importBookFiles([{ name: 'old.epub', bytes }]))[0]);
+    const book = imported((await importBookFiles([file('old.epub', bytes)]))[0]);
     expect(book.title).toBe('The Quiet Harbour');
     expect(adapters.fileSystem.files.get(book.coverPath ?? '')).toEqual(cover);
   });
 
   it('accepts books without cover, author or title', async () => {
     const { bytes } = small({ cover: false, title: '', author: '' });
-    const book = imported((await importBookFiles([{ name: 'My_Notes.epub', bytes }]))[0]);
+    const book = imported((await importBookFiles([file('My_Notes.epub', bytes)]))[0]);
     expect(book).toMatchObject({ title: 'My Notes', author: '', coverPath: null });
     expect(await loadCoverObjectUrl(book)).toBeNull();
   });
 
   it('marks files on Android as internal', async () => {
     adapters.nativeHooks.isNativeAndroid = () => true;
-    const [result] = await importBookFiles([{ name: 'a.epub', bytes: small().bytes }]);
+    const [result] = await importBookFiles([file('a.epub', small().bytes)]);
     expect(imported(result).storageKind).toBe('internal');
   });
 
   it('recognises the same file again, also within one pick and under another name', async () => {
     const { bytes } = small();
-    const results = await importBookFiles([
-      { name: 'a.epub', bytes },
-      { name: 'copy of a.epub', bytes },
-    ]);
+    const results = await importBookFiles([file('a.epub', bytes), file('copy of a.epub', bytes)]);
     const book = imported(results[0]);
     expect(results[1]).toEqual({ status: 'duplicate', book });
-    expect(await importBookFiles([{ name: 'a.epub', bytes }])).toEqual([
-      { status: 'duplicate', book },
-    ]);
+    expect(await importBookFiles([file('a.epub', bytes)])).toEqual([{ status: 'duplicate', book }]);
     expect(await countRows(db, 'books')).toBe(1);
     expect(adapters.fileSystem.files.size).toBe(2);
   });
@@ -112,16 +120,17 @@ describe('importing', () => {
     vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const page = createZip([{ name: '1.png', data: 'x' }]);
     const results = await importBookFiles([
-      { name: 'manga.cbz', bytes: page },
-      { name: 'notes.txt', bytes: new TextEncoder().encode('hello') },
-      { name: 'not-a-book.epub', bytes: page },
-      { name: 'cut-off.epub', bytes: small().bytes.slice(0, 200) },
-      { name: 'good.epub', bytes: small().bytes },
+      file('manga.cbz', page),
+      file('notes.txt', new TextEncoder().encode('hello')),
+      file('not-a-book.epub', page),
+      file('cut-off.epub', small().bytes.slice(0, 200)),
+      file('good.epub', small().bytes),
     ]);
     expect(results.map((result) => ('reason' in result ? result.reason : result.status))).toEqual([
-      'comic',
+      'no-pages',
       'unsupported',
-      'damaged',
+      // Neither the content of an EPUB nor of a comic, whatever its name says.
+      'no-pages',
       'damaged',
       'imported',
     ]);
@@ -131,11 +140,134 @@ describe('importing', () => {
   it('leaves no files behind when the book cannot be saved', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(db, 'execute').mockRejectedValue(new Error('disk full'));
-    expect(await importBookFiles([{ name: 'a.epub', bytes: small().bytes }])).toEqual([
+    expect(await importBookFiles([file('a.epub', small().bytes)])).toEqual([
       { status: 'failed', filename: 'a.epub', reason: 'not-saved' },
     ]);
     expect(adapters.fileSystem.files.size).toBe(0);
     expect(logged).toHaveBeenCalled();
+  });
+});
+
+describe('importing comics', () => {
+  beforeEach(() => vi.spyOn(console, 'info').mockImplementation(() => undefined));
+
+  it('stores what ComicInfo.xml says, the marked cover and the original file', async () => {
+    const bytes = createCbz({ ...LANTERN_INFO, frontCover: 2 });
+    const book = imported((await importBookFiles([file('lantern.cbz', bytes)]))[0]);
+
+    expect(book).toMatchObject({
+      title: 'The Paper Lantern',
+      sortTitle: 'the paper lantern',
+      author: 'Mio Kanda, Ren Abe',
+      language: 'ja',
+      format: 'cbz',
+      pageCount: 4,
+      storageKind: 'opfs',
+      // The direction in ComicInfo.xml is only a hint, which must not look like a choice.
+      writingMode: 'auto',
+      readStatus: 'unread',
+      lastOpenedAt: null,
+      percent: 0,
+      fileSize: bytes.length,
+      fileHash: createHash('sha256').update(bytes).digest('hex'),
+      filePath: `books/${book.id}.cbz`,
+      coverPath: `covers/${book.id}.png`,
+    });
+    expect(await getBookById(book.id)).toEqual(book);
+    expect(await loadBookBytes(book)).toEqual(createCbz({ ...LANTERN_INFO, frontCover: 2 }));
+    expect(adapters.fileSystem.files.get(book.coverPath ?? '')).toEqual(comicPage(3));
+  });
+
+  it('goes by the content of an archive, not by its name', async () => {
+    const results = await importBookFiles([
+      file('misnamed.cbr', createCbz(null)),
+      file('River_Letters.cbz', createRar([page], { format: 'rar5' })),
+      file('Night Train.epub', createRar([page], { format: 'rar4', isSolid: true })),
+      file('orchard.zip', SOLID_7Z.bytes),
+    ]);
+    expect(
+      results
+        .map(imported)
+        .map(({ title, format, filePath, pageCount }) => [
+          title,
+          format,
+          filePath.slice(-4),
+          pageCount,
+        ]),
+    ).toEqual([
+      ['misnamed', 'cbz', '.cbz', 4],
+      ['River Letters', 'cbr', '.cbr', 1],
+      ['Night Train', 'cbr', '.cbr', 1],
+      ['The Glass Orchard', 'cb7', '.cb7', 4],
+    ]);
+  });
+
+  it('recognises the same comic again and deletes it with its cover', async () => {
+    const [first, second] = await importBookFiles([
+      file('a.cbz', createCbz()),
+      file('b.cbr', createCbz()),
+    ]);
+    const book = imported(first);
+    expect(second).toEqual({ status: 'duplicate', book });
+    expect(adapters.fileSystem.files.size).toBe(2);
+
+    await deleteBook(book.id);
+    expect(await listBooks()).toEqual([]);
+    expect(adapters.fileSystem.files.size).toBe(0);
+    imported((await importBookFiles([file('a.cbz', createCbz())]))[0]);
+  });
+
+  it('says why a comic cannot be opened, and stores nothing of it', async () => {
+    const results = await importBookFiles([
+      file('a.cb7', ENCRYPTED_7Z),
+      file('b.cbz', createZip([{ name: 'fake.jpg', data: 'text' }])),
+      file('c.cbr', createRar([page], { format: 'rar5' }).slice(0, -20)),
+      { name: 'd.cbz', read: () => Promise.reject(new DOMException('gone', 'NotFoundError')) },
+      { name: 'e.cbz', read: () => Promise.reject(new RangeError('Array buffer allocation')) },
+    ]);
+    expect(results).toEqual(
+      ['encrypted', 'no-pages', 'damaged', 'unreadable', 'too-large'].map((reason, index) => ({
+        status: 'failed',
+        filename: ['a.cb7', 'b.cbz', 'c.cbr', 'd.cbz', 'e.cbz'][index],
+        reason,
+      })),
+    );
+    expect(await countRows(db, 'books')).toBe(0);
+    expect(adapters.fileSystem.files.size).toBe(0);
+  });
+
+  it('leaves no files behind when the comic cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(db, 'execute').mockRejectedValue(new Error('disk full'));
+    expect(await importBookFiles([file('a.cbz', createCbz())])).toEqual([
+      { status: 'failed', filename: 'a.cbz', reason: 'not-saved' },
+    ]);
+    expect(adapters.fileSystem.files.size).toBe(0);
+  });
+
+  it('loads the picked files one after another', async () => {
+    const events: string[] = [];
+    const watched = (name: string, bytes: Uint8Array): BookFile => ({
+      name,
+      read: () => {
+        events.push(`read ${name}`);
+        return Promise.resolve(bytes);
+      },
+    });
+    const write = adapters.fileSystem.writeAppFile.bind(adapters.fileSystem);
+    vi.spyOn(adapters.fileSystem, 'writeAppFile').mockImplementation((path, data) => {
+      events.push(`write ${path.split('/')[0] ?? ''}`);
+      return write(path, data);
+    });
+    await importBookFiles([watched('a.cbz', createCbz()), watched('b.cb7', SOLID_7Z.bytes)]);
+    expect(events).toEqual([
+      'read a.cbz',
+      'write books',
+      'write covers',
+      'read b.cb7',
+      'write books',
+      'write covers',
+    ]);
   });
 });
 
@@ -144,13 +276,13 @@ describe('library', () => {
     const now = vi.spyOn(Date, 'now');
     for (const [index, title] of ['First', 'Second'].entries()) {
       now.mockReturnValue(1000 + index);
-      await importBookFiles([{ name: 'a.epub', bytes: small({ title }).bytes }]);
+      await importBookFiles([file('a.epub', small({ title }).bytes)]);
     }
     expect((await listBooks()).map((book) => book.title)).toEqual(['Second', 'First']);
   });
 
   it('creates a cover URL of the right type', async () => {
-    const [result] = await importBookFiles([{ name: 'a.epub', bytes: small().bytes }]);
+    const [result] = await importBookFiles([file('a.epub', small().bytes)]);
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cover');
     expect(await loadCoverObjectUrl(imported(result))).toBe('blob:cover');
     expect((create.mock.calls[0]?.[0] as Blob).type).toBe('image/png');
@@ -159,7 +291,7 @@ describe('library', () => {
   it('remembers the writing mode of single books', async () => {
     const files = [small({ title: 'One' }), small({ title: 'Two', direction: 'rtl' })];
     const results = await importBookFiles(
-      files.map(({ bytes }, index) => ({ name: `${index}.epub`, bytes })),
+      files.map(({ bytes }, index) => file(`${index}.epub`, bytes)),
     );
     const [one, two] = results.map(imported);
     if (!one || !two) throw new Error('Not imported');
@@ -180,8 +312,8 @@ describe('library', () => {
 
   it('deletes the row, the reading position and both files, and nothing else', async () => {
     const results = await importBookFiles([
-      { name: 'a.epub', bytes: small().bytes },
-      { name: 'b.epub', bytes: small({ title: 'Other' }).bytes },
+      file('a.epub', small().bytes),
+      file('b.epub', small({ title: 'Other' }).bytes),
     ]);
     const [book, other] = results.map(imported);
     if (!book || !other) throw new Error('Expected two books');
@@ -196,7 +328,7 @@ describe('library', () => {
   });
 
   it('removes a book from the library even if its files cannot be deleted', async () => {
-    const [result] = await importBookFiles([{ name: 'a.epub', bytes: small().bytes }]);
+    const [result] = await importBookFiles([file('a.epub', small().bytes)]);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(adapters.fileSystem, 'deleteAppFile').mockRejectedValue(new Error('locked'));
     await deleteBook(imported(result).id);

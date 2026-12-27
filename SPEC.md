@@ -13,7 +13,7 @@
 | **Mobile Shell** | Capacitor 9 | `@capacitor/core`, `@capacitor/cli`, `@capacitor/android` `^9.2.0` | `compileSdk 37` (Android 17), `minSdk 26`, `targetSdk 37`, native `SystemBars` |
 | **Native Android Build** | Java JDK + Gradle | OpenJDK 21 | Android SDK Build-Tools 37.x, Platform 37 |
 | **EPUB3 Engine** | `foliate-js` | Upstream git commit `78914ae` (MIT) + `patches/` | Handles EPUB2/3, MOBI, AZW3, FB2, CFI, `<ruby>`, `vertical-rl`, SVG overlays. The npm package of that name is not from the author (`docs/DECISIONS.md` 008) |
-| **Comic Archives** | `fflate` + `libarchive.js` | `fflate@^0.8.2`, `libarchive.js@^2.0.2` | `fflate` for ZIP; `libarchive.js` WASM Worker for RAR4/RAR5/7z |
+| **Comic Archives** | `fflate` + `libarchive.js` + `node-unrar-js` | `fflate@^0.8.4`, `libarchive.js@^2.0.2`, `node-unrar-js@^2.0.2` | `fflate` for ZIP; `libarchive.js` WASM for RAR4/RAR5/7z; UnRAR WASM for RAR files that libarchive cannot read, such as solid RAR4 (`docs/DECISIONS.md` 022, 023). All inside `archive.worker.ts` |
 | **SQLite (Android)** | `@capgo/capacitor-fast-sql` + `net.zetetic:sqlcipher-android` | `^9.0.0`, `4.20.0` | Via localhost HTTP. SQLCipher is required because Android's own SQLite has no FTS5 (`docs/DECISIONS.md` 001) |
 | **SQLite (Web)** | `@sqlite.org/sqlite-wasm` | `3.55.0-build1` | Official SQLite WASM in `sqlite.worker.ts`, OPFS SAH pool, no COOP/COEP headers needed |
 | **Japanese NLP** | `kuromoji-es` (or bundled ESM port) | Pure ESM + compressed IPAdic | Runs strictly inside `kuromoji.worker.ts` |
@@ -298,7 +298,7 @@ export interface FileSystemAdapter {
   writeAppFile(relativePath: string, data: Uint8Array): Promise<string>;
   deleteAppFile(relativePath: string): Promise<void>;
   listDirectory(path: string): Promise<DirectoryEntry[]>;
-  pickBookFiles(): Promise<Array<{ name: string; bytes: Uint8Array; externalPath?: string }>>;
+  pickBookFiles(): Promise<Array<{ name: string; read(): Promise<Uint8Array>; externalPath?: string }>>; // read one at a time
   pickFontFile(): Promise<{ name: string; bytes: Uint8Array } | null>;
   hasAllFilesAccess(): Promise<boolean>;
   requestAllFilesAccess(): Promise<boolean>;
@@ -340,8 +340,8 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 | Format | Magic Bytes (Hex) | Handler |
 | --- | --- | --- |
 | ZIP / EPUB / CBZ | `50 4B 03 04` (or `50 4B 05 06`) | `fflate` (Worker) |
-| RAR4 | `52 61 72 21 1A 07 00` | `libarchive.js` WASM (Worker) |
-| RAR5 | `52 61 72 21 1A 07 01 00` | `libarchive.js` WASM (Worker) |
+| RAR4 | `52 61 72 21 1A 07 00` | `libarchive.js` WASM, UnRAR WASM if solid or as fallback (Worker) |
+| RAR5 | `52 61 72 21 1A 07 01 00` | `libarchive.js` WASM, UnRAR WASM as fallback (Worker) |
 | 7-Zip (CB7) | `37 7A BC AF 27 1C` | `libarchive.js` WASM (Worker) |
 | JPEG | `FF D8 FF` | Native `createImageBitmap` / `<img>` |
 | PNG | `89 50 4E 47 0D 0A 1A 0A` | Native `createImageBitmap` / `<img>` |
@@ -350,6 +350,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 | GIF | `47 49 46 38` | Native `createImageBitmap` / `<img>` |
 
 - **Excluded Archive Entries**: Ignore `__MACOSX/`, dotfiles (`/.`), `Thumbs.db`, `desktop.ini`, `ComicInfo.xml` (parsed separately for metadata), and any entry failing image magic-byte check.
+- **Damaged Archives**: Cut-off, encrypted or multi-part archives are refused with a reason. Only a single entry that is empty, no image or cannot be unpacked is left out (`docs/DECISIONS.md` 024).
 - **Oversized Texture Guard**: If `bitmap.width > 4096 || bitmap.height > 4096` (common in tall Webtoon strips or high-res colored scans), downscale display copy cleanly to `<= 4096px` max dimension while retaining original archive entry index so Lightbox Lossless Export always writes the 100% original file bytes.
 
 ---

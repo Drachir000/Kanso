@@ -1,4 +1,4 @@
-import type { PickedFile } from './types';
+import type { PickedBookFile, PickedFile } from './types';
 
 export const BOOK_ACCEPT = '.epub,.cbz,.cbr,.cb7,.mobi,.azw3,.fb2';
 export const FONT_ACCEPT = '.ttf,.otf,.woff2';
@@ -10,14 +10,18 @@ export const FONT_ACCEPT = '.ttf,.otf,.woff2';
 export async function pickFiles(options: {
   accept?: string;
   multiple: boolean;
-}): Promise<PickedFile[]> {
+}): Promise<PickedBookFile[]> {
   const files = await openPicker(options);
-  return Promise.all(
-    files.map(async (file) => ({
-      name: file.name,
-      bytes: new Uint8Array(await file.arrayBuffer()),
-    })),
-  );
+  return files.map((file) => ({
+    name: file.name,
+    read: async () => new Uint8Array(await file.arrayBuffer()),
+  }));
+}
+
+/** Like `pickFiles()`, for one small file that is needed right away. */
+export async function pickFile(options: { accept?: string }): Promise<PickedFile | null> {
+  const [file] = await pickFiles({ ...options, multiple: false });
+  return file ? { name: file.name, bytes: await file.read() } : null;
 }
 
 function openPicker(options: { accept?: string; multiple: boolean }): Promise<File[]> {

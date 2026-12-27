@@ -1,7 +1,9 @@
 import { getAdapters } from '@/adapters';
-import { detectEbookFormat, type EbookFormat } from '@/core/book-format';
+import { detectBookFormat, isComicFormat } from '@/core/book-format';
 import { normalizeSortTitle } from '@/core/book-text';
 import type { Book, BookFormat, ReadStatus, StorageKind, WritingMode } from '@/core/types';
+import { ArchiveError } from '@/engines/comic/comic-archive';
+import { readComicMetadata } from '@/engines/comic/comic-metadata';
 import { readBookMetadata } from '@/engines/epub/book-metadata';
 import { sha256 } from './file-hash';
 
@@ -13,14 +15,24 @@ export interface LibraryBook extends Book {
 
 export interface BookFile {
   name: string;
-  bytes: Uint8Array;
+  read: () => Promise<Uint8Array>;
 }
 
-/**
- * `comic` and `unsupported` are files Kanso cannot open, `damaged` ones look like an ebook but
- * cannot be read, and `not-saved` means that storing the book failed.
- */
-export type ImportFailure = 'comic' | 'unsupported' | 'damaged' | 'not-saved';
+export type ImportFailure =
+  /** Neither a book nor a comic. */
+  | 'unsupported'
+  /** Looks like one, but is broken or incomplete. */
+  | 'damaged'
+  /** A comic that needs a password. */
+  | 'encrypted'
+  /** An archive without images. */
+  | 'no-pages'
+  /** Does not fit into memory. */
+  | 'too-large'
+  /** The file could not be loaded, for example because it is gone. */
+  | 'unreadable'
+  /** Storing the book failed. */
+  | 'not-saved';
 
 export type ImportResult =
   | { status: 'imported' | 'duplicate'; book: LibraryBook }
@@ -41,22 +53,32 @@ export function pickBookFiles(): Promise<BookFile[]> {
   return getAdapters().fileSystem.pickBookFiles();
 }
 
-/** Adds files one after another. A file that fails does not affect the others. */
+/**
+ * Adds files one after another, so that only one is in memory at a time. A file that fails does not
+ * affect the others.
+ */
 export async function importBookFiles(files: readonly BookFile[]): Promise<ImportResult[]> {
   const results: ImportResult[] = [];
   for (const file of files) results.push(await importBookFile(file));
   return results;
 }
 
-async function importBookFile({ name, bytes }: BookFile): Promise<ImportResult> {
+async function importBookFile(file: BookFile): Promise<ImportResult> {
+  const { name } = file;
   const failed = (reason: ImportFailure): ImportResult => ({
     status: 'failed',
     filename: name,
     reason,
   });
 
-  const format = detectEbookFormat(name, bytes);
-  if (format === 'comic') return failed('comic');
+  let bytes: Uint8Array;
+  try {
+    bytes = await file.read();
+  } catch (error) {
+    console.info(`Could not load "${name}"`, error);
+    return failed(error instanceof RangeError ? 'too-large' : 'unreadable');
+  }
+  const format = detectBookFormat(name, bytes);
   if (!format) return failed('unsupported');
 
   try {
@@ -64,11 +86,14 @@ async function importBookFile({ name, bytes }: BookFile): Promise<ImportResult> 
     const existing = await findBook('file_hash', hash);
     if (existing) return { status: 'duplicate', book: existing };
 
-    const metadata = await readBookMetadata(bytes, name).catch((error: unknown) => {
+    let metadata: BookDetails;
+    try {
+      metadata = await readDetails(format, bytes, name);
+    } catch (error) {
       console.info(`Could not read "${name}"`, error);
-      return null;
-    });
-    if (!metadata) return failed('damaged');
+      if (!isComicFormat(format)) return failed('damaged');
+      return failed(error instanceof ArchiveError ? error.code : 'unreadable');
+    }
     return { status: 'imported', book: await storeBook(format, bytes, hash, metadata) };
   } catch (error) {
     console.error(`Could not add "${name}"`, error);
@@ -76,16 +101,36 @@ async function importBookFile({ name, bytes }: BookFile): Promise<ImportResult> 
   }
 }
 
+/** What a file says about itself. */
+interface BookDetails {
+  title: string;
+  author: string;
+  language: string;
+  cover: { bytes: Uint8Array; mimeType: string } | null;
+  /** Only known for comics. */
+  pageCount: number | null;
+}
+
+/** Comics have an engine of their own. They never reach the one for ebooks. */
+async function readDetails(
+  format: BookFormat,
+  bytes: Uint8Array,
+  filename: string,
+): Promise<BookDetails> {
+  if (isComicFormat(format)) return readComicMetadata(bytes, filename);
+  return { ...(await readBookMetadata(bytes, filename)), pageCount: null };
+}
+
 /** Files first, then the row, so the library never lists a book whose file is missing. */
 async function storeBook(
-  format: EbookFormat,
+  format: BookFormat,
   bytes: Uint8Array,
   hash: string,
-  metadata: Awaited<ReturnType<typeof readBookMetadata>>,
+  details: BookDetails,
 ): Promise<LibraryBook> {
   const { database, fileSystem, nativeHooks } = getAdapters();
   const id = crypto.randomUUID();
-  const { title, author, language, cover } = metadata;
+  const { title, author, language, cover, pageCount } = details;
   const bookPath = `books/${id}.${format}`;
   const coverType = Object.entries(COVER_TYPES).find(([, type]) => type === cover?.mimeType);
   const coverPath = cover && coverType ? `covers/${id}.${coverType[0]}` : null;
@@ -95,8 +140,8 @@ async function storeBook(
     if (cover && coverPath) await fileSystem.writeAppFile(coverPath, cover.bytes);
     await database.execute(
       `INSERT INTO books (id, file_hash, file_path, storage_kind, format, title, sort_title,
-         author, language, cover_path, file_size, added_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         author, language, cover_path, page_count, file_size, added_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         hash,
@@ -108,6 +153,7 @@ async function storeBook(
         author,
         language,
         coverPath,
+        pageCount,
         bytes.length,
         Date.now(),
       ],

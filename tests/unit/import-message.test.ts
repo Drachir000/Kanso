@@ -17,7 +17,14 @@ describe('describeImport', () => {
     [[ok('imported')], 'Added “Emma”.'],
     [[ok('duplicate')], '“Emma” is already in your library.'],
     [[failed('a.epub')], '“a.epub” is damaged and can’t be opened.'],
-    [[failed('a.cbz', 'comic')], '“a.cbz” is a comic archive, which Kanso can’t open.'],
+    [[failed('a.txt', 'unsupported')], '“a.txt” isn’t a book or comic Kanso can open.'],
+    [
+      [failed('a.cbr', 'encrypted')],
+      '“a.cbr” is protected with a password, so Kanso can’t open it.',
+    ],
+    [[failed('a.cbz', 'no-pages')], '“a.cbz” doesn’t contain any images.'],
+    [[failed('a.cb7', 'too-large')], '“a.cb7” is too large to open on this device.'],
+    [[failed('a.cbz', 'unreadable')], '“a.cbz” couldn’t be read. Try again.'],
     [[ok('imported'), ok('imported')], 'Added 2 books.'],
     [
       [ok('imported'), ok('duplicate'), failed('a.epub'), failed('b.txt', 'unsupported')],

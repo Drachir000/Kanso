@@ -58,6 +58,7 @@ class FakeEngine {
 const services = vi.hoisted(() => ({
   getBookById: vi.fn(),
   getProgress: vi.fn(),
+  loadBookBytes: vi.fn(() => Promise.resolve(new Uint8Array())),
   saveWritingMode: vi.fn<(id: string, mode: WritingMode) => Promise<void>>(),
   saveSetting: vi.fn<(key: string, value: unknown) => Promise<void>>(),
   markOpened: vi.fn(() => Promise.resolve()),
@@ -76,7 +77,7 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   ...(await importOriginal<typeof LibraryService>()),
   getBookById: services.getBookById,
   saveWritingMode: services.saveWritingMode,
-  loadBookBytes: () => Promise.resolve(new Uint8Array()),
+  loadBookBytes: services.loadBookBytes,
   listBooks: () => Promise.resolve([]),
 }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: services.saveSetting }));
@@ -116,6 +117,7 @@ beforeEach(() => {
   services.getBookById.mockResolvedValue({
     id: 'b',
     filePath: 'books/b.epub',
+    format: 'epub',
     writingMode: 'auto',
   });
   services.getProgress.mockResolvedValue({ locationCfi: 'cfi-40' });
@@ -147,6 +149,22 @@ describe('opening a book', () => {
     close();
     expect(FakeEngine.latest.destroy).toHaveBeenCalled();
     expect(services.close).toHaveBeenCalled();
+    expect(useReaderStore.getState()).toMatchObject({ phase: 'opening', book: null });
+  });
+
+  it.each(['cbz', 'cbr', 'cb7'])('never gives a %s comic to the engine', async (format) => {
+    const comic = { id: 'b', filePath: `books/b.${format}`, format, writingMode: 'auto' };
+    services.getBookById.mockResolvedValue(comic);
+    const close = open();
+    await vi.waitFor(() => expect(phase()).toBe('comic'));
+    expect(useReaderStore.getState().book).toBe(comic);
+
+    close();
+    expect(services.loadBookBytes).not.toHaveBeenCalled();
+    expect(FakeEngine.latest.open).not.toHaveBeenCalled();
+    // It was not read, so it does not belong to the books to continue with.
+    expect(services.markOpened).not.toHaveBeenCalled();
+    expect(services.schedule).not.toHaveBeenCalled();
     expect(useReaderStore.getState()).toMatchObject({ phase: 'opening', book: null });
   });
 

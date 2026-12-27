@@ -1,7 +1,7 @@
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
-import { BOOK_ACCEPT, FONT_ACCEPT, pickFiles } from './file-input';
-import type { DirectoryEntry, FileSystemAdapter, PickedFile } from './types';
+import { BOOK_ACCEPT, FONT_ACCEPT, pickFile, pickFiles } from './file-input';
+import type { DirectoryEntry, FileSystemAdapter, PickedBookFile, PickedFile } from './types';
 
 interface AppFileStore {
   read(path: string): Promise<Uint8Array | null>;
@@ -150,13 +150,12 @@ export class WebFileSystem implements FileSystemAdapter {
     await (await this.store()).delete(normalizeAppPath(relativePath));
   }
 
-  pickBookFiles(): Promise<PickedFile[]> {
+  pickBookFiles(): Promise<PickedBookFile[]> {
     return pickFiles({ accept: BOOK_ACCEPT, multiple: true });
   }
 
-  async pickFontFile(): Promise<PickedFile | null> {
-    const [font] = await pickFiles({ accept: FONT_ACCEPT, multiple: false });
-    return font ?? null;
+  pickFontFile(): Promise<PickedFile | null> {
+    return pickFile({ accept: FONT_ACCEPT });
   }
 
   // Browsers cannot browse the device, so these report "nothing there".

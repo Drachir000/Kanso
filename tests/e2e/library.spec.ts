@@ -55,7 +55,7 @@ test('reports duplicates and files that are not books', async ({ page }) => {
     mimeType: 'text/plain',
     buffer: Buffer.from('hello'),
   });
-  await expect(status).toHaveText('“notes.txt” isn’t an ebook Kanso can open.');
+  await expect(status).toHaveText('“notes.txt” isn’t a book or comic Kanso can open.');
   await expect(allBooks(page).getByRole('listitem')).toHaveCount(1);
 
   await status.getByRole('button').click();

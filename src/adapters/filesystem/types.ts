@@ -14,6 +14,12 @@ export interface PickedFile {
   bytes: Uint8Array;
 }
 
+/** Not loaded yet, because a whole series of comics together would not fit into memory. */
+export interface PickedBookFile {
+  name: string;
+  read: () => Promise<Uint8Array>;
+}
+
 /** Contract from SPEC.md §4. */
 export interface FileSystemAdapter {
   readFileBytes(path: string, storageKind: StorageKind): Promise<Uint8Array>;
@@ -23,7 +29,7 @@ export interface FileSystemAdapter {
   deleteAppFile(relativePath: string): Promise<void>;
   listDirectory(path: string): Promise<DirectoryEntry[]>;
   /** Resolves to an empty array when the user cancels. */
-  pickBookFiles(): Promise<(PickedFile & { externalPath?: string })[]>;
+  pickBookFiles(): Promise<(PickedBookFile & { externalPath?: string })[]>;
   /** Resolves to null when the user cancels. */
   pickFontFile(): Promise<PickedFile | null>;
   hasAllFilesAccess(): Promise<boolean>;

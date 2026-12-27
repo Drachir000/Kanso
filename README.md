@@ -8,13 +8,15 @@ and usable as a web app on the desktop. No accounts, no ads, no tracking.
 ## Status
 
 Early development. You can import EPUB books, read them, and always continue exactly where you stopped.
+Comics can be added to the library, but not read yet.
 
 - [x] App shell for Android and web, local database, themes, test and build tooling
 - [x] EPUB reader with library, table of contents and exact resume
 - [x] Continuous scrolling, Japanese vertical text and furigana
 - [x] Typography settings, custom themes and fonts
 - [x] Full-screen image viewer with lossless export
-- [ ] Manga and comics (CBZ, CBR, CB7)
+- [x] Comics in the library (CBZ, CBR, CB7), with cover, title and author
+- [ ] Manga and comic viewer
 - [ ] Bookmarks, highlights and notes
 - [ ] Full-text search and spoiler-free "First Mention" lookup
 - [ ] Series grouping, shelves and device file browser
@@ -26,6 +28,9 @@ Early development. You can import EPUB books, read them, and always continue exa
 
 - **Add books**: "Import book" in the library takes one or more `.epub` files. Kanso keeps its own copy.
   MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
+- **Add comics**: the same button takes `.cbz`, `.cbr` and `.cb7` files. Kanso looks at the content, so a wrong
+  file ending does not matter. Title and author come from `ComicInfo.xml` if the comic has one. Archives with a password
+  or in several parts are not supported. Opening a comic shows its details for now.
 - **Turn pages**: tap the left or right side, swipe, or press the arrow keys. In books that run from right
   to left, the next page is on the left.
 - **Controls**: tap the middle for the title, reading settings, table of contents and a slider for the whole
@@ -100,3 +105,6 @@ Reports are written to `test-results/`.
 
 The bundled fonts Literata, Source Serif 4 and Atkinson Hyperlegible Next are licensed under the
 [SIL Open Font License](public/licenses/fonts.txt).
+
+Comic archives are opened with fflate, libarchive.js and node-unrar-js. The latter contains UnRAR, which may not be used
+to build a RAR compatible archiver. [All licenses](public/licenses/archives.txt).

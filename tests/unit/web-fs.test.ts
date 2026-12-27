@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WebFileSystem } from '@/adapters/filesystem/web-fs';
 
 // jsdom has no OPFS, so this covers the IndexedDB fallback. tests/e2e/storage.spec.ts runs the
@@ -46,7 +46,12 @@ describe('WebFileSystem', () => {
     Object.defineProperty(input, 'files', { value: [file] });
     input?.dispatchEvent(new Event('change'));
 
-    expect(await picking).toEqual([{ name: 'a.epub', bytes: new Uint8Array([80, 75]) }]);
+    const load = vi.spyOn(file, 'arrayBuffer');
+    const [picked] = await picking;
+    expect(picked?.name).toBe('a.epub');
+    // Nothing is loaded before it is needed.
+    expect(load).not.toHaveBeenCalled();
+    expect(await picked?.read()).toEqual(new Uint8Array([80, 75]));
     expect(document.querySelector('input')).toBeNull();
   });
 

@@ -18,47 +18,56 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 
 ## Source
 
-| Path                                | Purpose                                                                                                  |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `src/core/types.ts`                 | Domain models, one per database table, plus `AppSettings`                                                |
-| `src/core/sql-statement.ts`         | Counts SQL statements; backs the one-statement rule                                                      |
-| `src/core/app-path.ts`              | Validates paths inside the app's private storage                                                         |
-| `src/core/tap-zones.ts`             | Turns a tap position into back, controls or forward                                                      |
-| `src/core/reading-mode.ts`          | Resolves flow and writing mode; which side is forward                                                    |
-| `src/core/themes.ts`, `color.ts`    | All theme colours; what the app derives from a custom theme                                              |
-| `src/core/typography.ts`            | Preset profiles, slider ranges, defaults, schemas                                                        |
-| `src/core/fonts.ts`, `font-file.ts` | Font choices and imported fonts; recognizes font files                                                   |
-| `src/core/reader-css.ts`            | Builds the style sheets for chapters                                                                     |
-| `src/core/publisher-css.ts`         | Makes the styles of a book adjustable                                                                    |
-| `src/core/scroll-window.ts`         | Which chapters stay on the page while scrolling                                                          |
-| `src/core/book-format.ts`           | Ebook format from content first, file name second                                                        |
-| `src/core/magic-bytes.ts`           | Recognizes image types by their first bytes                                                              |
-| `src/core/image-file.ts`            | `ImageFile`: original bytes with name and type; what the viewer shows                                    |
-| `src/core/lightbox-transform.ts`    | Zoom, pan and dismiss rules of the image viewer, without a DOM                                           |
-| `src/core/book-text.ts`             | Sort titles, authors and languages from messy metadata                                                   |
-| `src/core/reading-progress.ts`      | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)                                      |
-| `src/adapters/index.ts`             | Platform registry: `initAdapters()`, `getAdapters()`                                                     |
-| `src/adapters/database/`            | SQLite on both platforms. See [modules/database.md](modules/database.md)                                 |
-| `src/adapters/filesystem/`          | App files and file pickers                                                                               |
-| `src/adapters/native/`              | Android features and their browser fallbacks. See [modules/android-native.md](modules/android-native.md) |
-| `src/adapters/chunked-write.ts`     | Writes large files on Android in pieces of 3 MB                                                          |
-| `src/workers/sqlite.worker.ts`      | Owns the web database (OPFS works only in workers)                                                       |
-| `src/engines/epub/`                 | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
-| `src/services/app-startup.ts`       | Startup sequence and failure reasons                                                                     |
-| `src/services/settings-service.ts`  | Reads and writes `app_settings`, validated with Zod                                                      |
-| `src/services/library-service.ts`   | Import, list, delete; book and cover files                                                               |
-| `src/services/progress-service.ts`  | Reading position; `ProgressSaver` saves it in time                                                       |
-| `src/services/font-service.ts`      | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
-| `src/services/system-service.ts`    | System bars: hidden while reading, icons that fit the theme                                              |
-| `src/services/media-service.ts`     | `exportImage()`: saves the exact bytes of an image                                                       |
-| `src/store/settings-store.ts`       | Current settings; `change()` saves at once, `adjust()` after a slider rests                              |
-| `src/store/library-store.ts`        | Books, import, grid or list                                                                              |
-| `src/store/reader-store.ts`         | The open book: engine, saver, controls, position, mode, styles, fonts                                    |
-| `src/store/ui-store.ts`             | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast                          |
-| `src/pages/`                        | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
-| `src/components/`                   | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
-| `src/styles/reader-themes.css`      | Colours until the saved theme is known                                                                   |
-| `src/styles/index.css`              | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`)                             |
+| Path                                              | Purpose                                                                                                  |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `src/core/types.ts`                               | Domain models, one per database table, plus `AppSettings`                                                |
+| `src/core/sql-statement.ts`                       | Counts SQL statements; backs the one-statement rule                                                      |
+| `src/core/app-path.ts`                            | Validates paths inside the app's private storage                                                         |
+| `src/core/tap-zones.ts`                           | Turns a tap position into back, controls or forward                                                      |
+| `src/core/reading-mode.ts`                        | Resolves flow and writing mode; which side is forward                                                    |
+| `src/core/themes.ts`, `color.ts`                  | All theme colours; what the app derives from a custom theme                                              |
+| `src/core/typography.ts`                          | Preset profiles, slider ranges, defaults, schemas                                                        |
+| `src/core/fonts.ts`, `font-file.ts`               | Font choices and imported fonts; recognizes font files                                                   |
+| `src/core/reader-css.ts`                          | Builds the style sheets for chapters                                                                     |
+| `src/core/publisher-css.ts`                       | Makes the styles of a book adjustable                                                                    |
+| `src/core/scroll-window.ts`                       | Which chapters stay on the page while scrolling                                                          |
+| `src/core/book-format.ts`                         | Book or comic format from content first, file name second                                                |
+| `src/core/magic-bytes.ts`                         | Recognizes archives and image types by their first bytes                                                 |
+| `src/core/zip-directory.ts`, `archive-headers.ts` | What a ZIP, RAR or 7z file says about itself, without unpacking it                                       |
+| `src/core/archive-path.ts`                        | Names of files in archives: encodings, separators                                                        |
+| `src/core/natural-sort.ts`                        | Order of comic pages                                                                                     |
+| `src/core/comic-info.ts`                          | Reads `ComicInfo.xml`; which files in an archive are junk                                                |
+| `src/core/image-file.ts`                          | `ImageFile`: original bytes with name and type; what the viewer shows                                    |
+| `src/core/lightbox-transform.ts`                  | Zoom, pan and dismiss rules of the image viewer, without a DOM                                           |
+| `src/core/book-text.ts`                           | Sort titles, authors and languages from messy metadata                                                   |
+| `src/core/reading-progress.ts`                    | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)                                      |
+| `src/adapters/index.ts`                           | Platform registry: `initAdapters()`, `getAdapters()`                                                     |
+| `src/adapters/database/`                          | SQLite on both platforms. See [modules/database.md](modules/database.md)                                 |
+| `src/adapters/filesystem/`                        | App files and file pickers                                                                               |
+| `src/adapters/native/`                            | Android features and their browser fallbacks. See [modules/android-native.md](modules/android-native.md) |
+| `src/adapters/chunked-write.ts`                   | Writes large files on Android in pieces of 3 MB                                                          |
+| `src/workers/sqlite.worker.ts`                    | Owns the web database (OPFS works only in workers)                                                       |
+| `src/workers/archive.worker.ts`, `archive/`       | Unpacks comics with fflate, libarchive and UnRAR                                                         |
+| `src/engines/comic/`                              | Comics: archive, metadata, images. See [modules/comic-engine.md](modules/comic-engine.md)                |
+| `src/engines/epub/`                               | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
+| `src/services/app-startup.ts`                     | Startup sequence and failure reasons                                                                     |
+| `src/services/settings-service.ts`                | Reads and writes `app_settings`, validated with Zod                                                      |
+| `src/services/library-service.ts`                 | Import, list, delete; book and cover files                                                               |
+| `src/services/progress-service.ts`                | Reading position; `ProgressSaver` saves it in time                                                       |
+| `src/services/font-service.ts`                    | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
+| `src/services/system-service.ts`                  | System bars: hidden while reading, icons that fit the theme                                              |
+| `src/services/media-service.ts`                   | `exportImage()`: saves the exact bytes of an image                                                       |
+| `src/store/settings-store.ts`                     | Current settings; `change()` saves at once, `adjust()` after a slider rests                              |
+| `src/store/library-store.ts`                      | Books, import, grid or list                                                                              |
+| `src/store/reader-store.ts`                       | The open book: engine, saver, controls, position, mode, styles, fonts                                    |
+| `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast                          |
+| `src/pages/`                                      | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
+| `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
+| `src/styles/reader-themes.css`                    | Colours until the saved theme is known                                                                   |
+| `src/styles/index.css`                            | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`)                             |
+
+Comics are imported, but there is no viewer yet: `reader-store` sets the phase `comic`, and `ReaderPage` shows
+`ComicDetails`. The format in the database comes from the content, so a ZIP named `.cbr` is stored as `cbz`.
 
 A book lives in `books/<id>.<ext>` and `covers/<id>.<ext>`. Import writes the files first and the row
 last, delete does the opposite, so a listed book always has its file. The same goes for imported fonts:
@@ -111,7 +120,7 @@ other SPEC §5 methods reject with `UNIMPLEMENTED`, and `orFallback()` turns tha
 | Reading                     | direct                                        | through the WebView's local server, not base64 |
 
 Pickers use `<input type="file">` everywhere. Android pickers do not filter by type, because Android
-knows no MIME type for most comic formats.
+knows no MIME type for most comic formats. Picked books are read one at a time, through `read()`.
 
 ## Tooling and tests
 
@@ -123,17 +132,20 @@ knows no MIME type for most comic formats.
 | `tests/unit/schema-lock.test.ts`       | Fails if migration 1 and the DDL in `SPEC.md` differ               |
 | `tests/unit/eslint-boundaries.test.ts` | Proves the layer rules fire                                        |
 | `tests/helpers/`                       | Row builders, on-disk database, in-memory adapters, DOM parsing    |
-| `tests/fixtures/`                      | Builds EPUB, ZIP, image and font files in memory; no real books    |
+| `tests/fixtures/`                      | Builds EPUB, comic, ZIP, RAR, image and font files; no real books  |
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings and image viewer on the production build, where workers, WASM, fonts and code loaded on demand can break).
+settings, image viewer and comic import on the production build, where workers, WASM, fonts and code loaded on
+demand can break).
 
 ## Invariants
 
 - Layers import downward only: UI and stores -> services and engines -> adapters and workers -> core.
 - `@capacitor/*`, `@capgo/*` and `@sqlite.org/*` are imported only in `src/adapters` and `src/workers`.
 - `foliate-js` is imported only in `src/engines/epub`. Comics never go through it.
+- `fflate`, `libarchive.js` and `node-unrar-js` are imported only in `src/workers`.
+- A comic archive that is cut off or encrypted is refused, never imported with a part of its pages.
 - Only positions with `reason: 'navigation'` are saved, and nothing may resize the page while reading.
 - Which side is forward is decided by `stepTowards()` alone, for taps, keys and swipes.
 - Styles that move text go into `BookStyles.layout`, all others into `paint`. Nobody checks where the text

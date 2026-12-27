@@ -4,8 +4,8 @@ import { writeInChunks } from '@/adapters/chunked-write';
 import { KansoNative, orFallback } from '@/adapters/native/kanso-native';
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
-import { pickFiles } from './file-input';
-import type { DirectoryEntry, FileSystemAdapter, PickedFile } from './types';
+import { pickFile, pickFiles } from './file-input';
+import type { DirectoryEntry, FileSystemAdapter, PickedBookFile, PickedFile } from './types';
 
 const APP_FOLDER = 'app-files';
 
@@ -45,13 +45,12 @@ export class AndroidFileSystem implements FileSystemAdapter {
   // Android knows no MIME type for most comic formats and would grey those files out,
   // so its pickers show every file.
 
-  pickBookFiles(): Promise<PickedFile[]> {
+  pickBookFiles(): Promise<PickedBookFile[]> {
     return pickFiles({ multiple: true });
   }
 
-  async pickFontFile(): Promise<PickedFile | null> {
-    const [font] = await pickFiles({ multiple: false });
-    return font ?? null;
+  pickFontFile(): Promise<PickedFile | null> {
+    return pickFile({});
   }
 
   async hasAllFilesAccess(): Promise<boolean> {

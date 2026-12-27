@@ -85,7 +85,7 @@ Kanso/
 ├── public/
 │   ├── manifest.webmanifest
 │   ├── icons/
-│   └── licenses/                    # License texts of bundled fonts
+│   └── licenses/                    # License texts of bundled fonts & archive libraries
 ├── src/
 │   ├── main.tsx
 │   ├── App.tsx
@@ -99,10 +99,13 @@ Kanso/
 │   │   ├── lightbox-transform.ts    # Zoom around a point, pan limits, dismiss thresholds
 │   │   ├── natural-sort.ts          # Natural numeric page & volume comparator
 │   │   ├── comic-info.ts            # ComicInfo.xml parser & image filter rules
+│   │   ├── zip-directory.ts         # ZIP central directory reader (incl. ZIP64)
+│   │   ├── archive-headers.ts       # RAR4/RAR5/7z: complete, solid, encrypted?
+│   │   ├── archive-path.ts          # Entry name decoding & path normalization
 │   │   ├── series-parser.ts         # 3-tier series extraction & normalization heuristics
 │   │   ├── spoiler-guard.ts         # Spoiler-free First-Mention boundary filter & ranking
 │   │   ├── japanese-text.ts         # Katakana->Hiragana, kanji detection, sentence extraction
-│   │   ├── book-format.ts           # Ebook format detection, content before extension
+│   │   ├── book-format.ts           # Book & comic format detection, content before extension
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
 │   │   ├── reading-progress.ts      # Percent, read status thresholds
 │   │   ├── tap-zones.ts             # Tap-zone grid & RTL/vertical-rl mirroring math
@@ -135,7 +138,9 @@ Kanso/
 │   │       └── web-native.ts        # Graceful browser fallbacks
 │   ├── workers/                     # LAYER 2: Background Web Workers
 │   │   ├── sqlite.worker.ts         # Web database (SQLite WASM + OPFS)
-│   │   ├── archive.worker.ts        # fflate (ZIP) + libarchive.js WASM (RAR4/RAR5/7z)
+│   │   ├── archive.worker.ts        # fflate (ZIP) + libarchive.js WASM (RAR4/RAR5/7z) + UnRAR WASM
+│   │   ├── archive-messages.ts      # Typed message contract & ArchiveError codes
+│   │   ├── archive/                 # ArchiveHost and one reader per library
 │   │   ├── kuromoji.worker.ts       # kuromoji-es morphological tokenizer
 │   │   └── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
 │   ├── engines/                     # LAYER 3: Rendering Engines
@@ -151,7 +156,9 @@ Kanso/
 │   │   │   ├── image-extractor.ts   # Raw unmodified illustration byte extraction
 │   │   │   └── annotations.ts       # SVG highlight rendering & CFI range utilities
 │   │   └── comic/
-│   │       ├── comic-archive.ts     # Magic-byte routing + worker client + page manifest
+│   │       ├── comic-archive.ts     # One open comic: page manifest, raw pages, cover
+│   │       ├── archive-client.ts    # Worker lifecycle, matches answers to requests
+│   │       ├── comic-metadata.ts    # Title, author, language, page count & cover for the library
 │   │       ├── image-decoder.ts     # Safe decoding, texture-limit guard & raw byte retention
 │   │       └── preloader.ts         # Sliding window [i-1..i+2] Blob URL lifecycle manager
 │   ├── services/                    # LAYER 3: Application Services
@@ -217,7 +224,7 @@ Kanso/
 
 ### B. Bulletproof Comic / Manga Pipeline
 1. User opens a `.cbz`/`.cbr`/`.cb7` → `ComicArchive` reads the first 16 bytes and runs `detectArchiveType()` (`src/core/magic-bytes.ts`).
-2. ZIP archives route to `fflate` inside `archive.worker.ts`; RAR4/RAR5/7z route to `libarchive.js` WASM inside `archive.worker.ts`.
+2. ZIP archives route to `fflate` inside `archive.worker.ts`; RAR4/RAR5/7z route to `libarchive.js` WASM inside `archive.worker.ts`. RAR files that libarchive cannot read, such as solid RAR4, route to UnRAR WASM.
 3. Worker lists entries, extracts `ComicInfo.xml` if present, filters out non-image junk via entry extension + magic-byte validation on decode, flattens folders, and sorts via `naturalCompare()`.
 4. `ComicPreloader` requests pages `[i-1, i, i+1, i+2]` asynchronously. If an image exceeds safe WebView GPU dimensions (e.g., `> 4096px` on either edge on mobile), `ImageDecoder` creates a downscaled display bitmap for rendering while keeping raw bytes accessible on demand for lossless export. Evicted pages immediately call `URL.revokeObjectURL()`.
 

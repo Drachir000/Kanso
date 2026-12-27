@@ -1,9 +1,12 @@
 import type { ImportFailure, ImportResult } from '@/services/library-service';
 
 const FAILURE_TEXT: Readonly<Record<ImportFailure, (filename: string) => string>> = {
-  comic: (name) => `“${name}” is a comic archive, which Kanso can’t open.`,
-  unsupported: (name) => `“${name}” isn’t an ebook Kanso can open.`,
+  unsupported: (name) => `“${name}” isn’t a book or comic Kanso can open.`,
   damaged: (name) => `“${name}” is damaged and can’t be opened.`,
+  encrypted: (name) => `“${name}” is protected with a password, so Kanso can’t open it.`,
+  'no-pages': (name) => `“${name}” doesn’t contain any images.`,
+  'too-large': (name) => `“${name}” is too large to open on this device.`,
+  unreadable: (name) => `“${name}” couldn’t be read. Try again.`,
   'not-saved': (name) => `“${name}” couldn’t be saved. Check your free storage and try again.`,
 };
 

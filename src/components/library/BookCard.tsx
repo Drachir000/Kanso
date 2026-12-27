@@ -1,4 +1,5 @@
 import { EllipsisVertical } from 'lucide-react';
+import { describeComic } from '@/core/book-format';
 import { formatPercent } from '@/core/reading-progress';
 import type { LibraryView } from '@/core/types';
 import type { LibraryBook } from '@/services/library-service';
@@ -11,6 +12,7 @@ export function BookCard({ book, view }: { book: LibraryBook; view: LibraryView 
   const openPanel = useUiStore((state) => state.openPanel);
   const showActions = () => openPanel({ kind: 'book-actions', bookId: book.id });
   const isGrid = view === 'grid';
+  const comic = describeComic(book);
 
   return (
     <li
@@ -37,6 +39,9 @@ export function BookCard({ book, view }: { book: LibraryBook; view: LibraryView 
               {book.title}
             </span>
             <span className="block truncate text-sm text-muted">{book.author}</span>
+            {comic && (
+              <span className="block truncate text-xs text-muted tabular-nums">{comic}</span>
+            )}
           </span>
           <ReadingState book={book} />
         </button>

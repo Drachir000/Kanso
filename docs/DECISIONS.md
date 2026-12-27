@@ -196,6 +196,55 @@ a message.
   is by keyboards and screen readers.
 - **A single tap waits 300 ms**, because it may become a double tap.
 
+## 022: libarchive.js is used without its own `Archive` class
+
+The class cannot tell an error from the end of the archive, never rejects if a file cannot be opened, and opens the
+archive again for every page without closing the previous one. It also starts a worker of its own, inside ours. So
+`libarchive-reader.ts` calls the WASM module of the package directly. That path is not documented, so check it when
+updating the package. `wasm-modules.d.ts` describes what is used.
+
+Every archive gets its own instance, because WASM memory can grow but never shrink. The module is compiled once.
+
+## 023: UnRAR helps where libarchive gives up
+
+libarchive cannot read solid RAR4 archives, not even in its newest source code. Calibre opens them, so Kanso should
+too. `node-unrar-js` is the official UnRAR as WASM (208 KB). It is loaded only for solid or old RAR4 files and for
+RAR files that libarchive fails on. libarchive stays the first choice, because it can unpack single pages.
+
+The license of UnRAR forbids using it to build a RAR _writer_. The RAR files for tests come from our own small
+writer. It follows the public description of RAR5 and the unpacking code of libarchive, not UnRAR.
+
+## 024: Archives are checked before they are unpacked
+
+libarchive reads a RAR5 file that was cut off as a shorter one without any error, and does not mark every encrypted
+file. A half downloaded volume would then lose its last chapters silently. `archive-headers.ts` walks through the
+headers and looks for the end mark. The headers also say whether the archive is solid or encrypted.
+
+Such an archive is refused as a whole, because missing pages would only be noticed in the middle of reading. The one
+exception is a ZIP file with a healthy table of contents: a page in it that cannot be unpacked is left out.
+
+Kanso does not compare the checksums of pages. libarchive returned a damaged page that was stored without compression as
+if nothing were wrong, and fflate does not look at checksums. So a damaged picture can go unnoticed until it is shown.
+
+## 025: Picked files are read one after another
+
+`pickBookFiles()` returned the bytes of all chosen files at once. Ten volumes of 300 MB would have needed 3 GB. Now
+it returns `{ name, read() }`, and the import reads a file when it is its turn.
+
+## 026: `ComicInfo.xml` is read by a small scanner
+
+A worker has no `DOMParser`, and one flat file is no reason for an XML library. The first version used one regular
+expression, which took seconds for a few thousand `<` characters. The scanner goes through the text once, so a
+hostile file cannot block the import. It never throws: without usable data, the file name becomes the title.
+
+## 027: Images above 4096 px are shown as a smaller copy
+
+Larger images can stay blank in a WebView, because the graphics chip cannot hold them. `decodeForDisplay()`
+therefore shrinks them, and only them. The original bytes stay as they are and are what gets exported.
+
+This is wrong for webtoons, where one strip can be 800 x 20000 px: it would become 164 px wide. The webtoon mode has to
+cut such strips into tiles instead.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the

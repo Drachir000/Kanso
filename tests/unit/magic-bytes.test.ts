@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { detectImageFormat } from '@/core/magic-bytes';
+import { detectArchiveType, detectImageFormat } from '@/core/magic-bytes';
+import { AVIF, CMYK_JPEG, DEEP_PNG, GIF, WEBP } from '../fixtures/image-types';
 import { PHOTO, PLATE } from '../fixtures/images';
+import { createRar } from '../fixtures/rar';
+import { SOLID_7Z } from '../fixtures/seven-zip';
+import { createZip } from '../fixtures/zip';
 
 const file = (...parts: (string | number[])[]) =>
   Uint8Array.from(
@@ -22,6 +26,9 @@ describe('detectImageFormat', () => {
   it('recognizes real files', () => {
     expect(detectImageFormat(PLATE.bytes)?.extension).toBe('png');
     expect(detectImageFormat(PHOTO.bytes)?.extension).toBe('jpg');
+    for (const { bytes, mimeType } of [WEBP, AVIF, GIF, CMYK_JPEG, DEEP_PNG]) {
+      expect(detectImageFormat(bytes)?.mimeType).toBe(mimeType);
+    }
   });
 
   it.each([
@@ -41,5 +48,40 @@ describe('detectImageFormat', () => {
     buffer.set(PLATE.bytes, 5);
     expect(detectImageFormat(buffer)).toBeNull();
     expect(detectImageFormat(buffer.subarray(5))?.extension).toBe('png');
+  });
+});
+
+describe('detectArchiveType', () => {
+  it.each([
+    ['ZIP', file('PK\x03\x04'), 'zip'],
+    ['an empty ZIP', file('PK\x05\x06'), 'zip'],
+    ['a ZIP in several parts', file('PK\x07\x08'), 'zip'],
+    ['RAR4', file('Rar!\x1a\x07\x00'), 'rar4'],
+    ['RAR5', file('Rar!\x1a\x07\x01\x00'), 'rar5'],
+    ['7z', file('7z', [0xbc, 0xaf, 0x27, 0x1c]), '7z'],
+  ])('recognizes %s', (_, bytes, type) => {
+    expect(detectArchiveType(bytes)).toBe(type);
+  });
+
+  it('recognizes real files', () => {
+    const page = { path: '1.png', data: PLATE.bytes };
+    expect(detectArchiveType(createZip([]))).toBe('zip');
+    expect(detectArchiveType(createRar([page], { format: 'rar4' }))).toBe('rar4');
+    expect(detectArchiveType(createRar([page], { format: 'rar5' }))).toBe('rar5');
+    expect(detectArchiveType(SOLID_7Z.bytes)).toBe('7z');
+  });
+
+  it.each([
+    ['an empty file', file()],
+    ['a cut-off RAR signature', file('Rar!\x1a\x07')],
+    ['a cut-off RAR5 signature', file('Rar!\x1a\x07\x01')],
+    ['an unknown version of RAR', file('Rar!\x1a\x07\x02\x00')],
+    ['a cut-off ZIP signature', file('PK\x03')],
+    ['another ZIP record', file('PK\x01\x02')],
+    ['a cut-off 7z signature', file('7z', [0xbc, 0xaf])],
+    ['a signature at the wrong place', file([0], 'PK\x03\x04')],
+    ['an image', PLATE.bytes],
+  ])('does not recognize %s', (_, bytes) => {
+    expect(detectArchiveType(bytes)).toBeNull();
   });
 });
