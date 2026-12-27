@@ -1,0 +1,62 @@
+import { ESLint } from 'eslint';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+// Proves that the layer rules in eslint.config.js fire. Type-aware rules are switched off
+// because the linted snippets are not part of the TypeScript project.
+let eslint: ESLint;
+
+beforeAll(() => {
+  eslint = new ESLint({
+    overrideConfig: { languageOptions: { parserOptions: { projectService: false } } },
+    ruleFilter: ({ ruleId }) => ruleId.startsWith('no-restricted-'),
+  });
+});
+
+async function violations(filePath: string, code: string): Promise<string[]> {
+  const [result] = await eslint.lintText(code, { filePath });
+  const fatal = result?.messages.find((message) => message.fatal);
+  if (fatal) throw new Error(fatal.message);
+  return result?.messages.map((message) => message.ruleId ?? '') ?? [];
+}
+
+describe('layer boundaries', () => {
+  it.each([
+    ['src/core/x.ts', "import 'react';"],
+    ['src/core/x.ts', "import '@capacitor/core';"],
+    ['src/core/x.ts', "import '@/adapters';"],
+    ['src/core/x.ts', "import '../adapters/index';"],
+    ['src/core/x.ts', "import '@/services/settings-service';"],
+    ['src/core/x.ts', "import '@/workers/sqlite.worker';"],
+    ['src/core/deep/x.ts', "import '../../store/ui-store';"],
+    ['src/adapters/x.ts', "import 'react';"],
+    ['src/adapters/x.ts', "import '@/services/settings-service';"],
+    ['src/adapters/database/x.ts', "import '../../services/settings-service';"],
+    ['src/workers/x.ts', "import '@/store/ui-store';"],
+    ['src/services/x.ts', "import '@capacitor/core';"],
+    ['src/services/x.ts', "import '@/store/ui-store';"],
+    ['src/engines/epub/x.ts', "import '../../components/common/IconButton';"],
+    ['src/store/x.ts', "import '@/adapters';"],
+    ['src/pages/x.tsx', "import '@capacitor/core';"],
+    ['src/pages/x.tsx', "import '@capgo/capacitor-fast-sql';"],
+    ['src/components/common/x.tsx', "import '../../adapters/index';"],
+    ['src/App.tsx', "import './adapters';"],
+    ['src/App.tsx', "import './adapters/index';"],
+  ])('%s may not contain %s', async (filePath, code) => {
+    expect(await violations(filePath, code)).toEqual(['no-restricted-imports']);
+  });
+
+  it('keeps browser globals out of src/core', async () => {
+    expect(await violations('src/core/x.ts', 'fetch(window.name);')).toEqual([
+      'no-restricted-globals',
+      'no-restricted-globals',
+    ]);
+  });
+
+  it.each([
+    ['src/adapters/x.ts', "import '@capacitor/core'; import '@/core/types';"],
+    ['src/services/x.ts', "import '@/adapters'; import '@/core/types';"],
+    ['src/pages/x.tsx', "import 'react'; import '@/services/app-startup'; import '@/core/types';"],
+  ])('%s may contain %s', async (filePath, code) => {
+    expect(await violations(filePath, code)).toEqual([]);
+  });
+});

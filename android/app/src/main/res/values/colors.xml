@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match the Paper Light background in src/styles/reader-themes.css. -->
+    <color name="splash_background">#FAF8F4</color>
+    <color name="splash_icon">#211F1B</color>
+    <color name="launcher_background">#211F1B</color>
+    <color name="launcher_foreground">#FAF8F4</color>
+</resources>

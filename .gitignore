@@ -7,6 +7,8 @@ dist/
 dist-ssr/
 dist-apk/
 *.local
+*.tsbuildinfo
+.eslintcache
 
 # Android & Capacitor generated/build artifacts
 android/.gradle/

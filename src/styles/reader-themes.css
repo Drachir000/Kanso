@@ -1,0 +1,56 @@
+/*
+ * Colour tokens per theme. `data-theme` works on any element, so previews can show a theme
+ * inside another one. Before the saved theme is known, the system preference decides.
+ */
+:root,
+[data-theme='paper'] {
+  color-scheme: light;
+  --kanso-bg: #faf8f4;
+  --kanso-surface: #ffffff;
+  --kanso-text: #211f1b;
+  --kanso-muted: #6b665c;
+  --kanso-border: #ddd8cd;
+  --kanso-accent: #8a3b26;
+}
+
+[data-theme='sepia'] {
+  color-scheme: light;
+  --kanso-bg: #f1e4cb;
+  --kanso-surface: #f8eeda;
+  --kanso-text: #44331f;
+  --kanso-muted: #735d40;
+  --kanso-border: #d8c5a2;
+  --kanso-accent: #8c3f1d;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --kanso-bg: #1d1e20;
+  --kanso-surface: #292b2e;
+  --kanso-text: #dcdad5;
+  --kanso-muted: #a09d96;
+  --kanso-border: #3c3f43;
+  --kanso-accent: #e0977c;
+}
+
+[data-theme='oled'] {
+  color-scheme: dark;
+  --kanso-bg: #000000;
+  --kanso-surface: #0f0f10;
+  --kanso-text: #d2cfc9;
+  --kanso-muted: #96938c;
+  --kanso-border: #2a2a2c;
+  --kanso-accent: #e0977c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --kanso-bg: #000000;
+    --kanso-surface: #0f0f10;
+    --kanso-text: #d2cfc9;
+    --kanso-muted: #96938c;
+    --kanso-border: #2a2a2c;
+    --kanso-accent: #e0977c;
+  }
+}

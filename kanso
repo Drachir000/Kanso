@@ -1,0 +1,370 @@
+#!/usr/bin/env bash
+#
+# Kanso's one command line tool. Works the same from fish, zsh and bash:
+#   ./kanso doctor | web | phone | apk [--install] | test
+#
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+readonly APP_ID='app.kanso.reader'
+readonly PORT="${KANSO_PORT:-5173}"
+readonly NODE_MAJOR=24
+readonly JAVA_MAJOR=21
+readonly ANDROID_API=37
+readonly APK_OUT='dist-apk/kanso-debug.apk'
+readonly SYNCED_CONFIG='android/app/src/main/assets/capacitor.config.json'
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+  BOLD=$'\e[1m' RED=$'\e[31m' GREEN=$'\e[32m' YELLOW=$'\e[33m' RESET=$'\e[0m'
+else
+  BOLD='' RED='' GREEN='' YELLOW='' RESET=''
+fi
+
+step() { printf '\n%s==> %s%s\n' "$BOLD" "$*" "$RESET"; }
+die() {
+  printf '%sError:%s %s\n' "$RED" "$RESET" "$*" >&2
+  exit 1
+}
+
+# --- Toolchain ---------------------------------------------------------------
+
+# Prints the major version of a node binary, or nothing if it does not run.
+node_major() { "$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true; }
+
+# Puts a new enough Node first on PATH for this script, even if the shell defaults to an older one.
+select_node() {
+  local candidate major
+  local -a candidates=()
+  if candidate="$(command -v node)"; then candidates+=("$candidate"); fi
+  candidates+=(/usr/bin/node /usr/local/bin/node)
+  # Newest nvm versions first. An unmatched pattern stays literal and is skipped below.
+  while IFS= read -r candidate; do candidates+=("$candidate"); done \
+    < <(printf '%s\n' "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node | sort -rV)
+
+  for candidate in "${candidates[@]}"; do
+    [[ -x "$candidate" ]] || continue
+    major="$(node_major "$candidate")"
+    if [[ -n "$major" ]] && ((major >= NODE_MAJOR)); then
+      PATH="$(dirname "$candidate"):$PATH"
+      export PATH
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Prints the major version of the JDK in the given home directory.
+java_major() {
+  "$1/bin/java" -version 2>&1 | sed -nE 's/^[^"]*version "([0-9]+).*/\1/p' | head -n 1
+}
+
+# Points JAVA_HOME at a JDK 21, the version the Android build is set up for.
+select_java() {
+  local home
+  local -a candidates=()
+  [[ -n "${JAVA_HOME:-}" ]] && candidates+=("$JAVA_HOME")
+  if home="$(command -v javac)"; then candidates+=("$(dirname "$(dirname "$(readlink -f "$home")")")"); fi
+  candidates+=(/usr/lib/jvm/java-"$JAVA_MAJOR"-openjdk /usr/lib/jvm/java-"$JAVA_MAJOR"-*)
+
+  for home in "${candidates[@]}"; do
+    if [[ -x "$home/bin/javac" && "$(java_major "$home")" == "$JAVA_MAJOR" ]]; then
+      export JAVA_HOME="$home"
+      return 0
+    fi
+  done
+  return 1
+}
+
+select_android_sdk() {
+  local sdk
+  for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /opt/android-sdk "$HOME/Android/Sdk"; do
+    if [[ -n "$sdk" && -d "$sdk" ]]; then
+      export ANDROID_HOME="$sdk"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_adb() {
+  if command -v adb >/dev/null; then
+    ADB="$(command -v adb)"
+  elif [[ -x "${ANDROID_HOME:-}/platform-tools/adb" ]]; then
+    ADB="$ANDROID_HOME/platform-tools/adb"
+  else
+    return 1
+  fi
+}
+
+# Prints "<serial> <state> <details>" per attached device.
+list_devices() { "$ADB" devices -l | sed -e 1d -e '/^[[:space:]]*$/d'; }
+
+require_web_tools() {
+  select_node || die "Node $NODE_MAJOR or newer is required. Run ./kanso doctor for help."
+  command -v pnpm >/dev/null || die 'pnpm is required. Run ./kanso doctor for help.'
+  if [[ ! -d node_modules || pnpm-lock.yaml -nt node_modules/.modules.yaml ]]; then
+    step 'Installing dependencies'
+    pnpm install --frozen-lockfile
+    touch node_modules/.modules.yaml
+  fi
+}
+
+port_answers() { (: <"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+
+# Fails before any slow work if another program already uses the port.
+require_free_port() {
+  ! port_answers ||
+    die "Port $PORT is already in use. Stop that program, or pick another port: env KANSO_PORT=5180 ./kanso $1"
+}
+
+require_android_tools() {
+  select_java || die "JDK $JAVA_MAJOR is required. Run ./kanso doctor for help."
+  select_android_sdk || die 'The Android SDK was not found. Run ./kanso doctor for help.'
+}
+
+# Sets SERIAL to the phone to use. ANDROID_SERIAL chooses between several.
+require_device() {
+  find_adb || die 'adb was not found. Run ./kanso doctor for help.'
+  local -a ready=()
+  mapfile -t ready < <(list_devices | awk '$2 == "device" { print $1 }')
+
+  if [[ -n "${ANDROID_SERIAL:-}" ]]; then
+    [[ " ${ready[*]} " == *" $ANDROID_SERIAL "* ]] || die "Device $ANDROID_SERIAL is not connected."
+    SERIAL="$ANDROID_SERIAL"
+  elif ((${#ready[@]} == 1)); then
+    SERIAL="${ready[0]}"
+  elif ((${#ready[@]} == 0)); then
+    list_devices | grep -q unauthorized &&
+      die 'The phone has not allowed USB debugging yet. Confirm the prompt on its screen.'
+    die 'No phone found. Connect it over USB and turn on USB debugging in the developer options.'
+  else
+    die "Several devices are connected: ${ready[*]}. Set ANDROID_SERIAL to one of them."
+  fi
+}
+
+# --- Commands ----------------------------------------------------------------
+
+cmd_doctor() {
+  local failures=0
+  ok() { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+  warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$*"; }
+  fail() {
+    printf '  %s✗%s %s\n' "$RED" "$RESET" "$1"
+    printf '      %s\n' "$2"
+    failures=$((failures + 1))
+  }
+
+  printf '%sWeb%s\n' "$BOLD" "$RESET"
+  local shell_node=''
+  shell_node="$(command -v node || true)"
+  if select_node; then
+    ok "Node $(node -v) ($(command -v node))"
+    if [[ -n "$shell_node" && "$shell_node" != "$(command -v node)" ]]; then
+      warn "Your shell uses $("$shell_node" -v) instead. ./kanso is fine, but plain pnpm commands need Node $NODE_MAJOR+."
+    fi
+  else
+    fail "Node $NODE_MAJOR or newer not found" 'sudo pacman -S nodejs-lts-krypton'
+  fi
+
+  local pnpm_version
+  if pnpm_version="$(pnpm -v 2>/dev/null)" && ((${pnpm_version%%.*} >= 10)); then
+    ok "pnpm $pnpm_version"
+  else
+    fail 'pnpm 10 or newer not found' 'sudo pacman -S pnpm'
+  fi
+
+  printf '%sAndroid%s\n' "$BOLD" "$RESET"
+  if select_java; then
+    ok "JDK $JAVA_MAJOR ($JAVA_HOME)"
+  else
+    fail "JDK $JAVA_MAJOR not found" "sudo pacman -S jdk$JAVA_MAJOR-openjdk"
+  fi
+
+  local configured_sdk="${ANDROID_HOME:-}"
+  if select_android_sdk; then
+    ok "Android SDK ($ANDROID_HOME)"
+    [[ "$configured_sdk" == "$ANDROID_HOME" ]] ||
+      warn "ANDROID_HOME is not set to it. For fish: set -Ux ANDROID_HOME $ANDROID_HOME"
+    check_sdk_package 'Platform' platforms "android-$ANDROID_API*" "platforms;android-$ANDROID_API.0"
+    check_sdk_package 'Build tools' build-tools "$ANDROID_API.*" "build-tools;$ANDROID_API.0.0"
+  else
+    fail 'Android SDK not found' 'Install android-sdk-cmdline-tools-latest (AUR), then set ANDROID_HOME'
+  fi
+
+  if find_adb; then
+    ok "adb $("$ADB" version | sed -n 's/^Version //p') ($ADB)"
+    local devices
+    devices="$(list_devices)"
+    if [[ -z "$devices" ]]; then
+      warn 'No phone connected (only needed for ./kanso phone and ./kanso apk --install)'
+    else
+      local serial state details model
+      while read -r serial state details; do
+        model="$(sed -nE 's/.*model:([^ ]+).*/\1/p' <<<"$details")"
+        if [[ "$state" == device ]]; then
+          ok "Phone: ${model//_/ } (Android $("$ADB" -s "$serial" shell getprop ro.build.version.release </dev/null | tr -d '\r'))"
+        else
+          warn "Phone $serial is $state. Check the USB debugging prompt on its screen."
+        fi
+      done <<<"$devices"
+    fi
+  else
+    fail 'adb not found' 'sudo pacman -S android-tools'
+  fi
+
+  echo
+  if ((failures > 0)); then
+    printf '%s%d problem(s) found.%s\n' "$RED" "$failures" "$RESET"
+    return 1
+  fi
+  printf '%sEverything needed is installed.%s\n' "$GREEN" "$RESET"
+}
+
+# check_sdk_package <label> <folder> <pattern> <package id>
+check_sdk_package() {
+  local found
+  found="$(find "$ANDROID_HOME/$2" -mindepth 1 -maxdepth 1 -name "$3" -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+  if [[ -n "$found" ]]; then
+    ok "$1 $found"
+  else
+    # sdkmanager keeps working: since command-line tools 24 it forwards to `android sdk install`.
+    fail "$1 $ANDROID_API not installed" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager '$4'"
+  fi
+}
+
+cmd_web() {
+  require_free_port web
+  require_web_tools
+  exec pnpm exec vite --port "$PORT"
+}
+
+# sync_android [live reload URL]
+sync_android() {
+  KANSO_LIVE_RELOAD_URL="${1:-}" pnpm exec cap sync android
+}
+
+build_debug_apk() {
+  # Builds only what the app needs, not every plugin's own archive.
+  (cd android && ./gradlew :app:assembleDebug --console=plain --quiet)
+  BUILT_APK='android/app/build/outputs/apk/debug/app-debug.apk'
+  [[ -f "$BUILT_APK" ]] || die "Gradle finished without producing $BUILT_APK"
+}
+
+launch_app() { "$ADB" -s "$SERIAL" shell am start -n "$APP_ID/.MainActivity" >/dev/null; }
+
+cmd_phone() {
+  require_free_port phone
+  require_web_tools
+  require_android_tools
+  require_device
+  local url="http://localhost:$PORT"
+
+  [[ -f dist/index.html ]] || pnpm build # `cap sync` insists on a web build
+
+  # The live-reload address only ever lands in a git-ignored file. Remove it again on exit.
+  # Interrupting Vite with Ctrl+C is the normal way out.
+  trap 'restore_after_phone' EXIT
+  trap 'exit 0' INT TERM
+
+  step 'Preparing the live-reload app'
+  sync_android "$url"
+  build_debug_apk
+
+  step 'Installing and starting it'
+  "$ADB" -s "$SERIAL" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null
+  "$ADB" -s "$SERIAL" install -r "$BUILT_APK"
+
+  # Vite must answer before the app asks for the page.
+  (
+    for _ in {1..100}; do
+      if port_answers; then
+        launch_app
+        exit
+      fi
+      sleep 0.1
+    done
+  ) &
+
+  step "Live reload is running. Press Ctrl+C to stop."
+  pnpm exec vite --port "$PORT"
+}
+
+restore_after_phone() {
+  trap - EXIT INT TERM
+  step 'Cleaning up'
+  "$ADB" -s "$SERIAL" reverse --remove "tcp:$PORT" 2>/dev/null || true
+  sync_android >/dev/null
+  echo 'The installed app still expects the dev server. Run ./kanso apk --install for a standalone one.'
+}
+
+cmd_apk() {
+  local install=false
+  case "${1:-}" in
+    '') ;;
+    --install) install=true ;;
+    *) die "Unknown option for apk: $1" ;;
+  esac
+
+  require_web_tools
+  require_android_tools
+  if $install; then require_device; fi
+
+  step 'Building the web app'
+  pnpm build
+  step 'Syncing the Android project'
+  sync_android
+  ! grep -q '"server"' "$SYNCED_CONFIG" || die "$SYNCED_CONFIG contains a live-reload address"
+  step 'Building the APK'
+  build_debug_apk
+  mkdir -p "$(dirname "$APK_OUT")"
+  cp "$BUILT_APK" "$APK_OUT"
+  printf '\n%sAPK:%s %s (%s)\n' "$GREEN" "$RESET" "$ROOT/$APK_OUT" "$(du -h "$APK_OUT" | cut -f 1)"
+
+  if $install; then
+    step 'Installing on the phone'
+    "$ADB" -s "$SERIAL" install -r "$APK_OUT"
+    launch_app
+  fi
+}
+
+cmd_test() {
+  require_web_tools
+  step 'Type check'
+  pnpm typecheck
+  step 'Lint and formatting'
+  pnpm lint
+  step 'Unit and integration tests'
+  pnpm test:unit
+  step 'Browser tests'
+  pnpm test:e2e
+  printf '\n%sAll checks passed.%s Reports: test-results/{vitest,playwright}-junit.xml\n' "$GREEN" "$RESET"
+}
+
+usage() {
+  cat <<'TEXT'
+Usage: ./kanso <command>
+
+  doctor            Check that all required tools are installed
+  web               Run the web app at http://127.0.0.1:5173
+  phone             Run the app on the connected phone with live reload
+  apk [--install]   Build dist-apk/kanso-debug.apk, optionally install and start it
+  test              Type check, lint, unit tests and browser tests
+
+Set KANSO_PORT to use another port than 5173 for web and phone.
+TEXT
+}
+
+case "${1:-}" in
+  doctor) cmd_doctor ;;
+  web) cmd_web ;;
+  phone) cmd_phone ;;
+  apk) cmd_apk "${@:2}" ;;
+  test) cmd_test ;;
+  '' | help | -h | --help) usage ;;
+  *)
+    usage >&2
+    die "Unknown command: $1"
+    ;;
+esac

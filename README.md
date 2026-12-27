@@ -1,0 +1,64 @@
+# Kanso
+
+簡素 — _simplicity, clarity, zero clutter_.
+
+A local-first reader for ebooks, light novels and manga. Built for Android (Pixel 10 Pro, Android 17)
+and usable as a web app on the desktop. No accounts, no ads, no tracking.
+
+## Status
+
+Early development. The app starts, stores its data on the device, and lets you choose a theme.
+It cannot open books yet.
+
+- [x] App shell for Android and web, local database, themes, test and build tooling
+- [ ] EPUB reader with library, table of contents and exact resume
+- [ ] Continuous scrolling, Japanese vertical text and furigana
+- [ ] Typography settings, custom themes and fonts
+- [ ] Full-screen image viewer with lossless export
+- [ ] Manga and comics (CBZ, CBR, CB7)
+- [ ] Bookmarks, highlights and notes
+- [ ] Full-text search and spoiler-free "First Mention" lookup
+- [ ] Series grouping, shelves and device file browser
+- [ ] On-demand kanji hints, offline dictionary, vocabulary export, translation
+- [ ] Jellyfin client
+- [ ] Volume-key page turns, reading stats, backup and restore
+
+## Requirements
+
+| For        | You need                                                       |
+| ---------- | -------------------------------------------------------------- |
+| Web        | Node.js 24+, pnpm 10+                                          |
+| Android    | JDK 21, Android SDK with Platform 37 and Build-Tools 37, `adb` |
+| Your phone | USB debugging turned on in the developer options               |
+
+`./kanso doctor` checks all of this and prints the command to install whatever is missing.
+
+If your shell defaults to an older Node (for example through nvm), `./kanso` finds a newer installed
+one by itself. Plain `pnpm` commands need Node 24 on your `PATH`.
+
+## Usage
+
+```sh
+./kanso web              # web app at http://127.0.0.1:5173
+./kanso phone            # app on the connected phone, reloading as you edit
+./kanso apk              # build dist-apk/kanso-debug.apk
+./kanso apk --install    # build, install and start it
+./kanso test             # type check, lint, unit tests, browser tests
+```
+
+- Port taken? `env KANSO_PORT=5180 ./kanso web` (also works for `phone`).
+- Several phones? `env ANDROID_SERIAL=<serial> ./kanso phone`. `adb devices` lists the serials.
+- After `./kanso phone`, the installed app only works while the dev server runs.
+  `./kanso apk --install` puts a standalone version back. Your data is kept.
+- On the web, Kanso can be open in one tab at a time.
+
+The browser tests need Playwright's Chromium once: `pnpm exec playwright install chromium`.
+Reports are written to `test-results/`.
+
+## Project documentation
+
+- [`VISION.md`](VISION.md): what Kanso is for
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): layers, folders, roadmap
+- [`SPEC.md`](SPEC.md): versions, database schema, interfaces
+- [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md): where to find things
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): why things are the way they are

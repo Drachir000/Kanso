@@ -1,0 +1,7 @@
+# fast-sql pins an older sqlite-wasm for its own web mode, which Kanso does not use.
+# Forcing one version keeps a single WASM binary in the bundle.
+overrides:
+  '@capgo/capacitor-fast-sql>@sqlite.org/sqlite-wasm': 3.55.0-build1
+
+allowBuilds:
+  esbuild: true

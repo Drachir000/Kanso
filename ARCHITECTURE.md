@@ -117,6 +117,7 @@ Kanso/
 │   │       ├── android-native.ts    # Bridges KansoNativePlugin.kt & SystemBars
 │   │       └── web-native.ts        # Graceful browser fallbacks
 │   ├── workers/                     # LAYER 2: Background Web Workers
+│   │   ├── sqlite.worker.ts         # Web database (SQLite WASM + OPFS)
 │   │   ├── archive.worker.ts        # fflate (ZIP) + libarchive.js WASM (RAR4/RAR5/7z)
 │   │   ├── kuromoji.worker.ts       # kuromoji-es morphological tokenizer
 │   │   └── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
@@ -132,6 +133,8 @@ Kanso/
 │   │       ├── image-decoder.ts     # Safe decoding, texture-limit guard & raw byte retention
 │   │       └── preloader.ts         # Sliding window [i-1..i+2] Blob URL lifecycle manager
 │   ├── services/                    # LAYER 3: Application Services
+│   │   ├── app-startup.ts           # Opens adapters, runs migrations, loads settings
+│   │   ├── settings-service.ts      # Zod-validated app_settings access
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export

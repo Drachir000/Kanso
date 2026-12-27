@@ -13,7 +13,8 @@
 | **Native Android Build** | Java JDK + Gradle | OpenJDK 21 | Android SDK Build-Tools 37.x, Platform 37 |
 | **EPUB3 Engine** | `foliate-js` | Pinned git/npm module (MIT) | Handles EPUB2/3, MOBI, AZW3, FB2, CFI, `<ruby>`, `vertical-rl`, SVG overlays |
 | **Comic Archives** | `fflate` + `libarchive.js` | `fflate@^0.8.2`, `libarchive.js@^2.0.2` | `fflate` for ZIP; `libarchive.js` WASM Worker for RAR4/RAR5/7z |
-| **SQLite (Android + Web)** | `@capgo/capacitor-fast-sql` | `^9.0.0` | Native SQLite via localhost HTTP on Android; official SQLite WASM + OPFS on Web |
+| **SQLite (Android)** | `@capgo/capacitor-fast-sql` + `net.zetetic:sqlcipher-android` | `^9.0.0`, `4.20.0` | Via localhost HTTP. SQLCipher is required because Android's own SQLite has no FTS5 (`docs/DECISIONS.md` 001) |
+| **SQLite (Web)** | `@sqlite.org/sqlite-wasm` | `3.55.0-build1` | Official SQLite WASM in `sqlite.worker.ts`, OPFS SAH pool, no COOP/COEP headers needed |
 | **Japanese NLP** | `kuromoji-es` (or bundled ESM port) | Pure ESM + compressed IPAdic | Runs strictly inside `kuromoji.worker.ts` |
 | **Unit & Integration Tests** | Vitest + Testing Library + `jsdom` | Vitest `^3.1.0` | Built-in JUnit XML reporter (`vitest-junit.xml`) |
 | **Web E2E Tests** | Playwright | `@playwright/test@^1.52.0` | Built-in JUnit XML reporter (`playwright-junit.xml`) |
@@ -26,7 +27,7 @@
   - `appId`: `'app.kanso.reader'`
   - `appName`: `'Kanso'`
   - `webDir`: `'dist'`
-  - `plugins.SystemBars.insetsHandling`: `'native'` (use standard CSS `env(safe-area-inset-top|bottom|left|right)`).
+  - `plugins.SystemBars.insetsHandling`: `'native'` (use standard CSS `env(safe-area-inset-top|bottom|left|right)`), with `initialViewportFitValueHint`: `'cover'` to avoid a layout jump on start.
   - `android.allowMixedContent`: `false` (except explicit loopback cleartext via `network_security_config.xml` for `@capgo/capacitor-fast-sql` localhost server and user-configured LAN Jellyfin servers).
 - **Android 17 Cleartext & LAN Config (`android/app/src/main/res/xml/network_security_config.xml`)**:
   - Explicitly permits `cleartextTrafficPermitted="true"` for `127.0.0.1` / `localhost` (required by `@capgo/capacitor-fast-sql`) and optionally local LAN Jellyfin HTTP servers when user enables local HTTP.
@@ -40,7 +41,7 @@
 ## 3. Locked SQLite Schema (`kanso.db`)
 
 **Mandatory Database Pragmas & Rules:**
-- Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open.
+- Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open. On the web, `PRAGMA locking_mode = EXCLUSIVE;` must come first, which limits Kanso to one open tab.
 - **Single-Statement Rule**: Every `db.execute(sql, params)` call MUST contain strictly ONE SQL statement (required by `@capgo/capacitor-fast-sql`).
 - Every schema change increments `schema_migrations.version` and runs inside a transaction.
 
@@ -374,7 +375,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 
 ### `./kanso` Subcommands (POSIX Bash, compatible with `fish` shell)
 - `./kanso doctor` — verifies Node 24+, pnpm, Java 21, `ANDROID_HOME`, `adb`, and connected Android device.
-- `./kanso web` — starts Vite dev server on `http://127.0.0.1:5173`.
+- `./kanso web` — starts Vite dev server on `http://127.0.0.1:5173` (`KANSO_PORT` overrides the port for `web` and `phone`).
 - `./kanso phone` — checks `adb devices`, runs `adb reverse tcp:5173 tcp:5173`, syncs Capacitor live-reload config, launches app on Pixel 10 Pro, and serves Vite with hot reload.
 - `./kanso apk [--install]` — runs `pnpm build`, `npx cap sync android`, `./gradlew assembleDebug`, copies APK to `dist-apk/kanso-debug.apk`, prints exact path; with `--install`, runs `adb install -r dist-apk/kanso-debug.apk`.
 - `./kanso test` — runs `pnpm typecheck`, `pnpm lint`, `pnpm test:unit` (outputs `test-results/vitest-junit.xml`), and `pnpm test:e2e` (outputs `test-results/playwright-junit.xml`).

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Reads the pnpm version from package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test:unit
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - run: pnpm build
+
+      - name: Publish unit test report
+        uses: dorny/test-reporter@v3
+        if: ${{ !cancelled() && hashFiles('test-results/vitest-junit.xml') != '' }}
+        with:
+          name: Unit tests
+          path: test-results/vitest-junit.xml
+          reporter: jest-junit
+          use-actions-summary: 'false'
+
+      - name: Publish browser test report
+        uses: dorny/test-reporter@v3
+        if: ${{ !cancelled() && hashFiles('test-results/playwright-junit.xml') != '' }}
+        with:
+          name: Browser tests
+          path: test-results/playwright-junit.xml
+          reporter: java-junit
+          use-actions-summary: 'false'

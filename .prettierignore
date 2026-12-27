@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-apk/
+test-results/
+playwright-report/
+coverage/
+android/
+pnpm-lock.yaml
+devlog/
+
+# Hand-formatted specifications
+AGENTS.md
+ARCHITECTURE.md
+CLAUDE.md
+SPEC.md
+VISION.md

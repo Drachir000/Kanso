@@ -1,0 +1,56 @@
+import type { NativeHooksAdapter } from './types';
+
+const SYSTEM_BRIGHTNESS = -1;
+
+/** Browser equivalents where they exist, harmless no-ops where they do not. */
+export class WebNativeHooks implements NativeHooksAdapter {
+  isNativeAndroid(): boolean {
+    return false;
+  }
+
+  async setImmersiveMode(enabled: boolean): Promise<void> {
+    const isFullscreen = Boolean(document.fullscreenElement);
+    if (enabled === isFullscreen || !document.fullscreenEnabled) return;
+    try {
+      await (enabled ? document.documentElement.requestFullscreen() : document.exitFullscreen());
+    } catch {
+      // Browsers refuse fullscreen without a user gesture. Reading works without it.
+    }
+  }
+
+  exportImageLossless(params: {
+    bytes: Uint8Array;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ savedPath: string }> {
+    const blob = new Blob([params.bytes as Uint8Array<ArrayBuffer>], { type: params.mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = params.filename;
+    link.click();
+    // The download reads the blob asynchronously, so it must outlive this call.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return Promise.resolve({ savedPath: params.filename });
+  }
+
+  setVolumeKeyNavigation(): Promise<() => void> {
+    return Promise.resolve(() => undefined);
+  }
+
+  getScreenBrightness(): Promise<number> {
+    return Promise.resolve(SYSTEM_BRIGHTNESS);
+  }
+
+  setScreenBrightness(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  invokeNativeTranslate(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  getLaunchIntentFile(): Promise<null> {
+    return Promise.resolve(null);
+  }
+}

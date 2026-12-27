@@ -1,0 +1,46 @@
+@import 'tailwindcss';
+@import './reader-themes.css';
+
+@theme inline {
+  --color-bg: var(--kanso-bg);
+  --color-surface: var(--kanso-surface);
+  --color-ink: var(--kanso-text);
+  --color-muted: var(--kanso-muted);
+  --color-line: var(--kanso-border);
+  --color-accent: var(--kanso-accent);
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Noto Serif', Georgia, serif;
+}
+
+/*
+ * Safe areas: keep content clear of the camera cutout, rounded corners and gesture bar.
+ * Each helper takes the usual spacing as its minimum, e.g. `pt-safe-4`.
+ */
+@utility pt-safe-* {
+  padding-top: max(env(safe-area-inset-top), --spacing(--value(integer)));
+}
+@utility pb-safe-* {
+  padding-bottom: max(env(safe-area-inset-bottom), --spacing(--value(integer)));
+}
+@utility px-safe-* {
+  padding-left: max(env(safe-area-inset-left), --spacing(--value(integer)));
+  padding-right: max(env(safe-area-inset-right), --spacing(--value(integer)));
+}
+
+@layer base {
+  html {
+    background-color: var(--kanso-bg);
+    color: var(--kanso-text);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--kanso-accent);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}

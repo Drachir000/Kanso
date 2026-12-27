@@ -1,0 +1,26 @@
+/** Contract from SPEC.md §4. */
+export interface NativeHooksAdapter {
+  isNativeAndroid(): boolean;
+  setImmersiveMode(enabled: boolean): Promise<void>;
+  /** Saves the exact bytes it is given, without re-encoding. */
+  exportImageLossless(params: {
+    bytes: Uint8Array;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ savedPath: string }>;
+  /** Resolves to a function that stops listening. */
+  setVolumeKeyNavigation(
+    enabled: boolean,
+    onKey: (direction: 'up' | 'down') => void,
+  ): Promise<() => void>;
+  /** 0.0..1.0, or -1 for the system default. */
+  getScreenBrightness(): Promise<number>;
+  setScreenBrightness(value: number): Promise<void>;
+  /** False when unavailable, so the caller can fall back to the in-app sheet. */
+  invokeNativeTranslate(text: string): Promise<boolean>;
+  getLaunchIntentFile(): Promise<{
+    path: string;
+    name: string;
+    storageKind: 'external' | 'saf_uri';
+  } | null>;
+}
