@@ -268,7 +268,7 @@ test('keeps the text in place when the device is rotated or the styles change', 
     expect(await settledPosition(page)).toEqual(before);
     await expect.poll(async () => (await visibleParagraphs(page))[0]).toBe(top);
   }
-  await page.evaluate(() => window.reader.setStyles('p { line-height: 2 }'));
+  await page.evaluate(() => window.reader.setStyles({ layout: 'p { line-height: 2 }' }));
   await expect.poll(async () => (await visibleParagraphs(page))[0]).toBe(top);
   expect((await events(page)).filter(({ reason }) => reason === 'navigation')).toHaveLength(1);
 });
@@ -288,7 +288,7 @@ test('survives everything at once while chapters are loading', async ({ page }) 
   const opened = openBook(page, bytes, undefined, SCROLLED);
   await expect.poll(isLoading).toBe(true);
   await page.setViewportSize({ width: HEIGHT, height: 412 });
-  await page.evaluate(() => window.reader.setStyles('html { color: teal }'));
+  await page.evaluate(() => window.reader.setStyles({ paint: 'html { color: teal }' }));
   await touchTap(page, 300, 200);
   await page.setViewportSize({ width: 412, height: HEIGHT });
   await finishAll();

@@ -1,9 +1,9 @@
 import { getAdapters } from '@/adapters';
 import { detectEbookFormat, type EbookFormat } from '@/core/book-format';
 import { normalizeSortTitle } from '@/core/book-text';
-import { toHex } from '@/core/hex';
 import type { Book, BookFormat, ReadStatus, StorageKind, WritingMode } from '@/core/types';
 import { readBookMetadata } from '@/engines/epub/book-metadata';
+import { sha256 } from './file-hash';
 
 /** A book together with how far it has been read. */
 export interface LibraryBook extends Book {
@@ -173,11 +173,6 @@ async function deleteFiles(paths: readonly (string | null)[]): Promise<void> {
       .deleteAppFile(path)
       .catch((error: unknown) => console.error(`Could not delete ${path}`, error));
   }
-}
-
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
-  return toHex(new Uint8Array(digest));
 }
 
 const SELECT_BOOKS = `SELECT books.*, progress.percent AS percent

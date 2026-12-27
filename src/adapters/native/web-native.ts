@@ -19,6 +19,14 @@ export class WebNativeHooks implements NativeHooksAdapter {
     }
   }
 
+  /** Colours the title bar of the installed web app, and the browser's own on phones. */
+  setSystemBarsTheme({ background }: { background: string }): Promise<void> {
+    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+      meta.content = background;
+    }
+    return Promise.resolve();
+  }
+
   exportImageLossless(params: {
     bytes: Uint8Array;
     filename: string;

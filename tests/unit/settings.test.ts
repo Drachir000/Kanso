@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { runMigrations } from '@/adapters/database/migrations';
 import { MemoryDatabase } from '@/adapters/database/web-db';
+import { DEFAULT_CUSTOM_THEME } from '@/core/themes';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
+import { DEFAULT_PRESETS } from '@/core/typography';
 import { loadSettings, saveSetting } from '@/services/settings-service';
 import { useSettingsStore } from '@/store/settings-store';
 
@@ -23,6 +25,10 @@ describe('settings service', () => {
   it('returns defaults for an empty database', async () => {
     expect(await loadSettings()).toEqual({
       theme: 'paper',
+      customTheme: DEFAULT_CUSTOM_THEME,
+      customFonts: [],
+      'preset:epub:horizontal': DEFAULT_PRESETS['epub:horizontal'],
+      'preset:epub:vertical-rl': DEFAULT_PRESETS['epub:vertical-rl'],
       libraryView: 'grid',
       readingFlow: 'paginated',
       verticalReadingFlow: 'paginated',
@@ -69,6 +75,32 @@ describe('settings service', () => {
     await db.execute("INSERT INTO app_settings VALUES ('theme', 'broken', 1)");
     expect(await loadSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, libraryView: 'list' });
   });
+
+  it('keeps one preset per profile, and repairs only what is broken', async () => {
+    const horizontal = { ...DEFAULT_PRESETS['epub:horizontal'], fontSize: 26 };
+    await saveSetting('preset:epub:horizontal', horizontal);
+    expect(await loadSettings()).toEqual({
+      ...DEFAULT_APP_SETTINGS,
+      'preset:epub:horizontal': horizontal,
+    });
+
+    await db.execute(
+      `INSERT INTO app_settings VALUES ('preset:epub:vertical-rl', '{"fontSize":999,"lineHeight":"x","marginTop":8}', 1)`,
+    );
+    await db.execute(
+      `INSERT INTO app_settings VALUES ('customTheme', '{"background":"#123","text":"nope"}', 1)`,
+    );
+    expect(await loadSettings()).toEqual({
+      ...DEFAULT_APP_SETTINGS,
+      'preset:epub:horizontal': horizontal,
+      'preset:epub:vertical-rl': {
+        ...DEFAULT_PRESETS['epub:vertical-rl'],
+        fontSize: 40,
+        marginTop: 8,
+      },
+      customTheme: { ...DEFAULT_CUSTOM_THEME, background: '#112233' },
+    });
+  });
 });
 
 describe('settings store', () => {
@@ -97,5 +129,68 @@ describe('settings store', () => {
     await Promise.all([change('furigana', 'dim'), change('furigana', 'hide')]);
     expect(useSettingsStore.getState().furigana).toBe('hide');
     expect((await loadSettings()).furigana).toBe('hide');
+  });
+
+  describe('with sliders', () => {
+    const store = () => useSettingsStore.getState();
+    let execute: MockInstance<MemoryDatabase['execute']>;
+    const savesOf = (key: string) =>
+      execute.mock.calls.filter(([, params]) => params?.[0] === key).length;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      execute = vi.spyOn(db, 'execute');
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('applies every step at once but stores only the last', async () => {
+      for (const fontSize of [17, 18, 19]) {
+        store().adjustPreset('epub:horizontal', { fontSize });
+        expect(store()['preset:epub:horizontal'].fontSize).toBe(fontSize);
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(savesOf('preset:epub:horizontal')).toBe(0);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savesOf('preset:epub:horizontal')).toBe(1);
+      const stored = await loadSettings();
+      expect(stored['preset:epub:horizontal'].fontSize).toBe(19);
+      expect(stored['preset:epub:vertical-rl']).toEqual(DEFAULT_PRESETS['epub:vertical-rl']);
+    });
+
+    it('stores at once when asked to, and only once', async () => {
+      store().adjustPreset('epub:vertical-rl', { marginTop: 40 });
+      store().adjust('customTheme', { ...DEFAULT_CUSTOM_THEME, text: '#000000' });
+      await store().flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(savesOf('preset:epub:vertical-rl')).toBe(1);
+      expect(savesOf('customTheme')).toBe(1);
+      expect((await loadSettings()).customTheme.text).toBe('#000000');
+    });
+
+    it('goes back to what is stored if saving fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      store().adjustPreset('epub:horizontal', { fontSize: 20 });
+      await store().flush();
+      execute.mockRejectedValueOnce(new Error('disk full'));
+      store().adjustPreset('epub:horizontal', { fontSize: 25 });
+      store().adjustPreset('epub:horizontal', { fontSize: 30 });
+      await store().flush();
+      expect(store()['preset:epub:horizontal'].fontSize).toBe(20);
+      expect(store().unsaved).toBe('preset:epub:horizontal');
+    });
+
+    it('combines both ways of changing the same preset', async () => {
+      store().adjustPreset('epub:horizontal', { fontSize: 22 });
+      await store().changePreset('epub:horizontal', { hyphenation: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(savesOf('preset:epub:horizontal')).toBe(1);
+      expect((await loadSettings())['preset:epub:horizontal']).toMatchObject({
+        fontSize: 22,
+        hyphenation: true,
+      });
+
+      await store().resetPreset('epub:horizontal');
+      expect(await loadSettings()).toEqual(DEFAULT_APP_SETTINGS);
+    });
   });
 });

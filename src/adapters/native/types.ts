@@ -2,6 +2,8 @@
 export interface NativeHooksAdapter {
   isNativeAndroid(): boolean;
   setImmersiveMode(enabled: boolean): Promise<void>;
+  /** Keeps the clock and icons of the system readable on top of the app's background. */
+  setSystemBarsTheme(theme: { background: string; isDark: boolean }): Promise<void>;
   /** Saves the exact bytes it is given, without re-encoding. */
   exportImageLossless(params: {
     bytes: Uint8Array;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
@@ -7,6 +7,8 @@ import { DatabaseOpenError } from '@/adapters/database/types';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type * as AppStartup from '@/services/app-startup';
 import type * as LibraryService from '@/services/library-service';
+import { useSettingsStore } from '@/store/settings-store';
+import { useUiStore } from '@/store/ui-store';
 
 const startApp = vi.hoisted(() => vi.fn<typeof AppStartup.startApp>());
 vi.mock('@/services/app-startup', async (importOriginal) => ({
@@ -17,9 +19,21 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   ...(await importOriginal<typeof LibraryService>()),
   listBooks: () => Promise.resolve([]),
 }));
+const system = vi.hoisted(() => ({
+  applySystemBarsTheme: vi.fn(() => Promise.resolve()),
+  onAppHidden: vi.fn<(listener: () => void) => Promise<() => void>>(() =>
+    Promise.resolve(() => undefined),
+  ),
+}));
+vi.mock('@/services/system-service', () => system);
+const saveSetting = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('@/services/settings-service', () => ({ saveSetting }));
 
 beforeEach(() => {
+  saveSetting.mockClear();
+  document.documentElement.removeAttribute('style');
   window.history.replaceState(null, '', '#/');
+  useUiStore.setState({ route: { page: 'library' }, panel: null });
   delete document.documentElement.dataset.theme;
 });
 
@@ -36,6 +50,45 @@ describe('App', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Warm Sepia' }).checked).toBe(true);
+  });
+
+  it('colours everything like the theme, down to the system bars', async () => {
+    const customTheme = {
+      background: '#102030',
+      text: '#eeeeee',
+      link: '#88bbff',
+      highlight: '#554400',
+    };
+    startApp.mockResolvedValue({
+      settings: { ...DEFAULT_APP_SETTINGS, theme: 'oled', customTheme },
+      savesData: true,
+    });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Library' });
+    const { style, dataset } = document.documentElement;
+    expect(style.getPropertyValue('--kanso-bg')).toBe('#000000');
+    expect(style.colorScheme).toBe('dark');
+
+    await act(() => useSettingsStore.getState().change('theme', 'custom'));
+    expect(dataset.theme).toBe('custom');
+    expect(style.getPropertyValue('--kanso-bg')).toBe('#102030');
+    expect(style.getPropertyValue('--kanso-text')).toBe('#eeeeee');
+    expect(system.applySystemBarsTheme).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'custom', isDark: true }),
+    );
+  });
+
+  it('saves waiting changes when the app is left', async () => {
+    startApp.mockResolvedValue({ settings: DEFAULT_APP_SETTINGS, savesData: true });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Library' });
+    act(() => useSettingsStore.getState().adjustPreset('epub:horizontal', { fontSize: 20 }));
+    expect(saveSetting).not.toHaveBeenCalled();
+    system.onAppHidden.mock.lastCall?.[0]();
+    expect(saveSetting).toHaveBeenCalledWith(
+      'preset:epub:horizontal',
+      expect.objectContaining({ fontSize: 20 }),
+    );
   });
 
   it.each([

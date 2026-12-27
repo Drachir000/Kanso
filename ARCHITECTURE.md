@@ -84,13 +84,14 @@ Kanso/
 │   └── build-dict-db.ts             # Optional offline tool to compile JMdict/KANJIDIC2 SQLite
 ├── public/
 │   ├── manifest.webmanifest
-│   └── icons/
+│   ├── icons/
+│   └── licenses/                    # License texts of bundled fonts
 ├── src/
 │   ├── main.tsx
 │   ├── App.tsx
 │   ├── styles/
 │   │   ├── index.css                # Tailwind v4 + theme CSS variables + safe-area helpers
-│   │   └── reader-themes.css        # Paper, Sepia, Dark, OLED Black, ruby/vertical-rl rules
+│   │   └── reader-themes.css        # Colours until the saved theme is known
 │   ├── core/                        # LAYER 1: Pure domain logic (100% unit-testable)
 │   │   ├── types.ts                 # Shared domain models (Book, Series, Progress, etc.)
 │   │   ├── magic-bytes.ts           # Archive (ZIP/RAR4/RAR5/7z) & image signature sniffer
@@ -105,6 +106,13 @@ Kanso/
 │   │   ├── tap-zones.ts             # Tap-zone grid & RTL/vertical-rl mirroring math
 │   │   ├── reading-mode.ts          # Flow & writing-mode resolution, forward direction
 │   │   ├── scroll-window.ts         # Which chapters stay mounted in continuous scroll
+│   │   ├── color.ts                 # Hex parsing, mixing, WCAG contrast
+│   │   ├── themes.ts                # Built-in & custom themes, derived app colours
+│   │   ├── typography.ts            # Preset profiles, ranges, defaults, Zod schemas
+│   │   ├── fonts.ts                 # Font choices, stacks & metadata of imported fonts
+│   │   ├── font-file.ts             # TTF/OTF/WOFF2 recognition by magic bytes
+│   │   ├── reader-css.ts            # Theme + preset + furigana -> CSS for chapters
+│   │   ├── publisher-css.ts         # Makes the CSS of a book adjustable
 │   │   ├── anki-export.ts           # Saved vocab -> Anki TSV & highlights -> Markdown
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
@@ -132,7 +140,7 @@ Kanso/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
 │   │   │   ├── section-gestures.ts  # Tap & swipe detection inside chapter documents
 │   │   │   ├── book-metadata.ts     # Title, author, language & cover without rendering
-│   │   │   ├── style-injector.ts    # Theme, typography, font-face & ruby CSS injection
+│   │   │   ├── style-injector.ts    # Placement of styles & margins, @font-face per chapter
 │   │   │   ├── seamless-scroll.ts   # Chapter-stitching controller for continuous scroll
 │   │   │   ├── visible-text.ts      # First full line on screen, as CFI source
 │   │   │   ├── writing-mode.ts      # vertical-rl/rtl detection from package & CSS
@@ -146,7 +154,9 @@ Kanso/
 │   ├── services/                    # LAYER 3: Application Services
 │   │   ├── app-startup.ts           # Opens adapters, runs migrations, loads settings
 │   │   ├── settings-service.ts      # Zod-validated app_settings access
-│   │   ├── system-service.ts        # System bars (immersive mode) while reading
+│   │   ├── font-service.ts          # Font import/delete, Blob URLs & @font-face rules
+│   │   ├── file-hash.ts             # SHA-256 of file contents
+│   │   ├── system-service.ts        # System bars (immersive mode, icon contrast)
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export
@@ -170,8 +180,8 @@ Kanso/
 │   └── components/                  # LAYER 4: UI Components
 │       ├── common/                  # BottomNav, Toast, Modal, SafeAreaFrame
 │       ├── library/                 # BookCard, BookGrid, SeriesView, ShelfManager
-│       ├── reader/                  # EpubViewport, ComicViewport, ReaderHud, SettingsSheet,
-│       │                            # ReadingOptionsPanel (quick reading-mode switches),
+│       ├── reader/                  # EpubViewport, ComicViewport, ReaderHud, SettingsSheet
+│       │                            # (tabs in settings/),
 │       │                            # SelectionMenu, PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # TocPanel, BookmarksPanel, NotebookPanel,

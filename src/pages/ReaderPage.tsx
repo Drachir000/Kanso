@@ -3,7 +3,7 @@ import { MessageScreen } from '@/components/common/MessageScreen';
 import { TocPanel } from '@/components/panels/TocPanel';
 import { EpubViewport } from '@/components/reader/EpubViewport';
 import { ReaderHud } from '@/components/reader/ReaderHud';
-import { ReadingOptionsPanel } from '@/components/reader/ReadingOptionsPanel';
+import { SettingsSheet } from '@/components/reader/SettingsSheet';
 import { formatPercent } from '@/core/reading-progress';
 import { setImmersiveReading } from '@/services/system-service';
 import { useReaderStore } from '@/store/reader-store';
@@ -48,7 +48,7 @@ export function ReaderPage({ bookId }: { bookId: string }) {
           )}
           <ReaderHud />
           {panel === 'toc' && <TocPanel />}
-          {panel === 'reading-options' && <ReadingOptionsPanel />}
+          {panel === 'reader-settings' && <SettingsSheet />}
         </>
       )}
       {failed && (

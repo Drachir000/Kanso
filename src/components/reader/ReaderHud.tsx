@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpenText, TableOfContents } from 'lucide-react';
+import { ALargeSmall, ArrowLeft, TableOfContents } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/common/IconButton';
 import { clampPercent, formatPercent } from '@/core/reading-progress';
@@ -13,7 +13,9 @@ export function ReaderHud() {
   const { book, position, hudVisible } = useReaderStore();
   const goBack = useUiStore((state) => state.goBack);
   const openPanel = useUiStore((state) => state.openPanel);
-  const shown = hudVisible ? 'visible opacity-100' : 'invisible opacity-0';
+  // The settings change the page, so nothing else may cover it.
+  const isChangingPage = useUiStore((state) => state.panel?.kind === 'reader-settings');
+  const shown = hudVisible && !isChangingPage ? 'visible opacity-100' : 'invisible opacity-0';
 
   return (
     <>
@@ -25,9 +27,9 @@ export function ReaderHud() {
           <h1 className="grow truncate text-center font-serif text-lg">{book?.title}</h1>
           <span className="-mr-3 flex">
             <IconButton
-              icon={BookOpenText}
-              label="Reading options"
-              onClick={() => openPanel({ kind: 'reading-options' })}
+              icon={ALargeSmall}
+              label="Reading settings"
+              onClick={() => openPanel({ kind: 'reader-settings' })}
             />
             <IconButton
               icon={TableOfContents}

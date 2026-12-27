@@ -1,5 +1,5 @@
 import { App } from '@capacitor/app';
-import { SystemBars } from '@capacitor/core';
+import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { bytesToBase64 } from '@/adapters/base64';
 import { KansoNative, orFallback } from './kanso-native';
 import { onPageHidden } from './page-hidden';
@@ -15,6 +15,12 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
 
   async setImmersiveMode(enabled: boolean): Promise<void> {
     await (enabled ? SystemBars.hide() : SystemBars.show());
+  }
+
+  /** The bars are transparent, so only the colour of their icons matters. */
+  async setSystemBarsTheme({ isDark }: { isDark: boolean }): Promise<void> {
+    // `Dark` means light icons on a dark background.
+    await SystemBars.setStyle({ style: isDark ? SystemBarsStyle.Dark : SystemBarsStyle.Light });
   }
 
   async exportImageLossless(params: {

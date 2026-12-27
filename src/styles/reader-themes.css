@@ -1,9 +1,9 @@
 /*
- * Colour tokens per theme. `data-theme` works on any element, so previews can show a theme
- * inside another one. Before the saved theme is known, the system preference decides.
+ * Colours until the saved theme is known, following the preference of the system. After that, the
+ * app sets the same variables on the page, with values from `src/core/themes.ts`. A test makes
+ * sure that these here are equal to "Paper Light" and "OLED Black".
  */
-:root,
-[data-theme='paper'] {
+:root {
   color-scheme: light;
   --kanso-bg: #faf8f4;
   --kanso-surface: #ffffff;
@@ -11,44 +11,10 @@
   --kanso-muted: #6b665c;
   --kanso-border: #ddd8cd;
   --kanso-accent: #8a3b26;
-  --kanso-furigana-dim: 0.4;
-}
-
-[data-theme='sepia'] {
-  color-scheme: light;
-  --kanso-bg: #f1e4cb;
-  --kanso-surface: #f8eeda;
-  --kanso-text: #44331f;
-  --kanso-muted: #735d40;
-  --kanso-border: #d8c5a2;
-  --kanso-accent: #8c3f1d;
-  --kanso-furigana-dim: 0.4;
-}
-
-[data-theme='dark'] {
-  color-scheme: dark;
-  --kanso-bg: #1d1e20;
-  --kanso-surface: #292b2e;
-  --kanso-text: #dcdad5;
-  --kanso-muted: #a09d96;
-  --kanso-border: #3c3f43;
-  --kanso-accent: #e0977c;
-  --kanso-furigana-dim: 0.45;
-}
-
-[data-theme='oled'] {
-  color-scheme: dark;
-  --kanso-bg: #000000;
-  --kanso-surface: #0f0f10;
-  --kanso-text: #d2cfc9;
-  --kanso-muted: #96938c;
-  --kanso-border: #2a2a2c;
-  --kanso-accent: #e0977c;
-  --kanso-furigana-dim: 0.45;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
+  :root {
     color-scheme: dark;
     --kanso-bg: #000000;
     --kanso-surface: #0f0f10;
@@ -56,6 +22,5 @@
     --kanso-muted: #96938c;
     --kanso-border: #2a2a2c;
     --kanso-accent: #e0977c;
-    --kanso-furigana-dim: 0.45;
   }
 }

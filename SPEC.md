@@ -8,6 +8,7 @@
 | **Language** | TypeScript | `^5.8.0` (`strict: true`, `noUncheckedIndexedAccess: true`) | Zero `any` in `src/core/` and `src/adapters/` |
 | **UI Framework** | React + Vite | React `^19.1.0`, Vite `^6.3.0` | Functional components + hooks only |
 | **Styling & Icons** | Tailwind CSS + `lucide-react` | Tailwind CSS `^4.1.0` | CSS custom properties for themes & safe areas |
+| **Bundled Fonts** | `@fontsource-variable/literata`, `source-serif-4`, `atkinson-hyperlegible-next` | `^6.0.0` | SIL OFL 1.1, served from the app itself. Japanese uses the fonts of the system (`docs/DECISIONS.md` 017) |
 | **State & Validation** | Zustand + Zod | Zustand `^5.0.0`, Zod `^3.24.0` | Zod validates all external JSON (Jellyfin, backups, settings) |
 | **Mobile Shell** | Capacitor 9 | `@capacitor/core`, `@capacitor/cli`, `@capacitor/android` `^9.2.0` | `compileSdk 37` (Android 17), `minSdk 26`, `targetSdk 37`, native `SystemBars` |
 | **Native Android Build** | Java JDK + Gradle | OpenJDK 21 | Android SDK Build-Tools 37.x, Platform 37 |
@@ -44,6 +45,7 @@
 - Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open. On the web, `PRAGMA locking_mode = EXCLUSIVE;` must come first, which limits Kanso to one open tab.
 - **Single-Statement Rule**: Every `db.execute(sql, params)` call MUST contain strictly ONE SQL statement (required by `@capgo/capacitor-fast-sql`).
 - Every schema change increments `schema_migrations.version` and runs inside a transaction.
+- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`; `preset:comic` is reserved), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`.
 
 ```sql
 -- Migration tracking
@@ -306,6 +308,7 @@ export interface FileSystemAdapter {
 export interface NativeHooksAdapter {
   isNativeAndroid(): boolean;
   setImmersiveMode(enabled: boolean): Promise<void>;
+  setSystemBarsTheme(theme: { background: string; isDark: boolean }): Promise<void>; // Android: icon contrast; web: theme-color
   exportImageLossless(params: { bytes: Uint8Array; filename: string; mimeType: string }): Promise<{ savedPath: string }>;
   setVolumeKeyNavigation(enabled: boolean, onKey: (direction: 'up' | 'down') => void): Promise<() => void>;
   getScreenBrightness(): Promise<number>; // 0.0..1.0 or -1 for system default

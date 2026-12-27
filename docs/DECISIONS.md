@@ -135,6 +135,39 @@ The options say so.
 This is why vertical books remember their flow separately. With one setting for all books, choosing
 continuous scrolling in an English novel would silently turn the lines of every Japanese one.
 
+## 015: The styles of a book are rewritten so that they can be adjusted
+
+Many books set `font-size: 16px`, `font-weight: normal` and `text-align: justify` on every paragraph. A size on
+`<html>` then has no effect. Overriding all paragraphs with `!important` would work, but it would also flatten bold
+text, small print and centred titles, which are often plain paragraphs with a class.
+
+So `publisher-css.ts` changes the styles while a chapter is unpacked: `px` and `pt` become `rem` for text sizes,
+and normal weight and plain alignment become `var(--kanso-…, <original>)`. Without a choice by the reader, the
+result is the same as before. Bold, italic, centred and right-aligned text is never touched.
+
+It works with search and replace instead of a CSS parser, on `<style>`, `style="…"` and style sheets only. The
+shorthand `font: 16px …` is not covered, so such text keeps its size.
+
+## 016: Weight, line height and paragraph spacing start as "Publisher"
+
+Their default is `null` instead of a number. With numbers, simply opening a book would already replace its design.
+Letter spacing needs no such value, because 0 changes nothing.
+
+## 017: Three bundled fonts, and none for Japanese
+
+Literata, Source Serif 4 and Atkinson Hyperlegible Next come from Fontsource npm packages, as variable fonts with
+all weights. Together they add about 1 MB, and a browser only reads the parts it needs. Nothing is
+loaded from the internet.
+
+A Japanese font would add several MB per weight. Android ships Noto Serif and Sans CJK, and desktops have their
+own, so "Mincho" and "Gothic" are lists of system fonts. Anything else can be imported.
+
+## 018: The app adapts a custom theme, books do not
+
+Pages use exactly the chosen colours. The app around them uses the same background, but falls back to black or white
+if text or links would be hard to read (contrast below 4.5 and 3). Otherwise a bad choice could hide the setting that
+undoes it. All other colours of the app are mixed from background and text.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the
@@ -144,5 +177,3 @@ continuous scrolling in an English novel would silently turn the lines of every 
 - **Jellyfin on the local network**: apps targeting Android 17 must declare and request
   `ACCESS_LOCAL_NETWORK` at runtime. Plain HTTP servers also need an exception in
   `network_security_config.xml`.
-- **System bar icons** follow the system theme, not Kanso's. A black theme on a phone in light mode
-  shows dark icons on black. `NativeHooksAdapter` has no method for this yet.

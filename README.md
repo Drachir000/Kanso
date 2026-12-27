@@ -12,7 +12,7 @@ Early development. You can import EPUB books, read them, and always continue exa
 - [x] App shell for Android and web, local database, themes, test and build tooling
 - [x] EPUB reader with library, table of contents and exact resume
 - [x] Continuous scrolling, Japanese vertical text and furigana
-- [ ] Typography settings, custom themes and fonts
+- [x] Typography settings, custom themes and fonts
 - [ ] Full-screen image viewer with lossless export
 - [ ] Manga and comics (CBZ, CBR, CB7)
 - [ ] Bookmarks, highlights and notes
@@ -28,14 +28,24 @@ Early development. You can import EPUB books, read them, and always continue exa
   MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
 - **Turn pages**: tap the left or right side, swipe, or press the arrow keys. In books that run from right
   to left, the next page is on the left.
-- **Controls**: tap the middle for the title, reading options, table of contents and a slider for the whole
+- **Controls**: tap the middle for the title, reading settings, table of contents and a slider for the whole
   book.
-- **Reading options** (the open book at the top right) change the open book at once and keep your place:
+- **Reading settings** (the letters at the top right) change the open book at once and keep your place:
+  - _Theme_: Paper Light, Warm Sepia, Dark Gray, OLED Black, or your own colours for background, text, links and
+    highlights. The whole app uses it.
+  - _Typography_: font, size, weight, line height, letter and paragraph spacing. "Publisher" means that the
+    book decides.
+  - _Layout_: top, bottom and side margins, alignment, hyphenation.
   - _Reading Flow_: separate pages, or one continuous column through all chapters. While scrolling, a tap
     on the sides moves by almost a screen. Books with vertical text remember this separately, and show
     horizontal lines while you scroll.
   - _Writing Mode_: normally detected. Choose another one if a book gets it wrong. Saved for each book.
   - _Native Furigana_: show, dim or hide the readings that the publisher printed next to kanji.
+
+  Typography and layout are saved separately for horizontal books and vertical Japanese ones.
+
+- **Your own fonts**: "Import Font" under Typography takes `.ttf`, `.otf` and `.woff2` files. Kanso keeps its own
+  copy until you delete the font there.
 - **Remove a book**: open its menu with ⋮, a long press or a right click. The file you imported it from
   is not touched.
 
@@ -78,3 +88,6 @@ Reports are written to `test-results/`.
 - [`SPEC.md`](SPEC.md): versions, database schema, interfaces
 - [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md): where to find things
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): why things are the way they are
+
+The bundled fonts Literata, Source Serif 4 and Atkinson Hyperlegible Next are licensed under the
+[SIL Open Font License](public/licenses/fonts.txt).

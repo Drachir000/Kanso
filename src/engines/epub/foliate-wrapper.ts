@@ -9,10 +9,16 @@ import {
 } from '@/core/reading-mode';
 import { clampFraction, clampPercent } from '@/core/reading-progress';
 import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-metadata';
-import { adaptStyleSheets, manageChapterLoading } from './chapter-loading';
+import { adaptStyles, manageChapterLoading } from './chapter-loading';
 import { SeamlessScrollController } from './seamless-scroll';
 import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
-import { buildLayoutStyles } from './style-injector';
+import {
+  DEFAULT_BOOK_STYLES,
+  FontFaceInjector,
+  placeStyles,
+  type BookStyles,
+  type PageMargins,
+} from './style-injector';
 import { detectBookLayout, detectShownLayout, readChapterLayout } from './writing-mode';
 
 export interface TocItem {
@@ -26,7 +32,7 @@ export interface TocItem {
 export interface RelocateEvent {
   /**
    * Only `navigation` is progress. `open` is the position the book was opened at, and `layout`
-   * the same position after a change of the reading mode. Never save those two.
+   * the same position after a change of the reading mode or the typography. Never save those two.
    */
   reason: 'open' | 'layout' | 'navigation';
   cfi: string;
@@ -45,6 +51,16 @@ export interface RelocateEvent {
 
 /** Key repeats and quick taps may queue up this many page turns; more are dropped. */
 const MAX_PENDING_TURNS = 2;
+
+/**
+ * foliate-js puts this share of the width between pages. Kanso's own margins replace it, but a little
+ * has to stay: the number of pages is rounded up, so without any slack a rounding error could add
+ * an empty one.
+ */
+const PAGE_GAP = '0.5%';
+
+/** A font moves the text once it has loaded, but must not hold up page turns for long. */
+const MAX_FONT_WAIT_MS = 1000;
 
 const DEFAULT_PREFERENCES: ReadingPreferences = {
   flow: 'paginated',
@@ -66,7 +82,7 @@ class Listeners<T> {
 }
 
 /**
- * Renders one ebook into `host`. Padding of `host` becomes page margin and still reacts to taps.
+ * Renders one ebook into `host`. Padding of `host` adds to the page margins and still reacts to taps.
  * Create a new instance for every book. Hides the quirks of foliate-js, which
  * docs/modules/epub-engine.md describes.
  */
@@ -74,7 +90,11 @@ export class FoliateWrapper {
   private view: View | null = null;
   private book: FoliateBook | null = null;
   private filename = '';
-  private styles = '';
+  private styles = DEFAULT_BOOK_STYLES;
+  /** What the pages on the screen were last given. Null while there are none yet. */
+  private appliedStyles: BookStyles | null = null;
+  private isRestyling = false;
+  private readonly fontFaces = new FontFaceInjector();
   private preferences = DEFAULT_PREFERENCES;
   private layout: ReadingLayout = resolveReadingLayout(DEFAULT_PREFERENCES, 'ltr');
   /** The book is not on the screen yet, or not any more, because its pages are being built. */
@@ -160,12 +180,27 @@ export class FoliateWrapper {
     return extractMetadata(this.book, this.filename);
   }
 
-  /** Style sheet for the pages of the book. Applies at once and to every later chapter. */
-  setStyles(css: string): void {
-    if (css === this.styles) return;
-    this.styles = css;
-    this.expectNewLayout();
-    this.applyStyles();
+  /**
+   * How the pages look. Applies to the open book at the same position, and to every later chapter.
+   * Changes that move text wait in line with page turns. If they come faster than the pages can be
+   * laid out, such as from a slider, only the latest is applied.
+   */
+  setStyles(changes: Partial<BookStyles>): void {
+    const before = this.styles;
+    this.styles = { ...before, ...changes };
+    this.fontFaces.update(this.styles.fontFaces);
+    if (!this.view) return;
+    const { layout, margins, paint } = this.styles;
+    if (layout !== before.layout || !hasSameMargins(margins, before.margins)) {
+      if (this.isRestyling) return;
+      this.isRestyling = true;
+      void this.inLine(() => {
+        this.isRestyling = false;
+        return this.restyle();
+      });
+    } else if (paint !== before.paint && !this.isRestyling && this.appliedStyles) {
+      this.applyStyles(this.view);
+    }
   }
 
   /** How the reader wants to read. Changes the open book in place, at the same position. */
@@ -201,7 +236,7 @@ export class FoliateWrapper {
     this.filename = filename;
     this.book = book;
     this.endChapterLoading = manageChapterLoading(book);
-    adaptStyleSheets(book);
+    adaptStyles(book);
 
     const detected = await detectBookLayout(book);
     if (this.isDestroyed()) return;
@@ -216,7 +251,12 @@ export class FoliateWrapper {
   private async showBook(book: FoliateBook, cfi?: string): Promise<void> {
     const { flow } = this.layout;
     const view = document.createElement('foliate-view');
-    Object.assign(view.style, { display: 'block', width: '100%', height: '100%' });
+    Object.assign(view.style, {
+      display: 'block',
+      boxSizing: 'border-box',
+      width: '100%',
+      height: '100%',
+    });
     this.view = view;
     this.host.append(view);
 
@@ -236,6 +276,7 @@ export class FoliateWrapper {
     this.view?.close();
     this.view?.remove();
     this.view = null;
+    this.appliedStyles = null;
   }
 
   private resolveLayout(detected: TextLayout): ReadingLayout {
@@ -257,16 +298,22 @@ export class FoliateWrapper {
     if (!book || !view) return;
     const layout = this.resolveLayout(detected);
     if (!needsNewPages(this.layout, layout)) {
+      const isTurned = layout.shown !== this.layout.shown;
       this.setLayout(layout);
       this.adaptPages(view);
+      if (isTurned) {
+        // The margins belong to other sides now.
+        this.appliedStyles = null;
+        await this.restyle();
+      }
       return;
     }
 
     this.reportScrolling();
     this.expectNewLayout();
-    this.setLayout(layout);
     this.opening = true;
     try {
+      this.setLayout(layout);
       this.closeView();
       await this.showBook(book, this.place ?? undefined);
     } finally {
@@ -286,9 +333,48 @@ export class FoliateWrapper {
     if (this.emitted) this.emitted.event = { ...this.emitted.event, reason: 'layout' };
   }
 
-  private applyStyles(): void {
-    const css = [this.styles, buildLayoutStyles(this.layout.forced)].join('\n');
-    this.view?.renderer.setStyles?.(css);
+  private applyStyles(view: View): void {
+    this.appliedStyles = this.styles;
+    const { css, padding } = placeStyles(this.styles, this.layout);
+    if (view.style.padding !== padding) view.style.padding = padding;
+    view.renderer.setStyles?.(css);
+  }
+
+  /** Applies styles that move text, and shows the page with the reader's place again. */
+  private async restyle(): Promise<void> {
+    const { view, place } = this;
+    // Pages that were built in the meantime already have the new styles.
+    if (!view || this.appliedStyles === this.styles) return;
+    this.reportScrolling();
+    this.expectNewLayout();
+    this.applyStyles(view);
+    const { renderer } = view;
+    // While scrolling, the text stays where it is without a jump.
+    if (view.isFixedLayout || renderer instanceof SeamlessScrollController) return;
+
+    this.opening = true;
+    try {
+      // Counts the pages now instead of a moment later. The place may be on one that is new.
+      renderer.render?.();
+      if (await this.loadNewFonts(view)) renderer.render?.();
+      if (this.view !== view) return;
+      // foliate-js itself may only know that the reader was "on the last page", which can be
+      // anywhere now.
+      const target = place === null ? null : view.resolveNavigation(place);
+      if (target) await renderer.goTo(target);
+    } finally {
+      this.opening = false;
+    }
+    this.emitLocation('layout');
+  }
+
+  /** Waits for fonts that the text on the screen has just started to use. False if there are none. */
+  private async loadNewFonts({ renderer }: View): Promise<boolean> {
+    const loading = renderer.getContents().filter(({ doc }) => doc.fonts.status === 'loading');
+    if (loading.length === 0) return false;
+    const timeout = new Promise((resolve) => setTimeout(resolve, MAX_FONT_WAIT_MS));
+    await Promise.race([Promise.all(loading.map(({ doc }) => doc.fonts.ready)), timeout]);
+    return true;
   }
 
   /** A method instead of the field, which TypeScript would assume unchanged across an `await`. */
@@ -299,7 +385,8 @@ export class FoliateWrapper {
   private connect(view: View): void {
     const { renderer } = view;
     renderer.setAttribute('margin', '0px');
-    this.applyStyles();
+    renderer.setAttribute('gap', PAGE_GAP);
+    this.applyStyles(view);
     this.adaptPages(view);
 
     // The view's own `relocate` event does not say why the location changed. It has already
@@ -323,6 +410,7 @@ export class FoliateWrapper {
         doc.documentElement.dir = direction;
         doc.body.removeAttribute('dir');
       }
+      this.fontFaces.addTo(doc);
       this.listenForGestures(doc);
       doc.addEventListener('keydown', (key) => this.keyPressed.emit(key));
     });
@@ -480,6 +568,9 @@ export class FoliateWrapper {
     return done;
   }
 }
+
+const hasSameMargins = (a: PageMargins, b: PageMargins) =>
+  a.top === b.top && a.bottom === b.bottom && a.side === b.side;
 
 /** Some attributes make foliate-js lay out the page again, even if the value stays the same. */
 function setAttribute(element: Element, name: string, value: string): void {

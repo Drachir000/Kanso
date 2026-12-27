@@ -1,3 +1,7 @@
+import type { CustomFont } from './fonts';
+import { DEFAULT_CUSTOM_THEME, type ThemeColors, type ThemeId } from './themes';
+import { DEFAULT_PRESETS, type PresetKey, type TypographyPreset } from './typography';
+
 /**
  * Domain models. Each one mirrors a table of the locked SQLite schema (SPEC.md §3),
  * with camelCase names, real booleans, and epoch-millisecond timestamps.
@@ -158,9 +162,6 @@ export interface WatchedFolder {
   lastScannedAt: EpochMs | null;
 }
 
-export const THEME_IDS = ['paper', 'sepia', 'dark', 'oled'] as const;
-export type ThemeId = (typeof THEME_IDS)[number];
-
 export const LIBRARY_VIEWS = ['grid', 'list'] as const;
 export type LibraryView = (typeof LIBRARY_VIEWS)[number];
 
@@ -173,8 +174,11 @@ export const FURIGANA_MODES = ['show', 'dim', 'hide'] as const;
 export type FuriganaMode = (typeof FURIGANA_MODES)[number];
 
 /** Settings stored as one JSON value per key in `app_settings`. */
-export interface AppSettings {
+export interface AppSettings extends Record<PresetKey, TypographyPreset> {
   theme: ThemeId;
+  /** Kept while another theme is active. */
+  customTheme: ThemeColors;
+  customFonts: readonly CustomFont[];
   libraryView: LibraryView;
   readingFlow: ReadingFlow;
   /** Books with vertical text remember their own flow, because scrolling turns their lines. */
@@ -184,6 +188,10 @@ export interface AppSettings {
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   theme: 'paper',
+  customTheme: DEFAULT_CUSTOM_THEME,
+  customFonts: [],
+  'preset:epub:horizontal': DEFAULT_PRESETS['epub:horizontal'],
+  'preset:epub:vertical-rl': DEFAULT_PRESETS['epub:vertical-rl'],
   libraryView: 'grid',
   readingFlow: 'paginated',
   verticalReadingFlow: 'paginated',

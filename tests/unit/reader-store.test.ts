@@ -6,7 +6,9 @@ import {
   type TextLayout,
 } from '@/core/reading-mode';
 import { DEFAULT_APP_SETTINGS, type WritingMode } from '@/core/types';
+import { DEFAULT_PRESETS } from '@/core/typography';
 import type { FoliateWrapper, RelocateEvent } from '@/engines/epub/foliate-wrapper';
+import type { BookStyles } from '@/engines/epub/style-injector';
 import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { useReaderStore } from '@/store/reader-store';
@@ -22,7 +24,7 @@ class FakeEngine {
   next = vi.fn(() => Promise.resolve());
   prev = vi.fn(() => Promise.resolve());
   destroy = vi.fn();
-  setStyles = vi.fn();
+  setStyles = vi.fn<(changes: Partial<BookStyles>) => void>();
   setPreferences = vi.fn<(preferences: ReadingPreferences) => Promise<void>>(() =>
     Promise.resolve(),
   );
@@ -55,6 +57,10 @@ const services = vi.hoisted(() => ({
   markOpened: vi.fn(() => Promise.resolve()),
   schedule: vi.fn<(update: ProgressUpdate) => void>(),
   close: vi.fn(() => Promise.resolve()),
+  loadFonts: vi.fn<(fonts: readonly { id: string }[]) => Promise<string>>((fonts) =>
+    Promise.resolve(`fonts: ${fonts.map(({ id }) => id).join()}`),
+  ),
+  closeFonts: vi.fn(),
 }));
 
 vi.mock('@/engines/epub/foliate-wrapper', () => ({
@@ -68,6 +74,9 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   listBooks: () => Promise.resolve([]),
 }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: services.saveSetting }));
+vi.mock('@/services/font-service', () => ({
+  FontLoader: vi.fn(() => ({ load: services.loadFonts, close: services.closeFonts })),
+}));
 vi.mock('@/services/progress-service', () => ({
   getProgress: services.getProgress,
   markOpened: services.markOpened,
@@ -88,9 +97,7 @@ const position = (reason: RelocateEvent['reason'], percent: number): RelocateEve
 function open(): () => void {
   const host = document.createElement('div');
   host.getBoundingClientRect = () => ({ left: 100, width: 400 }) as DOMRect;
-  return useReaderStore
-    .getState()
-    .openBook({ bookId: 'b', host, styles: 'css', animatePageTurns: false });
+  return useReaderStore.getState().openBook({ bookId: 'b', host, animatePageTurns: false });
 }
 
 const phase = () => useReaderStore.getState().phase;
@@ -255,10 +262,75 @@ describe('reading options', () => {
     expect(store().book?.writingMode).toBe('vertical-rl');
   });
 
-  it('passes new styles on to the open book', () => {
-    open();
-    store().restyle('rt { opacity: 0.4 }');
-    expect(FakeEngine.latest.setStyles.mock.calls).toEqual([['css'], ['rt { opacity: 0.4 }']]);
+  describe('and the look of the pages', () => {
+    /** What the engine has been told so far. */
+    const look = () =>
+      FakeEngine.latest.setStyles.mock.calls.reduce<Partial<BookStyles>>(
+        (styles, [changes]) => ({ ...styles, ...changes }),
+        {},
+      );
+    const settings = () => useSettingsStore.getState();
+
+    it('passes new styles on to the open book', async () => {
+      const close = await openAndWait();
+      show('ltr');
+      expect(look().paint).toContain('background: #faf8f4');
+      await settings().change('theme', 'oled');
+      expect(look().paint).toContain('background: #000000');
+      await settings().change('furigana', 'dim');
+      expect(look().paint).toContain('rt { opacity: 0.45');
+      settings().adjustPreset('epub:horizontal', { fontSize: 23, marginSide: 40 });
+      expect(look().layout).toContain('font-size: 23px');
+      expect(look().margins).toEqual({ top: 16, bottom: 0, side: 40 });
+
+      const { setStyles } = FakeEngine.latest;
+      close();
+      setStyles.mockClear();
+      await settings().change('theme', 'sepia');
+      expect(setStyles).not.toHaveBeenCalled();
+    });
+
+    it('uses the preset for the direction of the book', async () => {
+      const vertical = { ...DEFAULT_PRESETS['epub:vertical-rl'], fontSize: 31 };
+      settings().hydrate({ ...DEFAULT_APP_SETTINGS, 'preset:epub:vertical-rl': vertical });
+      await openAndWait();
+      show('ltr');
+      expect(look().layout).toContain('font-size: 16px');
+      settings().adjustPreset('epub:horizontal', { fontSize: 26 });
+      show('vertical-rl');
+      expect(look().layout).toContain('font-size: 31px');
+      // Also while scrolling shows it in horizontal lines.
+      await store().setReadingFlow('scrolled');
+      expect(store().layout?.shown).toBe('ltr');
+      expect(look().layout).toContain('font-size: 31px');
+      expect(settings()['preset:epub:horizontal'].fontSize).toBe(26);
+    });
+
+    it('has all fonts ready before the first page, and until the book is closed', async () => {
+      const font = {
+        id: 'a',
+        displayName: 'A',
+        filePath: 'fonts/a.ttf',
+        format: 'ttf',
+        isVariable: false,
+        addedAt: 1,
+      } as const;
+      settings().hydrate({ ...DEFAULT_APP_SETTINGS, customFonts: [font] });
+      const close = await openAndWait();
+      const { setStyles, open: openFile } = FakeEngine.latest;
+      const fontCall = setStyles.mock.calls.findIndex(([changes]) => changes.fontFaces);
+      expect(setStyles.mock.invocationCallOrder[fontCall]).toBeLessThan(
+        openFile.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(look().fontFaces).toBe('fonts: a');
+
+      useSettingsStore.setState({ customFonts: [font, { ...font, id: 'b' }] });
+      await vi.waitFor(() => expect(look().fontFaces).toBe('fonts: a,b'));
+      expect(store().fontFaces).toBe('fonts: a,b');
+      close();
+      expect(services.closeFonts).toHaveBeenCalledTimes(1);
+      expect(store().fontFaces).toBe('');
+    });
   });
 });
 

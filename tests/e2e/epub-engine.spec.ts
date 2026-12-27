@@ -135,7 +135,7 @@ test('waits for a chapter to load before touching its page', async ({ page }) =>
     // Rotate the device, switch to dark mode, change the theme, and tap impatiently.
     await page.setViewportSize({ width: 915, height: 412 });
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.evaluate(() => window.reader.setStyles('html { color: teal }'));
+    await page.evaluate(() => window.reader.setStyles({ paint: 'html { color: teal }' }));
     await touchTap(page, 300, 200);
     await page.setViewportSize({ width: 412, height: 915 });
     await page.emulateMedia({ colorScheme: 'light' });
@@ -226,7 +226,7 @@ test('closes cleanly at any moment and frees every object URL', async ({ page })
         host.style.cssText = 'width:400px;height:800px';
         document.body.replaceChildren(host);
         const reader = new FoliateWrapper(host);
-        reader.setStyles('html { color: red }');
+        reader.setStyles({ paint: 'html { color: red }' });
         void reader.open(
           Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)),
           'book.epub',

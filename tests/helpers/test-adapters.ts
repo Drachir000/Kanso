@@ -1,11 +1,17 @@
 import { vi } from 'vitest';
 import type { DatabaseAdapter } from '../../src/adapters/database/types';
-import type { FileSystemAdapter } from '../../src/adapters/filesystem/types';
+import type { FileSystemAdapter, PickedFile } from '../../src/adapters/filesystem/types';
 import type { NativeHooksAdapter } from '../../src/adapters/native/types';
 
-/** App files kept in a map. Device access and pickers are not available. */
+/** App files kept in a map. Device access is not available. */
 export class MemoryFileSystem implements Partial<FileSystemAdapter> {
   readonly files = new Map<string, Uint8Array>();
+  /** What the reader picks next. Null cancels. */
+  nextFont: PickedFile | null = null;
+
+  pickFontFile(): Promise<PickedFile | null> {
+    return Promise.resolve(this.nextFont);
+  }
 
   readFileBytes(path: string): Promise<Uint8Array> {
     const bytes = this.files.get(path);

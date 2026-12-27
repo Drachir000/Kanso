@@ -4,7 +4,7 @@ export type Route = { page: 'library' } | { page: 'settings' } | { page: 'reader
 
 /** Something that covers the page. Back closes it before it leaves the page. */
 export type Panel =
-  { kind: 'toc' } | { kind: 'reading-options' } | { kind: 'book-actions'; bookId: string };
+  { kind: 'toc' } | { kind: 'reader-settings' } | { kind: 'book-actions'; bookId: string };
 
 export interface Toast {
   id: number;

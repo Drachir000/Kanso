@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { StartupError, StartupLoading } from '@/components/common/StartupScreen';
+import { themeVariables } from '@/components/common/theme-variables';
 import { Toast } from '@/components/common/Toast';
+import { resolveTheme } from '@/core/themes';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { describeStartupFailure, startApp, type StartupFailure } from '@/services/app-startup';
+import { applySystemBarsTheme, onAppHidden } from '@/services/system-service';
 import { useLibraryStore } from '@/store/library-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useUiStore } from '@/store/ui-store';
@@ -25,6 +28,8 @@ export function App() {
 
 function AppContent() {
   const startup = useStartup();
+  useTheme(startup.phase === 'ready');
+  useSavingOnExit(startup.phase === 'ready');
 
   if (startup.phase === 'loading') return <StartupLoading />;
   if (startup.phase === 'failed') return <StartupError failure={startup.failure} />;
@@ -45,7 +50,6 @@ function CurrentPage({ savesData }: { savesData: boolean }) {
 
 function useStartup(): Startup {
   const [startup, setStartup] = useState<Startup>({ phase: 'loading' });
-  const theme = useSettingsStore((state) => state.theme);
 
   useEffect(() => {
     startApp().then(
@@ -61,11 +65,39 @@ function useStartup(): Startup {
     );
   }, []);
 
-  // Until the saved theme is known, the stylesheet follows the system preference. A layout effect
-  // runs before the effects of the pages, and the reader reads the colours in one of those.
-  useLayoutEffect(() => {
-    if (startup.phase === 'ready') document.documentElement.dataset.theme = theme;
-  }, [startup.phase, theme]);
-
   return startup;
+}
+
+/** Until the saved theme is known, the stylesheet follows the system preference. */
+function useTheme(isKnown: boolean): void {
+  const id = useSettingsStore((state) => state.theme);
+  const customTheme = useSettingsStore((state) => state.customTheme);
+  const theme = useMemo(() => resolveTheme(id, customTheme), [id, customTheme]);
+
+  // Before the browser draws the first page.
+  useLayoutEffect(() => {
+    if (!isKnown) return;
+    const { dataset, style } = document.documentElement;
+    dataset.theme = theme.id;
+    style.colorScheme = theme.isDark ? 'dark' : 'light';
+    for (const [name, value] of Object.entries(themeVariables(theme))) {
+      style.setProperty(name, value);
+    }
+  }, [isKnown, theme]);
+
+  useEffect(() => {
+    if (!isKnown) return;
+    applySystemBarsTheme(theme).catch((error: unknown) =>
+      console.error('Could not adapt the system bars', error),
+    );
+  }, [isKnown, theme]);
+}
+
+/** Settings from sliders are saved with a short delay, which the app may not live to see. */
+function useSavingOnExit(isKnown: boolean): void {
+  useEffect(() => {
+    if (!isKnown) return;
+    const listening = onAppHidden(() => void useSettingsStore.getState().flush());
+    return () => void listening.then((stop) => stop());
+  }, [isKnown]);
 }

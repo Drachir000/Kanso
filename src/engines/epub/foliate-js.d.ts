@@ -66,6 +66,8 @@ declare module 'foliate-js/view.js' {
     getContents(): { index: number; doc: Document }[];
     /** Missing on the renderer for fixed-layout books. */
     setStyles?: (css: string) => void;
+    /** Only on the paginator: lays out the pages again, and counts them. */
+    render?: () => void;
     destroy(): void;
   }
 
@@ -86,7 +88,7 @@ declare module 'foliate-js/view.js' {
     open(book: FoliateBook, renderer?: FoliateRenderer): Promise<void>;
     init(options: { lastLocation?: string }): Promise<void>;
     close(): void;
-    resolveNavigation(target: string | number): { index: number } | null | undefined;
+    resolveNavigation(target: string | number): FoliateTarget | null | undefined;
     goTo(target: string | number): Promise<unknown>;
     goToFraction(fraction: number): Promise<void>;
     prev(): Promise<void>;

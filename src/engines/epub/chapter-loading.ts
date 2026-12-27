@@ -1,4 +1,5 @@
 import type { FoliateBook } from 'foliate-js/view.js';
+import { adaptPublisherCss, adaptPublisherMarkup } from '@/core/publisher-css';
 
 /**
  * Makes it safe to load several chapters of a book, and the same one twice.
@@ -51,19 +52,24 @@ export function manageChapterLoading(book: FoliateBook): () => Promise<unknown> 
 /** A style sheet that imports itself comes as a blob, which foliate-js itself cannot handle. */
 type Unpacked = string | Blob;
 
+const MARKUP_TYPES = ['application/xhtml+xml', 'text/html'];
+
 /**
- * Rewrites style sheets while they are unpacked. The iframe of a chapter is much larger than the
- * screen, so lengths that refer to the size of the window have to be converted.
+ * Rewrites the styles of a book while they are unpacked, so that they work with the reader's
+ * typography. The iframe of a chapter is also much larger than the screen, so lengths that refer to
+ * the size of the window have to be converted.
  */
-export function adaptStyleSheets(book: FoliateBook): void {
+export function adaptStyles(book: FoliateBook): void {
   book.transformTarget?.addEventListener('data', (event) => {
     const { detail } = event as CustomEvent<{ type: string; data: Unpacked | Promise<Unpacked> }>;
-    if (detail.type !== 'text/css') return;
+    const isMarkup = MARKUP_TYPES.includes(detail.type);
+    if (!isMarkup && detail.type !== 'text/css') return;
     const { innerWidth, innerHeight } = window;
     const toPixels = (share: string, size: number) => `${(parseFloat(share) * size) / 100}px`;
     detail.data = Promise.resolve(detail.data).then(async (data) => {
-      const css = typeof data === 'string' ? data : await data.text();
-      return css
+      const text = typeof data === 'string' ? data : await data.text();
+      if (isMarkup) return adaptPublisherMarkup(text);
+      return adaptPublisherCss(text)
         .replace(/(?<=[{\s;])-epub-/gi, '')
         .replace(/(\d*\.?\d+)vw/gi, (_, share: string) => toPixels(share, innerWidth))
         .replace(/(\d*\.?\d+)vh/gi, (_, share: string) => toPixels(share, innerHeight));

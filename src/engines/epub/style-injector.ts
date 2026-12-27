@@ -1,63 +1,114 @@
-import type { ForcedLayout } from '@/core/reading-mode';
+import type { ReadingLayout } from '@/core/reading-mode';
+import {
+  buildLayoutStyles,
+  buildPaintCss,
+  buildSideMarginCss,
+  buildTypographyCss,
+} from '@/core/reader-css';
+import type { ResolvedTheme } from '@/core/themes';
 import type { FuriganaMode } from '@/core/types';
+import type { TypographyPreset } from '@/core/typography';
 
-export interface BookColors {
-  background: string;
-  text: string;
-  link: string;
-  /** Opacity of dimmed furigana, 0..1. */
-  furiganaDim: string;
-  isDark: boolean;
+/** Space around the text, in CSS pixels. */
+export interface PageMargins {
+  readonly top: number;
+  readonly bottom: number;
+  /** Left and right. */
+  readonly side: number;
+}
+
+/** How the pages of a book look. Each part is changed in the cheapest way that works for it. */
+export interface BookStyles {
+  /** Colours and visibility. Must not move any text, because nobody checks where it went. */
+  readonly paint: string;
+  /** Everything else, such as fonts and spacing. Breaks the text into other pages. */
+  readonly layout: string;
+  readonly margins: PageMargins;
+  /** `@font-face` rules with absolute addresses. */
+  readonly fontFaces: string;
+}
+
+export const DEFAULT_BOOK_STYLES: BookStyles = {
+  paint: '',
+  layout: '',
+  margins: { top: 0, bottom: 0, side: 28 },
+  fontFaces: '',
+};
+
+export function buildBookStyles(look: {
+  theme: ResolvedTheme;
+  furigana: FuriganaMode;
+  preset: TypographyPreset;
+  /** Null for the publisher's fonts. */
+  fontStack: string | null;
+}): Omit<BookStyles, 'fontFaces'> {
+  const { theme, furigana, preset, fontStack } = look;
+  return {
+    paint: buildPaintCss(theme, furigana),
+    layout: buildTypographyCss(preset, fontStack),
+    margins: { top: preset.marginTop, bottom: preset.marginBottom, side: preset.marginSide },
+  };
+}
+
+/** What the style sheet of the chapters and the element around them have to contribute. */
+export interface PlacedStyles {
+  css: string;
+  /** Padding of the element that holds the pages. */
+  padding: string;
 }
 
 /**
- * Style sheet that is added after the book's own styles, so pages match the app's theme.
- *
- * Only readings that the publisher put into the book are styled. Nothing here adds any.
+ * Splits the margins between the chapters and the element around them. Only space along the lines
+ * can be part of a chapter, where it is repeated on every page. The advantage is that horizontal
+ * pages then slide across the whole screen instead of being cut off at the margin.
  */
-export function buildBookStyles(colors: BookColors, furigana: FuriganaMode): string {
-  const { background, text, link, isDark } = colors;
-  const base = `
-html { color-scheme: ${isDark ? 'dark' : 'light'}; line-height: 1.5; }
-html, body { background: ${background} !important; color: ${text} !important; }
-a:any-link { color: ${link} !important; }`;
-  // Books often set black text or white boxes, which would be unreadable or glaring here.
-  const darkOnly = `
-body * { color: inherit !important; background-color: transparent !important; }`;
-  return [isDark ? darkOnly : '', base, buildRubyStyles(colors, furigana)].join('');
+export function placeStyles(styles: BookStyles, layout: ReadingLayout): PlacedStyles {
+  if (layout.fixedPages) return { css: '', padding: '0' };
+  const { top, bottom, side } = styles.margins;
+  const isVertical = layout.shown === 'vertical-rl';
+  return {
+    css: [
+      styles.layout,
+      buildSideMarginCss(isVertical ? 0 : side),
+      buildLayoutStyles(layout.forced),
+      styles.paint,
+    ].join('\n'),
+    padding: `${top}px ${isVertical ? side : 0}px ${bottom}px`,
+  };
 }
 
-function buildRubyStyles({ furiganaDim }: BookColors, furigana: FuriganaMode): string {
-  // `over` is above horizontal lines and to the right of vertical ones. The line height leaves
-  // room for readings. With less, lines with and without furigana would be spaced unevenly.
-  // The fonts are a fallback for books that name none. Some systems would pick one without
-  // vertical metrics, and its characters overlap. `:where` lets every rule of the book win.
-  const base = `
-:where(html:lang(ja)) { font-family: 'Noto Serif CJK JP', 'Noto Sans CJK JP', serif; }
-html:lang(ja) { line-height: 1.75; }
-ruby { ruby-position: over; }
-rt { font-size: 50%; line-height: 1; text-indent: 0; letter-spacing: 0; }`;
-  if (furigana === 'dim') return `${base}\nrt { opacity: ${furiganaDim} !important; }`;
-  // Not `display: none`, which would move the text whenever readings are shown or hidden.
-  if (furigana === 'hide') return `${base}\nrt { visibility: hidden !important; }`;
-  return base;
-}
+/**
+ * Puts `@font-face` rules into every chapter. Fonts of the app do not exist there, because each
+ * chapter is a document of its own.
+ *
+ * They have their own `<style>` element. Whenever the text of a style sheet changes, the browser
+ * loads all fonts in it again. With everything in one, the text would flicker at each step of a slider.
+ */
+export class FontFaceInjector {
+  private css = '';
+  private readonly sheets = new Set<HTMLStyleElement>();
 
-/** Elements that hold a paragraph of their own. */
-const BLOCKS = 'p, h1, h2, h3, h4, h5, h6, li, dt, dd, td, th, blockquote, figcaption, div';
+  /** Call this for every chapter that has loaded. */
+  addTo(doc: Document): void {
+    const sheet = doc.createElement('style');
+    sheet.textContent = this.css;
+    // Chapters may also be plain SVG images, which have no head.
+    (doc.querySelector('head') ?? doc.documentElement).append(sheet);
+    this.forgetClosed();
+    this.sheets.add(sheet);
+  }
 
-/** Style sheet for a layout that differs from the one the publisher chose. Empty if none does. */
-export function buildLayoutStyles({ lines, direction }: ForcedLayout): string {
-  const rules: string[] = [];
-  if (lines === 'horizontal') {
-    // Vertical text may also be set further down, on a wrapper around the whole chapter.
-    rules.push('html, body, body * { writing-mode: horizontal-tb !important; }');
+  update(css: string): void {
+    if (css === this.css) return;
+    this.css = css;
+    this.forgetClosed();
+    for (const sheet of this.sheets) sheet.textContent = css;
   }
-  if (lines === 'vertical') rules.push('html, body { writing-mode: vertical-rl !important; }');
-  if (direction) rules.push(`html, body { direction: ${direction} !important; }`);
-  if (direction === 'rtl') {
-    // Pages run from right to left, while each paragraph keeps the direction of its script.
-    rules.push(`${BLOCKS} { unicode-bidi: plaintext; }`);
+
+  /** A document without a window belongs to a chapter that is not on the page any more. */
+  private forgetClosed(): void {
+    for (const sheet of this.sheets) {
+      if (!sheet.ownerDocument.defaultView) this.sheets.delete(sheet);
+    }
   }
-  return rules.join('\n');
 }

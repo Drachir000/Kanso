@@ -4,9 +4,12 @@ const PLACEMENT = {
   center:
     'm-auto w-[min(26rem,calc(100vw-2rem))] max-h-[calc(100dvh-4rem)] rounded-2xl backdrop:bg-black/50',
   right: 'ml-auto h-dvh max-h-none w-[min(22rem,88vw)] border-l border-line backdrop:bg-black/50',
-  /** Below the buttons at the top right of a page. The page stays visible, to see changes. */
-  popover:
-    'mt-[calc(max(env(safe-area-inset-top),0.5rem)+3.5rem)] mr-[max(0.5rem,env(safe-area-inset-right),calc(50vw-24rem))] ml-auto w-[min(22rem,calc(100vw-1rem))] max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))] rounded-2xl border border-line shadow-xl backdrop:bg-transparent',
+  /**
+   * Along the bottom of a phone, or on the right of a wide window. The page stays visible, to see
+   * changes. The height is fixed, so that content of different length does not move it around.
+   */
+  sheet:
+    'mx-auto mt-auto mb-0 h-[min(25rem,60dvh)] max-h-none w-full max-w-xl rounded-t-2xl border-t border-line shadow-[0_-8px_32px_rgb(0_0_0/0.18)] backdrop:bg-transparent lg:my-0 lg:mr-0 lg:ml-auto lg:h-dvh lg:w-[24rem] lg:rounded-none lg:border-t-0 lg:border-l lg:pt-safe-2',
 } as const;
 
 /**

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type * as CapacitorCore from '@capacitor/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidNativeHooks } from '@/adapters/native/android-native';
 import { WebNativeHooks } from '@/adapters/native/web-native';
@@ -11,11 +12,15 @@ const { plugin, systemBars, app } = vi.hoisted(() => ({
     exportImageToGallery: vi.fn(),
     invokeProcessText: vi.fn(),
   },
-  systemBars: { hide: vi.fn(), show: vi.fn() },
+  systemBars: { hide: vi.fn(), show: vi.fn(), setStyle: vi.fn() },
   app: { addListener: vi.fn() },
 }));
 
-vi.mock('@capacitor/core', () => ({ registerPlugin: () => plugin, SystemBars: systemBars }));
+vi.mock('@capacitor/core', async (importOriginal) => ({
+  registerPlugin: () => plugin,
+  SystemBars: systemBars,
+  SystemBarsStyle: (await importOriginal<typeof CapacitorCore>()).SystemBarsStyle,
+}));
 vi.mock('@capacitor/app', () => ({ App: app }));
 
 function setVisibility(state: DocumentVisibilityState): void {
@@ -54,6 +59,15 @@ describe('WebNativeHooks', () => {
 
   it('ignores immersive mode when the browser has no fullscreen support', async () => {
     await expect(hooks.setImmersiveMode(true)).resolves.toBeUndefined();
+  });
+
+  it('colours the window of the browser like the app', async () => {
+    document.head.innerHTML =
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf8f4">' +
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">';
+    await hooks.setSystemBarsTheme({ background: '#123456' });
+    const colors = [...document.querySelectorAll('meta')].map((meta) => meta.content);
+    expect(colors).toEqual(['#123456', '#123456']);
   });
 
   it('downloads the exact bytes under the given name', async () => {
@@ -130,5 +144,13 @@ describe('AndroidNativeHooks', () => {
     expect(systemBars.hide).toHaveBeenCalledTimes(1);
     await hooks.setImmersiveMode(false);
     expect(systemBars.show).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the icons in the system bars readable', async () => {
+    await hooks.setSystemBarsTheme({ isDark: true });
+    // Capacitor names the style after the background, so this one has light icons.
+    expect(systemBars.setStyle).toHaveBeenLastCalledWith({ style: 'DARK' });
+    await hooks.setSystemBarsTheme({ isDark: false });
+    expect(systemBars.setStyle).toHaveBeenLastCalledWith({ style: 'LIGHT' });
   });
 });

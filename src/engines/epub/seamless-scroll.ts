@@ -165,8 +165,29 @@ export class SeamlessScrollController extends HTMLElement implements FoliateRend
   setStyles(css: string): void {
     if (css === this.css) return;
     this.css = css;
+    const offset = this.anchor?.offset;
     for (const { styles } of this.rendered) styles.textContent = css;
     this.realign(() => this.chapters.forEach((chapter) => this.fit(chapter)));
+    void this.settleStyles(offset);
+  }
+
+  /**
+   * Smaller text can end above the bottom of the screen until the next chapter is there. In that
+   * case the browser has moved it down, and this brings it back to where it was.
+   */
+  private async settleStyles(offset: number | undefined): Promise<void> {
+    const { anchor } = this;
+    if (anchor && offset !== undefined && Math.abs(anchor.offset - offset) >= 1) {
+      const wanted = () => positionOf(anchor) - offset;
+      if (!(await this.makeRoom('after', () => this.roomBelow(wanted()) < 0))) return;
+      // Unless the reader has scrolled in the meantime.
+      if (this.anchor?.target === anchor.target && Math.abs(this.readerOffset()) < 1) {
+        this.scrollTop = wanted();
+        this.settle(anchor, this.scrollTop);
+      }
+    }
+    if (!this.moving) this.report('anchor');
+    void this.fill();
   }
 
   /** Reports where the reader has scrolled to since the last report, instead of a moment later. */
@@ -361,7 +382,7 @@ export class SeamlessScrollController extends HTMLElement implements FoliateRend
       'max-height': 'none',
       margin: '0',
       border: '0',
-      padding: '24px 7%',
+      padding: '24px 0',
       overflow: 'hidden',
       'overflow-wrap': 'break-word',
     });

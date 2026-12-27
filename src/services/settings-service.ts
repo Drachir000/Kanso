@@ -1,17 +1,25 @@
 import { z } from 'zod';
 import { getAdapters } from '@/adapters';
+import { customFontsSchema } from '@/core/fonts';
+import { customThemeSchema, THEME_IDS } from '@/core/themes';
 import {
   DEFAULT_APP_SETTINGS,
   FURIGANA_MODES,
   LIBRARY_VIEWS,
   READING_FLOWS,
-  THEME_IDS,
   type AppSettings,
 } from '@/core/types';
+import { presetSchema } from '@/core/typography';
 
 /** One schema per setting. The key is also the `app_settings.key` value in the database. */
-const SETTING_SCHEMAS: { [K in keyof AppSettings]: z.ZodType<AppSettings[K]> } = {
+const SETTING_SCHEMAS: {
+  [K in keyof AppSettings]: z.ZodType<AppSettings[K], z.ZodTypeDef, unknown>;
+} = {
   theme: z.enum(THEME_IDS),
+  customTheme: customThemeSchema,
+  customFonts: customFontsSchema,
+  'preset:epub:horizontal': presetSchema('epub:horizontal'),
+  'preset:epub:vertical-rl': presetSchema('epub:vertical-rl'),
   libraryView: z.enum(LIBRARY_VIEWS),
   readingFlow: z.enum(READING_FLOWS),
   verticalReadingFlow: z.enum(READING_FLOWS),
@@ -26,6 +34,10 @@ export async function loadSettings(): Promise<AppSettings> {
   const stored = new Map(rows.map((row) => [row.key, row.value_json]));
   return {
     theme: readSetting(stored, 'theme'),
+    customTheme: readSetting(stored, 'customTheme'),
+    customFonts: readSetting(stored, 'customFonts'),
+    'preset:epub:horizontal': readSetting(stored, 'preset:epub:horizontal'),
+    'preset:epub:vertical-rl': readSetting(stored, 'preset:epub:vertical-rl'),
     libraryView: readSetting(stored, 'libraryView'),
     readingFlow: readSetting(stored, 'readingFlow'),
     verticalReadingFlow: readSetting(stored, 'verticalReadingFlow'),

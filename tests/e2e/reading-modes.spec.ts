@@ -25,12 +25,13 @@ async function importAndOpen(page: Page, options?: Parameters<typeof epubFile>[1
   await openFromLibrary(page, options?.title ?? ENGLISH);
 }
 
-const options = (page: Page) => page.getByRole('dialog', { name: 'Reading options' });
+const options = (page: Page) => page.getByRole('dialog', { name: 'Reading settings' });
 
 async function openOptions(page: Page): Promise<void> {
   await tapPage(page, 0.5);
-  await page.getByRole('button', { name: 'Reading options' }).click();
+  await page.getByRole('button', { name: 'Reading settings' }).click();
   await expect(options(page)).toBeVisible();
+  await options(page).getByRole('tab', { name: 'Reading Mode' }).click();
 }
 
 async function closeOptions(page: Page): Promise<void> {
@@ -48,7 +49,7 @@ async function choose(page: Page, option: string): Promise<void> {
   await expect(options(page).getByRole('radio', { name: option, exact: true })).toBeChecked();
   await closeOptions(page);
   await tapPage(page, 0.5);
-  await expect(page.getByRole('button', { name: 'Reading options' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Reading settings' })).toBeHidden();
 }
 
 const firstParagraph = async (page: Page) => (await visibleParagraphs(page))[0];
@@ -257,7 +258,7 @@ test('opens the options over the page and closes them before the book', async ({
   await expect(page).toHaveURL(/#\/read\//);
   expect(await readerPosition(page)).toEqual(before);
 
-  await page.getByRole('button', { name: 'Reading options' }).click();
+  await page.getByRole('button', { name: 'Reading settings' }).click();
   await expect(options(page)).toBeVisible();
   await page.goBack();
   await expect(options(page)).toHaveCount(0);

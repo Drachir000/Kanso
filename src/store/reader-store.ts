@@ -1,8 +1,13 @@
 import { create } from 'zustand';
+import { fontStackFor } from '@/core/fonts';
 import { stepTowards, type ReadingLayout, type ReadingPreferences } from '@/core/reading-mode';
 import { resolveTapAction, tapZonesFor } from '@/core/tap-zones';
+import { resolveTheme } from '@/core/themes';
 import type { ReadingFlow, WritingMode } from '@/core/types';
+import { presetKey, textProfileFor } from '@/core/typography';
 import { FoliateWrapper, type RelocateEvent, type TocItem } from '@/engines/epub/foliate-wrapper';
+import { buildBookStyles } from '@/engines/epub/style-injector';
+import { FontLoader } from '@/services/font-service';
 import {
   getBookById,
   loadBookBytes,
@@ -18,8 +23,6 @@ interface OpenBookOptions {
   bookId: string;
   /** Element that the pages are rendered into. */
   host: HTMLElement;
-  /** Style sheet for the pages. */
-  styles: string;
   animatePageTurns: boolean;
 }
 
@@ -32,6 +35,8 @@ interface ReaderData {
   position: RelocateEvent | null;
   /** How the book is shown. Null until that is known. */
   layout: ReadingLayout | null;
+  /** `@font-face` rules for all fonts on offer. They work as long as the book is open. */
+  fontFaces: string;
   /** True after the last change of the writing mode could not be stored. */
   writingModeUnsaved: boolean;
   /** Title, chapter and controls. Hidden while reading. */
@@ -41,8 +46,6 @@ interface ReaderData {
 interface ReaderState extends ReaderData {
   /** Shows a book where the reader left off. Returns a function that saves and closes it. */
   openBook: (options: OpenBookOptions) => () => void;
-  /** Changes the style sheet for the pages. */
-  restyle: (styles: string) => void;
   /** The next page, or almost a screen further down while scrolling. */
   stepForward: () => void;
   stepBack: () => void;
@@ -66,6 +69,7 @@ const CLOSED: ReaderData = {
   toc: [],
   position: null,
   layout: null,
+  fontFaces: '',
   writingModeUnsaved: false,
   hudVisible: false,
 };
@@ -83,10 +87,22 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
   };
   const applyPreferences = () => void engine?.setPreferences(readPreferences());
 
+  /** The look of the pages, from the theme and the preset for books like this one. */
+  const readStyles = () => {
+    const settings = useSettingsStore.getState();
+    const preset = settings[presetKey(textProfileFor(get().layout?.chosen ?? 'ltr'))];
+    return buildBookStyles({
+      theme: resolveTheme(settings.theme, settings.customTheme),
+      furigana: settings.furigana,
+      preset,
+      fontStack: fontStackFor(preset.fontFamily, settings.customFonts),
+    });
+  };
+
   return {
     ...CLOSED,
 
-    openBook: ({ bookId, host, styles, animatePageTurns }) => {
+    openBook: ({ bookId, host, animatePageTurns }) => {
       let closed = false;
       // A function, because TypeScript assumes that a variable stays the same across an `await`.
       const isClosed = () => closed;
@@ -95,18 +111,33 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         console.error('Could not save the reading position', error);
         useUiStore.getState().showToast('Couldn’t save your reading position.');
       });
+      const fonts = new FontLoader();
       engine = reader;
       set(CLOSED);
 
+      const loadFonts = async () => {
+        const { customFonts } = useSettingsStore.getState();
+        const fontFaces = await fonts.load(customFonts);
+        // Another font may have been added or deleted in the meantime.
+        if (isClosed() || useSettingsStore.getState().customFonts !== customFonts) return;
+        reader.setStyles({ fontFaces });
+        set({ fontFaces });
+      };
+
       const stopWatchingSettings = useSettingsStore.subscribe((now, before) => {
+        if (now.customFonts !== before.customFonts) void loadFonts();
+        reader.setStyles(readStyles());
         const isSame =
           now.readingFlow === before.readingFlow &&
           now.verticalReadingFlow === before.verticalReadingFlow;
         if (!isSame) applyPreferences();
       });
 
-      reader.setStyles(styles);
-      reader.onLayout((layout) => set({ layout }));
+      reader.onLayout((layout) => {
+        set({ layout });
+        // Comes before the first page is drawn, so that already has the right preset.
+        reader.setStyles(readStyles());
+      });
       reader.onRelocate((position) => {
         set({ position });
         // Showing the saved position is not progress, no matter in which layout. Saving it could
@@ -150,7 +181,11 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         }
         set({ book });
         applyPreferences();
-        const [bytes, progress] = await Promise.all([loadBookBytes(book), getProgress(bookId)]);
+        const [bytes, progress] = await Promise.all([
+          loadBookBytes(book),
+          getProgress(bookId),
+          loadFonts(),
+        ]);
         if (isClosed()) return;
         await reader.open(bytes, book.filePath, progress?.locationCfi ?? undefined);
         if (isClosed()) return;
@@ -170,6 +205,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         closed = true;
         stopWatchingSettings();
         reader.destroy();
+        fonts.close();
         if (engine === reader) {
           engine = null;
           set(CLOSED);
@@ -177,8 +213,6 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         void saver.close().then(() => useLibraryStore.getState().refresh());
       };
     },
-
-    restyle: (styles) => engine?.setStyles(styles),
 
     stepForward: () => {
       set({ hudVisible: false });

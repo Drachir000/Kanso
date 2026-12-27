@@ -9,14 +9,15 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | `seamless-scroll.ts`  | `SeamlessScrollController`: the book as one long column             |
 | `visible-text.ts`     | Finds the first full line on the screen                             |
 | `writing-mode.ts`     | Detects vertical and right-to-left books                            |
-| `chapter-loading.ts`  | Unpacks chapters one after another, adapts their style sheets       |
+| `chapter-loading.ts`  | Unpacks chapters one after another, adapts their styles             |
 | `section-gestures.ts` | Tells taps from links, drags and text selection; swipes             |
 | `book-metadata.ts`    | Title, author, language and cover, without rendering                |
-| `style-injector.ts`   | Style sheets for theme colours, furigana and a forced writing mode  |
+| `style-injector.ts`   | Places styles and margins; `@font-face` rules for every chapter     |
 | `foliate-js.d.ts`     | Types for the part of foliate-js that is used                       |
 
 The rules without any browser code are in `src/core/`: `reading-mode.ts` (what is shown and which side
-is forward), `scroll-window.ts` (which chapters stay on the page) and `tap-zones.ts`.
+is forward), `scroll-window.ts` (which chapters stay on the page), `tap-zones.ts`, `reader-css.ts` (all style
+sheets) and `publisher-css.ts` (changes to the book's own styles).
 
 foliate-js is a pinned git commit plus `patches/foliate-js@0.0.0.patch`. [Decision 008](../DECISIONS.md)
 says why and what the patch changes. It loads on demand, with the first import or opened book.
@@ -24,17 +25,18 @@ says why and what the patch changes. It loads on demand, with the first import o
 ## Reading flow
 
 ```text
-ReaderPage -> EpubViewport (host element, page margins, theme colours)
+ReaderPage -> EpubViewport (host element, safe areas)
   -> reader-store.openBook()
      -> library-service   row and file
      -> progress-service  saved CFI
+     -> font-service      FontLoader: `@font-face` rules, as long as the book is open
      -> FoliateWrapper.open(bytes, filename, cfi)
            onRelocate -> store.position -> ProgressSaver (400 ms) -> `progress`, `books`
-           onLayout   -> store.layout (flow, direction, detected writing mode)
+           onLayout   -> store.layout (flow, direction, detected writing mode) -> preset -> setStyles()
            onTap      -> core/tap-zones -> back | controls | forward
            onKeydown  -> arrow keys
 
-ReadingOptionsPanel -> settings-store (flow, furigana), reader-store.setWritingMode()
+SettingsSheet -> settings-store (theme, presets, fonts, flow, furigana), reader-store.setWritingMode()
   -> FoliateWrapper.setPreferences() / setStyles()   changes the open book in place
 ```
 
@@ -57,9 +59,9 @@ The danger is overwriting it with a wrong one. These rules prevent that:
      chapter and view size are unchanged. Without this, a percentage could stay wrong.
 4. **An unusable CFI falls back** to its chapter, or to the start of the book. Because of rule 2, the
    stored value stays until the reader turns a page.
-5. **Switching modes starts from the reader's place**, not from what is on the screen. `place` in the
-   wrapper is the last CFI that came from navigation. So trying out every mode and going back always
-   leads to the same page, although each mode breaks the text differently.
+5. **Switching modes and changing styles starts from the reader's place**, not from what is on the screen.
+   `place` in the wrapper is the last CFI that came from navigation. So trying out every mode or dragging
+   a slider to its end and back always leads to the same page, although the text breaks differently.
 
 The saver writes 400 ms after the last page turn, and at once when the book closes or the app is
 hidden (`NativeHooksAdapter.onAppHidden`). [Decision 010](../DECISIONS.md) explains why it does not
@@ -78,7 +80,49 @@ builds a new `foliate-view` with the same code that opens a book. This runs in t
 3. Open a new view at `place` and report it with the reason `layout`.
 
 Switching several times quickly builds only what is wanted last. `needsNewPages()` skips the work if
-nothing visible changes. Furigana and colours only replace a style sheet.
+nothing visible changes.
+
+## Styles
+
+`setStyles()` takes any of four parts. Each is applied in the cheapest way that works for it:
+
+| Part        | Contains                                | How it is applied                                        |
+| ----------- | --------------------------------------- | -------------------------------------------------------- |
+| `paint`     | Colours, selection, furigana visibility | Replaces the style sheet. Must never move text           |
+| `layout`    | Font, size, spacing, alignment, hyphens | Replaces it, counts pages again, returns to `place`      |
+| `margins`   | Top, bottom, side                       | Same as `layout`                                         |
+| `fontFaces` | `@font-face` rules                      | An own `<style>` per chapter, only when the fonts change |
+
+**Reflow.** `restyle()` waits in the navigation queue. If a slider sends changes faster than that, only the
+latest is applied. Then: apply, `renderer.render()` (counts pages at once), wait for fonts that are used for
+the first time (1 s at most), `renderer.goTo(place)`, report with the reason `layout`. foliate-js would keep
+its own anchor, but after paging back into a chapter that is only "the last page", and a different size
+would move the reader. While scrolling, the controller keeps the text in place through `realign()`.
+
+**Fonts.** Each chapter is a document of its own and knows no fonts of the app. `FontFaceInjector` adds the
+rules to every chapter on its `load` event. They are not part of the main sheet, because the browser creates all
+fonts of a sheet again whenever its text changes, which would flicker. Addresses must be absolute, since a chapter
+has a `blob:` address. `FontLoader` owns the Blob URLs of imported fonts. It frees them when a font is deleted
+or the book is closed. The settings sheet uses the same rules for its previews.
+
+**Margins.** foliate-js has one percentage for both sides and the space between columns. Kanso sets that to
+almost zero (not zero: page counts are rounded up) and uses padding:
+
+| Shown as                    | Top and bottom            | Side                                   |
+| --------------------------- | ------------------------- | -------------------------------------- |
+| Horizontal pages, scrolling | padding of `foliate-view` | padding of `<body>`, repeated per page |
+| Vertical pages              | padding of `foliate-view` | padding of `foliate-view`              |
+
+The padding of the host itself is only for the camera cutout and the line with the percentage.
+
+**The book's own styles** are changed while a chapter is unpacked (`publisher-css.ts`,
+[decision 015](../DECISIONS.md)): absolute text sizes become relative, and normal weight and plain alignment can be
+replaced through `--kanso-font-weight` and `--kanso-text-align`.
+
+**Vertical text**: paragraph spacing uses `margin-block`, which is beside the paragraphs there. Line height is
+the distance between columns, and letter spacing runs downwards. Readings (`<rt>`) keep their own spacing.
+
+**Pages with a fixed design** get no styles and no margins.
 
 ## Continuous scrolling
 
@@ -142,7 +186,7 @@ Only `<ruby>` that the publisher wrote is styled. The engine never adds any.
 - `ruby-position: over` means above horizontal and to the right of vertical lines.
 - Japanese text gets a line height of 1.75, unless the book sets one. Below that, lines with and without
   readings are spaced unevenly.
-- "Dim" sets the opacity to the theme's `--kanso-furigana-dim`. "Hide" uses `visibility`, not `display`:
+- "Dim" sets the opacity to the theme's `furiganaDim`. "Hide" uses `visibility`, not `display`:
   the text must not move, and no CFI may change its page.
 - Books that name no font get one with vertical metrics. Without them, characters overlap. The default on
   some Linux systems is such a font.
@@ -190,7 +234,9 @@ the height of the taller of 3 rem and the navigation bar.
 - `tests/fixtures/synthetic-epub.ts` builds EPUB 2 and 3 files in memory. Paragraphs are marked
   `[chapter.paragraph]`, so a test can check which page is visible.
 - `tests/e2e/epub-*.spec.ts` drive the engine without the app, through `engine-helpers.ts`.
-  `reader.spec.ts` and `reading-modes.spec.ts` use the whole reader.
+  `reader.spec.ts`, `reading-modes.spec.ts` and `reader-settings.spec.ts` use the whole reader.
+- `tests/fixtures/synthetic-font.ts` builds a font whose characters are all 1.25 em wide. A test can tell by
+  the width of the text whether a chapter really uses it.
 - `holdChaptersWhileLoading()` in the engine tests keeps chapters half-loaded on purpose. To look for
   other timing problems, run on two cores like CI:
   `taskset -c 0,1 pnpm exec playwright test epub read --repeat-each 10 --workers 4`
