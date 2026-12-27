@@ -3,6 +3,7 @@ import { MessageScreen } from '@/components/common/MessageScreen';
 import { TocPanel } from '@/components/panels/TocPanel';
 import { EpubViewport } from '@/components/reader/EpubViewport';
 import { ReaderHud } from '@/components/reader/ReaderHud';
+import { ReadingOptionsPanel } from '@/components/reader/ReadingOptionsPanel';
 import { formatPercent } from '@/core/reading-progress';
 import { setImmersiveReading } from '@/services/system-service';
 import { useReaderStore } from '@/store/reader-store';
@@ -10,9 +11,9 @@ import { useUiStore } from '@/store/ui-store';
 
 export function ReaderPage({ bookId }: { bookId: string }) {
   const { phase, position, hudVisible, setHudVisible, handleKey } = useReaderStore();
-  const tocOpen = useUiStore((state) => state.panel?.kind === 'toc');
+  const panel = useUiStore((state) => state.panel?.kind);
   const failed = phase === 'missing' || phase === 'unreadable';
-  useImmersiveMode(!hudVisible && !tocOpen && !failed);
+  useImmersiveMode(!hudVisible && !panel && !failed);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKey);
@@ -46,7 +47,8 @@ export function ReaderPage({ bookId }: { bookId: string }) {
             </button>
           )}
           <ReaderHud />
-          {tocOpen && <TocPanel />}
+          {panel === 'toc' && <TocPanel />}
+          {panel === 'reading-options' && <ReadingOptionsPanel />}
         </>
       )}
       {failed && (

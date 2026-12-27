@@ -22,7 +22,7 @@ export default defineConfig({
     {
       // Workers, WASM and code loaded on demand can break only in the production bundle.
       name: 'built-bundle',
-      testMatch: ['boot.spec.ts', 'theme.spec.ts', 'reader.spec.ts'],
+      testMatch: ['boot.spec.ts', 'theme.spec.ts', 'reader.spec.ts', 'reading-modes.spec.ts'],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },
   ],

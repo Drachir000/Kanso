@@ -1,4 +1,4 @@
-import { ArrowLeft, TableOfContents } from 'lucide-react';
+import { ArrowLeft, BookOpenText, TableOfContents } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/common/IconButton';
 import { clampPercent, formatPercent } from '@/core/reading-progress';
@@ -23,7 +23,12 @@ export function ReaderHud() {
             <IconButton icon={ArrowLeft} label="Back to library" onClick={goBack} />
           </span>
           <h1 className="grow truncate text-center font-serif text-lg">{book?.title}</h1>
-          <span className="-mr-3">
+          <span className="-mr-3 flex">
+            <IconButton
+              icon={BookOpenText}
+              label="Reading options"
+              onClick={() => openPanel({ kind: 'reading-options' })}
+            />
             <IconButton
               icon={TableOfContents}
               label="Table of contents"

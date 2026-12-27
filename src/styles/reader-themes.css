@@ -11,6 +11,7 @@
   --kanso-muted: #6b665c;
   --kanso-border: #ddd8cd;
   --kanso-accent: #8a3b26;
+  --kanso-furigana-dim: 0.4;
 }
 
 [data-theme='sepia'] {
@@ -21,6 +22,7 @@
   --kanso-muted: #735d40;
   --kanso-border: #d8c5a2;
   --kanso-accent: #8c3f1d;
+  --kanso-furigana-dim: 0.4;
 }
 
 [data-theme='dark'] {
@@ -31,6 +33,7 @@
   --kanso-muted: #a09d96;
   --kanso-border: #3c3f43;
   --kanso-accent: #e0977c;
+  --kanso-furigana-dim: 0.45;
 }
 
 [data-theme='oled'] {
@@ -41,6 +44,7 @@
   --kanso-muted: #96938c;
   --kanso-border: #2a2a2c;
   --kanso-accent: #e0977c;
+  --kanso-furigana-dim: 0.45;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -52,5 +56,6 @@
     --kanso-muted: #96938c;
     --kanso-border: #2a2a2c;
     --kanso-accent: #e0977c;
+    --kanso-furigana-dim: 0.45;
   }
 }

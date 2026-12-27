@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RelocateEvent } from '@/engines/epub/foliate-wrapper';
+import {
+  resolveReadingLayout,
+  type ReadingPreferences,
+  type TextLayout,
+} from '@/core/reading-mode';
+import { DEFAULT_APP_SETTINGS, type WritingMode } from '@/core/types';
+import type { FoliateWrapper, RelocateEvent } from '@/engines/epub/foliate-wrapper';
 import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { useReaderStore } from '@/store/reader-store';
+import { useSettingsStore } from '@/store/settings-store';
 
 /** Replaces the engine. Tests emit its events by hand. */
 class FakeEngine {
@@ -16,6 +23,10 @@ class FakeEngine {
   prev = vi.fn(() => Promise.resolve());
   destroy = vi.fn();
   setStyles = vi.fn();
+  setPreferences = vi.fn<(preferences: ReadingPreferences) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
+  layout!: Parameters<FoliateWrapper['onLayout']>[0];
   onKeydown = vi.fn();
   getToc = () => [];
   constructor() {
@@ -24,6 +35,9 @@ class FakeEngine {
   }
   onRelocate(listener: FakeEngine['relocate']) {
     this.relocate = listener;
+  }
+  onLayout(listener: FakeEngine['layout']) {
+    this.layout = listener;
   }
   onTap(listener: FakeEngine['tap']) {
     this.tap = listener;
@@ -36,6 +50,8 @@ class FakeEngine {
 const services = vi.hoisted(() => ({
   getBookById: vi.fn(),
   getProgress: vi.fn(),
+  saveWritingMode: vi.fn<(id: string, mode: WritingMode) => Promise<void>>(),
+  saveSetting: vi.fn<(key: string, value: unknown) => Promise<void>>(),
   markOpened: vi.fn(() => Promise.resolve()),
   schedule: vi.fn<(update: ProgressUpdate) => void>(),
   close: vi.fn(() => Promise.resolve()),
@@ -47,9 +63,11 @@ vi.mock('@/engines/epub/foliate-wrapper', () => ({
 vi.mock('@/services/library-service', async (importOriginal) => ({
   ...(await importOriginal<typeof LibraryService>()),
   getBookById: services.getBookById,
+  saveWritingMode: services.saveWritingMode,
   loadBookBytes: () => Promise.resolve(new Uint8Array()),
   listBooks: () => Promise.resolve([]),
 }));
+vi.mock('@/services/settings-service', () => ({ saveSetting: services.saveSetting }));
 vi.mock('@/services/progress-service', () => ({
   getProgress: services.getProgress,
   markOpened: services.markOpened,
@@ -79,7 +97,14 @@ const phase = () => useReaderStore.getState().phase;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  services.getBookById.mockResolvedValue({ id: 'b', filePath: 'books/b.epub' });
+  useSettingsStore.getState().hydrate(DEFAULT_APP_SETTINGS);
+  services.saveWritingMode.mockResolvedValue();
+  services.saveSetting.mockResolvedValue();
+  services.getBookById.mockResolvedValue({
+    id: 'b',
+    filePath: 'books/b.epub',
+    writingMode: 'auto',
+  });
   services.getProgress.mockResolvedValue({ locationCfi: 'cfi-40' });
 });
 
@@ -96,6 +121,9 @@ describe('opening a book', () => {
 
     FakeEngine.latest.relocate(position('open', 0));
     expect(useReaderStore.getState().position?.percent).toBe(0);
+    // Neither is the position after a change of the reading mode.
+    FakeEngine.latest.relocate(position('layout', 3));
+    expect(useReaderStore.getState().position?.percent).toBe(3);
     expect(services.schedule).not.toHaveBeenCalled();
 
     FakeEngine.latest.relocate(position('navigation', 45));
@@ -128,9 +156,109 @@ describe('opening a book', () => {
     const second = FakeEngine.latest;
     closeFirst();
     await vi.waitFor(() => expect(phase()).toBe('reading'));
-    useReaderStore.getState().nextPage();
+    useReaderStore.getState().stepForward();
     expect(second.next).toHaveBeenCalledTimes(1);
     expect(second.destroy).not.toHaveBeenCalled();
+  });
+});
+
+const press = (key: string, init: KeyboardEventInit = {}, target = document.body) => {
+  const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+  Object.defineProperty(event, 'target', { value: target });
+  useReaderStore.getState().handleKey(event);
+  return event.defaultPrevented;
+};
+
+describe('reading options', () => {
+  const store = () => useReaderStore.getState();
+  const used = () => FakeEngine.latest.setPreferences.mock.lastCall?.[0];
+  /** Answers like the engine does. */
+  const show = (detected: TextLayout) => {
+    const engine = FakeEngine.latest;
+    engine.setPreferences.mockImplementation((preferences) => {
+      engine.layout(resolveReadingLayout(preferences, detected));
+      return Promise.resolve();
+    });
+    engine.layout(
+      resolveReadingLayout(
+        used() ?? { flow: 'paginated', verticalFlow: 'paginated', writingMode: 'auto' },
+        detected,
+      ),
+    );
+  };
+
+  async function openAndWait(): Promise<() => void> {
+    const close = open();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    return close;
+  }
+
+  it('opens a book the way it was read before', async () => {
+    useSettingsStore.getState().hydrate({ ...DEFAULT_APP_SETTINGS, readingFlow: 'scrolled' });
+    services.getBookById.mockResolvedValue({ id: 'b', filePath: 'b.epub', writingMode: 'rtl' });
+    await openAndWait();
+    expect(used()).toEqual({ flow: 'scrolled', verticalFlow: 'paginated', writingMode: 'rtl' });
+    const { setPreferences, open: openFile } = FakeEngine.latest;
+    expect(setPreferences.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      openFile.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('remembers the flow separately for vertical books', async () => {
+    const close = await openAndWait();
+    show('ltr');
+    await store().setReadingFlow('scrolled');
+    expect(store().layout?.flow).toBe('scrolled');
+    expect(services.saveSetting.mock.calls).toEqual([['readingFlow', 'scrolled']]);
+
+    show('vertical-rl');
+    expect(store().layout?.flow).toBe('paginated');
+    await store().setReadingFlow('scrolled');
+    expect(store().layout).toMatchObject({ flow: 'scrolled', shown: 'ltr' });
+    expect(services.saveSetting).toHaveBeenLastCalledWith('verticalReadingFlow', 'scrolled');
+
+    // A closed book must not react to settings any more.
+    const { setPreferences } = FakeEngine.latest;
+    close();
+    setPreferences.mockClear();
+    await useSettingsStore.getState().change('readingFlow', 'paginated');
+    expect(setPreferences).not.toHaveBeenCalled();
+  });
+
+  it('changes the writing mode of the open book only', async () => {
+    await openAndWait();
+    show('ltr');
+    await store().setWritingMode('vertical-rl');
+    expect(store().book?.writingMode).toBe('vertical-rl');
+    expect(store().layout).toMatchObject({ detected: 'ltr', chosen: 'vertical-rl' });
+    expect(services.saveWritingMode.mock.calls).toEqual([['b', 'vertical-rl']]);
+    expect(services.saveSetting).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the previous writing mode if the new one cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await openAndWait();
+    show('ltr');
+    services.saveWritingMode.mockRejectedValueOnce(new Error('disk full'));
+    const failing = store().setWritingMode('rtl');
+    expect(store().layout?.shown).toBe('rtl');
+    await failing;
+    expect(store()).toMatchObject({ book: { writingMode: 'auto' }, writingModeUnsaved: true });
+    expect(store().layout?.shown).toBe('ltr');
+
+    await store().setWritingMode('rtl');
+    expect(store()).toMatchObject({ book: { writingMode: 'rtl' }, writingModeUnsaved: false });
+
+    // A newer choice stays.
+    services.saveWritingMode.mockRejectedValueOnce(new Error('disk full'));
+    await Promise.all([store().setWritingMode('ltr'), store().setWritingMode('vertical-rl')]);
+    expect(store().book?.writingMode).toBe('vertical-rl');
+  });
+
+  it('passes new styles on to the open book', () => {
+    open();
+    store().restyle('rt { opacity: 0.4 }');
+    expect(FakeEngine.latest.setStyles.mock.calls).toEqual([['css'], ['rt { opacity: 0.4 }']]);
   });
 });
 
@@ -154,14 +282,32 @@ describe('controls', () => {
     expect(prev).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['ltr', 'paginated', 'right'],
+    ['rtl', 'paginated', 'left'],
+    ['vertical-rl', 'paginated', 'left'],
+    ['ltr', 'scrolled', 'right'],
+    // Scrolling shows vertical books in horizontal lines.
+    ['vertical-rl', 'scrolled', 'right'],
+  ] as const)('move through a %s book (%s) towards the %s', (detected, flow, forward) => {
+    open();
+    const { tap, layout, next, prev } = FakeEngine.latest;
+    layout(resolveReadingLayout({ flow, verticalFlow: flow, writingMode: 'auto' }, detected));
+    const back = forward === 'left' ? 'right' : 'left';
+    const tapSide = (side: string) => tap({ clientX: side === 'left' ? 110 : 490, clientY: 0 });
+    const pressArrow = (side: string) => press(side === 'left' ? 'ArrowLeft' : 'ArrowRight');
+
+    tapSide(forward);
+    pressArrow(forward);
+    expect([next, prev].map(({ mock }) => mock.calls.length)).toEqual([2, 0]);
+    tapSide(back);
+    pressArrow(back);
+    expect([next, prev].map(({ mock }) => mock.calls.length)).toEqual([2, 2]);
+    expect(useReaderStore.getState().hudVisible).toBe(false);
+  });
+
   it('turns pages with plain arrow keys only', () => {
     open();
-    const press = (key: string, init: KeyboardEventInit = {}, target = document.body) => {
-      const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
-      Object.defineProperty(event, 'target', { value: target });
-      useReaderStore.getState().handleKey(event);
-      return event.defaultPrevented;
-    };
     expect(press('ArrowRight')).toBe(true);
     expect(press('ArrowLeft')).toBe(true);
     expect(press('a')).toBe(false);

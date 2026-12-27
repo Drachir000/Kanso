@@ -164,10 +164,28 @@ export type ThemeId = (typeof THEME_IDS)[number];
 export const LIBRARY_VIEWS = ['grid', 'list'] as const;
 export type LibraryView = (typeof LIBRARY_VIEWS)[number];
 
+/** Separate pages, or one long column that continues from chapter to chapter. */
+export const READING_FLOWS = ['paginated', 'scrolled'] as const;
+export type ReadingFlow = (typeof READING_FLOWS)[number];
+
+/** What happens to the readings that a publisher printed next to kanji. */
+export const FURIGANA_MODES = ['show', 'dim', 'hide'] as const;
+export type FuriganaMode = (typeof FURIGANA_MODES)[number];
+
 /** Settings stored as one JSON value per key in `app_settings`. */
 export interface AppSettings {
   theme: ThemeId;
   libraryView: LibraryView;
+  readingFlow: ReadingFlow;
+  /** Books with vertical text remember their own flow, because scrolling turns their lines. */
+  verticalReadingFlow: ReadingFlow;
+  furigana: FuriganaMode;
 }
 
-export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = { theme: 'paper', libraryView: 'grid' };
+export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
+  theme: 'paper',
+  libraryView: 'grid',
+  readingFlow: 'paginated',
+  verticalReadingFlow: 'paginated',
+  furigana: 'show',
+};

@@ -103,6 +103,8 @@ Kanso/
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
 │   │   ├── reading-progress.ts      # Percent, read status thresholds
 │   │   ├── tap-zones.ts             # Tap-zone grid & RTL/vertical-rl mirroring math
+│   │   ├── reading-mode.ts          # Flow & writing-mode resolution, forward direction
+│   │   ├── scroll-window.ts         # Which chapters stay mounted in continuous scroll
 │   │   ├── anki-export.ts           # Saved vocab -> Anki TSV & highlights -> Markdown
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
@@ -128,10 +130,13 @@ Kanso/
 │   ├── engines/                     # LAYER 3: Rendering Engines
 │   │   ├── epub/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
-│   │   │   ├── section-gestures.ts  # Tap detection inside chapter documents
+│   │   │   ├── section-gestures.ts  # Tap & swipe detection inside chapter documents
 │   │   │   ├── book-metadata.ts     # Title, author, language & cover without rendering
 │   │   │   ├── style-injector.ts    # Theme, typography, font-face & ruby CSS injection
 │   │   │   ├── seamless-scroll.ts   # Chapter-stitching controller for continuous scroll
+│   │   │   ├── visible-text.ts      # First full line on screen, as CFI source
+│   │   │   ├── writing-mode.ts      # vertical-rl/rtl detection from package & CSS
+│   │   │   ├── chapter-loading.ts   # Serialized chapter unpacking, style sheet fixes
 │   │   │   ├── image-extractor.ts   # Raw unmodified illustration byte extraction
 │   │   │   └── annotations.ts       # SVG highlight rendering & CFI range utilities
 │   │   └── comic/
@@ -166,6 +171,7 @@ Kanso/
 │       ├── common/                  # BottomNav, Toast, Modal, SafeAreaFrame
 │       ├── library/                 # BookCard, BookGrid, SeriesView, ShelfManager
 │       ├── reader/                  # EpubViewport, ComicViewport, ReaderHud, SettingsSheet,
+│       │                            # ReadingOptionsPanel (quick reading-mode switches),
 │       │                            # SelectionMenu, PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # TocPanel, BookmarksPanel, NotebookPanel,

@@ -11,7 +11,7 @@ Early development. You can import EPUB books, read them, and always continue exa
 
 - [x] App shell for Android and web, local database, themes, test and build tooling
 - [x] EPUB reader with library, table of contents and exact resume
-- [ ] Continuous scrolling, Japanese vertical text and furigana
+- [x] Continuous scrolling, Japanese vertical text and furigana
 - [ ] Typography settings, custom themes and fonts
 - [ ] Full-screen image viewer with lossless export
 - [ ] Manga and comics (CBZ, CBR, CB7)
@@ -26,8 +26,16 @@ Early development. You can import EPUB books, read them, and always continue exa
 
 - **Add books**: "Import book" in the library takes one or more `.epub` files. Kanso keeps its own copy.
   MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
-- **Turn pages**: tap the left or right side, swipe, or press the arrow keys.
-- **Controls**: tap the middle for the title, table of contents and a slider for the whole book.
+- **Turn pages**: tap the left or right side, swipe, or press the arrow keys. In books that run from right
+  to left, the next page is on the left.
+- **Controls**: tap the middle for the title, reading options, table of contents and a slider for the whole
+  book.
+- **Reading options** (the open book at the top right) change the open book at once and keep your place:
+  - _Reading Flow_: separate pages, or one continuous column through all chapters. While scrolling, a tap
+    on the sides moves by almost a screen. Books with vertical text remember this separately, and show
+    horizontal lines while you scroll.
+  - _Writing Mode_: normally detected. Choose another one if a book gets it wrong. Saved for each book.
+  - _Native Furigana_: show, dim or hide the readings that the publisher printed next to kanji.
 - **Remove a book**: open its menu with ⋮, a long press or a right click. The file you imported it from
   is not touched.
 

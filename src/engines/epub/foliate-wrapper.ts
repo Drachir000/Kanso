@@ -1,7 +1,19 @@
 import type { FoliateBook, FoliateRelocateDetail, FoliateTocItem, View } from 'foliate-js/view.js';
+import {
+  needsNewPages,
+  resolveReadingLayout,
+  stepTowards,
+  type ReadingLayout,
+  type ReadingPreferences,
+  type TextLayout,
+} from '@/core/reading-mode';
 import { clampFraction, clampPercent } from '@/core/reading-progress';
 import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-metadata';
-import { detectTaps, type ClientPoint } from './section-gestures';
+import { adaptStyleSheets, manageChapterLoading } from './chapter-loading';
+import { SeamlessScrollController } from './seamless-scroll';
+import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
+import { buildLayoutStyles } from './style-injector';
+import { detectBookLayout, detectShownLayout, readChapterLayout } from './writing-mode';
 
 export interface TocItem {
   id: number;
@@ -12,8 +24,11 @@ export interface TocItem {
 }
 
 export interface RelocateEvent {
-  /** `open` is the position the book was opened at. It is not progress, so never save it. */
-  reason: 'open' | 'navigation';
+  /**
+   * Only `navigation` is progress. `open` is the position the book was opened at, and `layout`
+   * the same position after a change of the reading mode. Never save those two.
+   */
+  reason: 'open' | 'layout' | 'navigation';
   cfi: string;
   /** Position in the reading order of the file, starting at 0. */
   chapterIndex: number;
@@ -30,6 +45,12 @@ export interface RelocateEvent {
 
 /** Key repeats and quick taps may queue up this many page turns; more are dropped. */
 const MAX_PENDING_TURNS = 2;
+
+const DEFAULT_PREFERENCES: ReadingPreferences = {
+  flow: 'paginated',
+  verticalFlow: 'paginated',
+  writingMode: 'auto',
+};
 
 class Listeners<T> {
   private readonly callbacks = new Set<(value: T) => void>();
@@ -54,21 +75,29 @@ export class FoliateWrapper {
   private book: FoliateBook | null = null;
   private filename = '';
   private styles = '';
+  private preferences = DEFAULT_PREFERENCES;
+  private layout: ReadingLayout = resolveReadingLayout(DEFAULT_PREFERENCES, 'ltr');
+  /** The book is not on the screen yet, or not any more, because its pages are being built. */
   private opening = true;
   private destroyed = false;
   private latest: FoliateRelocateDetail | null = null;
   private emitted: { event: RelocateEvent; viewport: string } | null = null;
+  /**
+   * Where the reader is. Changes only when they navigate, not when the layout does. So however
+   * often the layout changes, it always comes back to the same page.
+   */
+  private place: string | null = null;
   private pendingTurns = 0;
-  /** The chapter that is being unpacked, or the last one that was. */
-  private chapterLoad: Promise<unknown> = Promise.resolve();
+  private endChapterLoading: () => Promise<unknown> = () => Promise.resolve();
   /** foliate-js silently ignores jumps during a page turn, so all navigation waits in line. */
   private navigation: Promise<unknown> = Promise.resolve();
-  private readonly stopHostTaps: () => void;
+  private readonly stopHostGestures: (() => void)[];
 
   private readonly relocated = new Listeners<RelocateEvent>();
   private readonly tapped = new Listeners<ClientPoint>();
   private readonly keyPressed = new Listeners<KeyboardEvent>();
   private readonly externalLinkOpened = new Listeners<string>();
+  private readonly layoutChanged = new Listeners<ReadingLayout>();
 
   /** Each of these returns a function that removes the listener. */
   readonly onRelocate = this.relocated.add;
@@ -76,12 +105,14 @@ export class FoliateWrapper {
   /** Keys pressed while a page has the focus. They never reach the app's own document. */
   readonly onKeydown = this.keyPressed.add;
   readonly onExternalLink = this.externalLinkOpened.add;
+  /** Called once the layout of a book is known, and whenever it changes. */
+  readonly onLayout = this.layoutChanged.add;
 
   constructor(
     private readonly host: HTMLElement,
     private readonly options: { animatePageTurns?: boolean } = {},
   ) {
-    this.stopHostTaps = detectTaps(host, (point) => this.tapped.emit(point));
+    this.stopHostGestures = this.listenForGestures(host);
   }
 
   /**
@@ -97,6 +128,7 @@ export class FoliateWrapper {
     return opened;
   }
 
+  /** The next page, or almost a screen further down while scrolling. */
   next(): Promise<void> {
     return this.turnPage((view) => view.next());
   }
@@ -130,17 +162,25 @@ export class FoliateWrapper {
 
   /** Style sheet for the pages of the book. Applies at once and to every later chapter. */
   setStyles(css: string): void {
+    if (css === this.styles) return;
     this.styles = css;
-    this.view?.renderer.setStyles?.(css);
+    this.expectNewLayout();
+    this.applyStyles();
+  }
+
+  /** How the reader wants to read. Changes the open book in place, at the same position. */
+  setPreferences(preferences: ReadingPreferences): Promise<void> {
+    this.preferences = preferences;
+    // Until then, opening the book takes care of it.
+    return this.book ? this.inLine(() => this.updateLayout()) : Promise.resolve();
   }
 
   /** Removes the book from the page and frees its object URLs. Safe to call at any time. */
   destroy(): void {
+    this.reportScrolling();
     this.destroyed = true;
-    this.stopHostTaps();
-    this.view?.close();
-    this.view?.remove();
-    this.view = null;
+    for (const stop of this.stopHostGestures) stop();
+    this.closeView();
 
     const { book } = this;
     this.book = null;
@@ -148,7 +188,7 @@ export class FoliateWrapper {
     const freeUrls = () => book?.destroy?.();
     freeUrls();
     // A chapter that is still being unpacked creates more of them afterwards.
-    this.chapterLoad.then(freeUrls, freeUrls);
+    void this.endChapterLoading().then(freeUrls);
   }
 
   private async load(bytes: Uint8Array, filename: string, initialCfi?: string): Promise<void> {
@@ -160,32 +200,95 @@ export class FoliateWrapper {
 
     this.filename = filename;
     this.book = book;
-    for (const section of book.sections) {
-      const load = section.load.bind(section);
-      section.load = () => {
-        // A page turn that was still moving when the book was closed asks for the next chapter.
-        // Nobody would free it again, so the request stays unanswered.
-        if (this.destroyed) return new Promise(() => undefined);
-        return (this.chapterLoad = Promise.resolve(load()));
-      };
-    }
+    this.endChapterLoading = manageChapterLoading(book);
+    adaptStyleSheets(book);
 
+    const detected = await detectBookLayout(book);
+    if (this.isDestroyed()) return;
+    this.setLayout(this.resolveLayout(detected));
+    await this.showBook(book, initialCfi);
+    if (this.isDestroyed()) return;
+    this.opening = false;
+    this.emitLocation('open');
+  }
+
+  /** Builds the pages for the current layout and shows the one at `cfi`. */
+  private async showBook(book: FoliateBook, cfi?: string): Promise<void> {
+    const { flow } = this.layout;
     const view = document.createElement('foliate-view');
     Object.assign(view.style, { display: 'block', width: '100%', height: '100%' });
     this.view = view;
     this.host.append(view);
 
-    await view.open(book);
+    const animated = this.options.animatePageTurns ?? false;
+    await (flow === 'scrolled'
+      ? view.open(book, new SeamlessScrollController({ animated }))
+      : view.open(book));
     if (this.isDestroyed()) {
       view.close();
       return;
     }
     this.connect(view);
+    this.place = (await this.showInitialPage(view, cfi)) ? (cfi ?? null) : null;
+  }
 
-    await this.showInitialPage(view, initialCfi);
-    if (this.isDestroyed()) return;
-    this.opening = false;
-    this.emitLocation('open');
+  private closeView(): void {
+    this.view?.close();
+    this.view?.remove();
+    this.view = null;
+  }
+
+  private resolveLayout(detected: TextLayout): ReadingLayout {
+    const fixedPages = this.book?.rendition?.layout === 'pre-paginated';
+    return resolveReadingLayout(this.preferences, detected, fixedPages);
+  }
+
+  private setLayout(layout: ReadingLayout): void {
+    this.layout = layout;
+    this.layoutChanged.emit(layout);
+  }
+
+  /**
+   * Changes to what the reader prefers now. The pages are built again if they have to look
+   * different, because foliate-js decides about their direction only once per chapter.
+   */
+  private async updateLayout(detected = this.layout.detected): Promise<void> {
+    const { book, view } = this;
+    if (!book || !view) return;
+    const layout = this.resolveLayout(detected);
+    if (!needsNewPages(this.layout, layout)) {
+      this.setLayout(layout);
+      this.adaptPages(view);
+      return;
+    }
+
+    this.reportScrolling();
+    this.expectNewLayout();
+    this.setLayout(layout);
+    this.opening = true;
+    try {
+      this.closeView();
+      await this.showBook(book, this.place ?? undefined);
+    } finally {
+      this.opening = false;
+    }
+    this.emitLocation('layout');
+  }
+
+  /** The position of a scrolled book is reported with a short delay. This makes up for it. */
+  private reportScrolling(): void {
+    const renderer = this.view?.renderer;
+    if (renderer instanceof SeamlessScrollController) renderer.reportNow();
+  }
+
+  /** The text moves to other pages or lines. Reports about that are not progress. */
+  private expectNewLayout(): void {
+    if (this.emitted) this.emitted.event = { ...this.emitted.event, reason: 'layout' };
+  }
+
+  private applyStyles(): void {
+    const css = [this.styles, buildLayoutStyles(this.layout.forced)].join('\n');
+    this.view?.renderer.setStyles?.(css);
   }
 
   /** A method instead of the field, which TypeScript would assume unchanged across an `await`. */
@@ -196,13 +299,14 @@ export class FoliateWrapper {
   private connect(view: View): void {
     const { renderer } = view;
     renderer.setAttribute('margin', '0px');
-    if (this.options.animatePageTurns) renderer.setAttribute('animated', '');
-    renderer.setStyles?.(this.styles);
+    this.applyStyles();
+    this.adaptPages(view);
 
     // The view's own `relocate` event does not say why the location changed. It has already
     // updated `lastLocation` when this listener runs.
     renderer.addEventListener('relocate', (event) => {
       this.latest = (event as CustomEvent<FoliateRelocateDetail>).detail;
+      this.adaptPages(view);
       // Before the initial position, foliate-js reports the start of the chapter.
       if (this.opening) return;
       if (this.latest.reason !== 'anchor') this.emitLocation('navigation');
@@ -213,7 +317,13 @@ export class FoliateWrapper {
 
     view.addEventListener('load', (event) => {
       const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
-      detectTaps(doc, (point) => this.tapped.emit(point));
+      const { direction } = this.layout.forced;
+      if (direction) {
+        // foliate-js looks at these attributes, and not only at the style.
+        doc.documentElement.dir = direction;
+        doc.body.removeAttribute('dir');
+      }
+      this.listenForGestures(doc);
       doc.addEventListener('keydown', (key) => this.keyPressed.emit(key));
     });
 
@@ -227,19 +337,77 @@ export class FoliateWrapper {
     });
   }
 
-  private async showInitialPage(view: View, initialCfi?: string): Promise<void> {
+  /**
+   * Adjusts foliate-js to the direction of the pages. A chapter may differ from the rest of its
+   * book, so this runs again after every change of place.
+   */
+  private adaptPages(view: View): void {
+    const { renderer } = view;
+    if (view.isFixedLayout || this.layout.flow === 'scrolled') return;
+    // By default, foliate-js splits vertical pages into two short tiers.
+    const isVertical = this.layout.shown === 'vertical-rl';
+    setAttribute(renderer, 'max-column-count', isVertical ? '1' : '2');
+    setAttribute(renderer, 'max-inline-size', isVertical ? '800px' : '720px');
+    const animated = Boolean(this.options.animatePageTurns) && this.pagesFollowFinger();
+    renderer.toggleAttribute('animated', animated);
+
+    // Only pages that nobody has restyled can tell what the publisher intended.
+    const { forced, detected } = this.layout;
+    const [chapter] = renderer.getContents();
+    if (!this.book || !chapter || forced.lines || forced.direction) return;
+    const shown = detectShownLayout(this.book, chapter);
+    if (shown && shown !== detected) void this.inLine(() => this.updateLayout(shown));
+  }
+
+  /**
+   * foliate-js lets the page follow the finger. That fits if the pages of the chapter lie side by
+   * side in reading order. Vertical pages lie below each other, and a horizontal chapter in a
+   * vertical book runs the other way.
+   */
+  private pagesFollowFinger(): boolean {
+    const { view } = this;
+    if (view?.isFixedLayout) return false;
+    const doc = view?.renderer.getContents()[0]?.doc;
+    if (!doc) return true;
+    const { isVertical, isRtl } = readChapterLayout(doc);
+    return !isVertical && isRtl === (this.layout.direction === 'rtl');
+  }
+
+  /** Gestures in a chapter never reach the page around it, so both have to be watched. */
+  private listenForGestures(target: Document | HTMLElement): (() => void)[] {
+    const isOwnSwipe = () =>
+      this.layout.flow === 'paginated' &&
+      (window.visualViewport?.scale ?? 1) <= 1 &&
+      !this.pagesFollowFinger();
+    return [
+      detectTaps(target, (point) => this.tapped.emit(point)),
+      detectSwipes(target, isOwnSwipe, (fingerMovedTo) => {
+        // The finger pulls the next page over from the opposite side.
+        const side = fingerMovedTo === 'right' ? 'left' : 'right';
+        const step = stepTowards(side, this.layout.direction);
+        void (step === 'forward' ? this.next() : this.prev());
+      }),
+    ];
+  }
+
+  /** Resolves to whether `initialCfi` was found. */
+  private async showInitialPage(view: View, initialCfi?: string): Promise<boolean> {
     if (initialCfi) {
+      let isFound = true;
       try {
         await view.init({ lastLocation: initialCfi });
       } catch {
         // The CFI points to text that does not exist. Its chapter is on screen already.
+        isFound = false;
       }
-      if (this.isDestroyed() || view.renderer.getContents().length > 0) return;
+      if (this.isDestroyed()) return false;
+      if (view.renderer.getContents().length > 0) return isFound;
     }
     await view.init({});
     if (!this.isDestroyed() && view.renderer.getContents().length === 0) {
       throw new Error('The book has no readable pages');
     }
+    return false;
   }
 
   /**
@@ -259,6 +427,9 @@ export class FoliateWrapper {
   private emitLocation(reason: RelocateEvent['reason']): void {
     const location = this.view?.lastLocation;
     if (this.destroyed || !location || !this.latest) return;
+
+    if (reason === 'navigation') this.place = location.cfi;
+    this.place ??= location.cfi;
 
     const fraction = clampFraction(location.fraction ?? 0);
     // Every touch makes foliate-js report the page again, even if it did not change.
@@ -290,17 +461,29 @@ export class FoliateWrapper {
   }
 
   private navigate(step: (view: View) => Promise<unknown>): Promise<void> {
+    return this.inLine(async () => {
+      if (this.view && !this.opening) await step(this.view);
+    });
+  }
+
+  /** Runs one step after the other. Never rejects. */
+  private inLine(step: () => Promise<void>): Promise<void> {
     const done = this.navigation.then(async () => {
-      if (!this.view || this.opening) return;
+      if (this.destroyed) return;
       try {
-        await step(this.view);
+        await step();
       } catch (error) {
-        if (!this.destroyed) console.error('Could not change the page', error);
+        if (!this.isDestroyed()) console.error('Could not change the page', error);
       }
     });
     this.navigation = done;
     return done;
   }
+}
+
+/** Some attributes make foliate-js lay out the page again, even if the value stays the same. */
+function setAttribute(element: Element, name: string, value: string): void {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
 }
 
 function toTocItems(items: FoliateTocItem[] | null | undefined): TocItem[] {

@@ -62,3 +62,63 @@ function toAppCoordinates(doc: Document, x: number, y: number): ClientPoint {
   const scale = frame.offsetWidth > 0 ? width / frame.offsetWidth : 1;
   return { clientX: left + x * scale, clientY: top + y * scale };
 }
+
+const MIN_SWIPE_PX = 40;
+
+/**
+ * Reports horizontal swipes and keeps the touch from everything else, as long as `isActive` says
+ * so when the finger comes down. Otherwise foliate-js moves the page along with the finger, which
+ * only works for pages that lie side by side in reading order.
+ *
+ * Has to be attached like `detectTaps`. The listeners run in the capture phase, before those of
+ * foliate-js. Returns a function that detaches them again.
+ */
+export function detectSwipes(
+  target: Document | HTMLElement,
+  isActive: () => boolean,
+  onSwipe: (fingerMovedTo: 'left' | 'right') => void,
+): () => void {
+  let start: { x: number; y: number } | null = null;
+  let isOwn = false;
+
+  const listeners: Record<string, (event: TouchEvent) => void> = {
+    touchstart: (event) => {
+      if (event.touches.length === 1) isOwn = isActive();
+      if (!isOwn) return;
+      event.stopPropagation();
+      const [touch] = event.touches;
+      // A second finger means zooming.
+      start = touch && event.touches.length === 1 ? { x: touch.screenX, y: touch.screenY } : null;
+    },
+    touchmove: (event) => {
+      if (!isOwn) return;
+      event.stopPropagation();
+      if (start && event.cancelable) event.preventDefault();
+    },
+    touchend: (event) => {
+      if (!isOwn) return;
+      event.stopPropagation();
+      const [touch] = event.changedTouches;
+      if (!start || !touch) return;
+      const x = touch.screenX - start.x;
+      const y = touch.screenY - start.y;
+      start = null;
+      if (Math.abs(x) >= MIN_SWIPE_PX && Math.abs(x) > Math.abs(y)) {
+        onSwipe(x > 0 ? 'right' : 'left');
+      }
+    },
+    touchcancel: () => {
+      start = null;
+    },
+  };
+
+  const options = { capture: true, passive: false };
+  for (const [type, listener] of Object.entries(listeners)) {
+    target.addEventListener(type, listener as (event: Event) => void, options);
+  }
+  return () => {
+    for (const [type, listener] of Object.entries(listeners)) {
+      target.removeEventListener(type, listener as (event: Event) => void, options);
+    }
+  };
+}

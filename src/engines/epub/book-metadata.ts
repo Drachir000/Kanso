@@ -43,12 +43,13 @@ export async function extractMetadata(
     title: pickText(title) || titleFromFilename(filename),
     author: joinContributors(author),
     language: pickLanguage(language),
-    writingMode: readWritingMode(book),
+    writingMode: readDeclaredWritingMode(book),
     cover: await readCover(book),
   };
 }
 
-function readWritingMode(book: FoliateBook): WritingMode {
+/** Reading direction according to the package of the book, without looking at its chapters. */
+export function readDeclaredWritingMode(book: FoliateBook): WritingMode {
   // Not part of the EPUB standard, but Japanese ebooks made for Kindle carry it.
   const declared = book.resources?.opf
     .querySelector('meta[name="primary-writing-mode"]')

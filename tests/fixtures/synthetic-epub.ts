@@ -10,7 +10,14 @@ export interface SyntheticEpubOptions {
   cover?: boolean;
   /** EPUB 2 uses an NCX table of contents and declares its cover differently. */
   version?: 2 | 3;
-  direction?: 'ltr' | 'rtl';
+  /** Reading direction in the package. Null leaves it out, as many books do. */
+  direction?: 'ltr' | 'rtl' | null;
+  /** Style sheets by name. Every chapter uses `main.css`, if there is one. */
+  styles?: Record<string, string>;
+  /** Every chapter is one page with a fixed size, like in picture books. */
+  fixedPages?: boolean;
+  /** Text of every paragraph, after its marker. */
+  filler?: string;
   /** Raw markup for the `<head>` of every chapter, e.g. a script that must never run. */
   chapterHead?: string;
   /** Raw markup placed right after the heading of the first chapter, e.g. links. */
@@ -26,6 +33,35 @@ export interface SyntheticEpub {
 const FILLER =
   'The lamp was still burning when the first train passed, and nobody in the house had slept. ' +
   'Rain ran down the window in slow lines while the kettle began to sing.';
+
+/** Japanese text with readings that belong to the book itself. */
+const JAPANESE_FILLER =
+  'その村では、<ruby>転生<rt>てんせい</rt></ruby>した者の話を誰も信じなかった。' +
+  '雨の夜、<ruby>灯台<rt>とうだい</rt></ruby>の明かりだけが海を照らし、' +
+  '老人は静かに<ruby>物語<rt>ものがたり</rt></ruby>を語り始めた。';
+
+/** Options for a Japanese book with publisher furigana and horizontal lines. */
+export const JAPANESE_BOOK = {
+  title: '静かな港',
+  author: '見本花子',
+  language: 'ja',
+  filler: JAPANESE_FILLER,
+} as const satisfies SyntheticEpubOptions;
+
+/**
+ * Options for the same book with vertical lines. Like the usual template for Japanese books, it
+ * hides the direction behind an import and also contains rules for horizontal text.
+ */
+export const VERTICAL_BOOK = {
+  ...JAPANESE_BOOK,
+  direction: 'rtl',
+  styles: {
+    'main.css': '@charset "utf-8";\n@import url("style/base.css");\np { margin: 0; }',
+    'style/base.css':
+      'html { -epub-writing-mode: vertical-rl; writing-mode: vertical-rl; }' +
+      '.hltr { -epub-writing-mode: horizontal-tb; writing-mode: horizontal-tb; }',
+  },
+} as const satisfies SyntheticEpubOptions;
 
 const xhtml = (title: string, head: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
@@ -54,6 +90,9 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
     cover: hasCover = true,
     version = 3,
     direction = 'ltr',
+    styles = {},
+    fixedPages = false,
+    filler = FILLER,
     chapterHead = '',
     firstChapterExtra = '',
   } = options;
@@ -61,17 +100,29 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
   const numbers = Array.from({ length: chapters }, (_, index) => index + 1);
   const cover = hasCover ? createPng(60, 90, [38, 70, 83]) : null;
 
+  const styleEntries = Object.entries(styles).map(([name, data]): ZipEntry => ({
+    name: `OEBPS/styles/${name}`,
+    data,
+  }));
+  const head = [
+    chapterHead,
+    fixedPages ? '<meta name="viewport" content="width=600, height=900"/>' : '',
+    ...('main.css' in styles
+      ? ['<link rel="stylesheet" type="text/css" href="../styles/main.css"/>']
+      : []),
+  ].join('');
+
   const chapterEntries = numbers.map((chapter): ZipEntry => {
     const paragraphs = Array.from({ length: paragraphsPerChapter }, (_, index) => {
       const paragraph = index + 1;
-      return `<p id="p${paragraph}">${paragraphMarker(chapter, paragraph)} ${FILLER}</p>`;
+      return `<p id="p${paragraph}">${paragraphMarker(chapter, paragraph)} ${filler}</p>`;
     });
     const extra = chapter === 1 ? firstChapterExtra : '';
     return {
       name: `OEBPS/text/chapter-${chapter}.xhtml`,
       data: xhtml(
         `Chapter ${chapter}`,
-        chapterHead,
+        head,
         `<h1>Chapter ${chapter}</h1>${extra}${paragraphs.join('\n')}`,
       ),
     };
@@ -86,6 +137,9 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
           `<item id="cover" href="images/cover.png" media-type="image/png"${version === 3 ? ' properties="cover-image"' : ''}/>`,
         ]
       : []),
+    ...Object.keys(styles).map(
+      (name, index) => `<item id="css${index}" href="styles/${name}" media-type="text/css"/>`,
+    ),
     ...numbers.map(
       (n) => `<item id="c${n}" href="text/chapter-${n}.xhtml" media-type="application/xhtml+xml"/>`,
     ),
@@ -99,10 +153,11 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
 <dc:creator>${author}</dc:creator>
 <dc:language>${language}</dc:language>
 ${version === 3 ? '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>' : ''}
+${fixedPages ? '<meta property="rendition:layout">pre-paginated</meta>' : ''}
 ${version === 2 && cover ? '<meta name="cover" content="cover"/>' : ''}
 </metadata>
 <manifest>${manifest.join('\n')}</manifest>
-<spine${version === 2 ? ' toc="ncx"' : ''} page-progression-direction="${direction}">
+<spine${version === 2 ? ' toc="ncx"' : ''}${direction ? ` page-progression-direction="${direction}"` : ''}>
 ${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}
 </spine>
 </package>`;
@@ -123,6 +178,7 @@ ${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}
         ? { name: 'OEBPS/nav.xhtml', data: navDocument(numbers) }
         : { name: 'OEBPS/toc.ncx', data: ncxDocument(numbers) },
       ...(cover ? [{ name: 'OEBPS/images/cover.png', data: cover, stored: true }] : []),
+      ...styleEntries,
       ...chapterEntries,
     ]),
   };

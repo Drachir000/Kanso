@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTapAction, tapZoneAt, type TapZoneConfig } from '@/core/tap-zones';
+import { resolveTapAction, tapZoneAt, tapZonesFor, type TapZoneConfig } from '@/core/tap-zones';
 
 describe('tap zones', () => {
   describe.each([
@@ -34,5 +34,15 @@ describe('tap zones', () => {
     };
     expect(resolveTapAction(199, 400, mirrored)).toBe('next-page');
     expect(resolveTapAction(201, 400, mirrored)).toBe('previous-page');
+  });
+
+  it.each([
+    ['paginated', 'ltr', ['previous-page', 'toggle-hud', 'next-page']],
+    ['paginated', 'rtl', ['next-page', 'toggle-hud', 'previous-page']],
+    ['scrolled', 'ltr', ['scroll-back', 'toggle-hud', 'scroll-forward']],
+    ['scrolled', 'rtl', ['scroll-forward', 'toggle-hud', 'scroll-back']],
+  ] as const)('%s book, pages running %s', (flow, direction, expected) => {
+    const zones = tapZonesFor(flow, direction);
+    expect([10, 200, 390].map((x) => resolveTapAction(x, 400, zones))).toEqual(expected);
   });
 });

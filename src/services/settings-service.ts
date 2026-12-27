@@ -1,11 +1,21 @@
 import { z } from 'zod';
 import { getAdapters } from '@/adapters';
-import { DEFAULT_APP_SETTINGS, LIBRARY_VIEWS, THEME_IDS, type AppSettings } from '@/core/types';
+import {
+  DEFAULT_APP_SETTINGS,
+  FURIGANA_MODES,
+  LIBRARY_VIEWS,
+  READING_FLOWS,
+  THEME_IDS,
+  type AppSettings,
+} from '@/core/types';
 
 /** One schema per setting. The key is also the `app_settings.key` value in the database. */
 const SETTING_SCHEMAS: { [K in keyof AppSettings]: z.ZodType<AppSettings[K]> } = {
   theme: z.enum(THEME_IDS),
   libraryView: z.enum(LIBRARY_VIEWS),
+  readingFlow: z.enum(READING_FLOWS),
+  verticalReadingFlow: z.enum(READING_FLOWS),
+  furigana: z.enum(FURIGANA_MODES),
 };
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
@@ -17,6 +27,9 @@ export async function loadSettings(): Promise<AppSettings> {
   return {
     theme: readSetting(stored, 'theme'),
     libraryView: readSetting(stored, 'libraryView'),
+    readingFlow: readSetting(stored, 'readingFlow'),
+    verticalReadingFlow: readSetting(stored, 'verticalReadingFlow'),
+    furigana: readSetting(stored, 'furigana'),
   };
 }
 

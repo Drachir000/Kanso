@@ -134,6 +134,14 @@ export function getBookById(id: string): Promise<LibraryBook | null> {
   return findBook('id', id);
 }
 
+/** Remembers how the reader wants to see this one book. `auto` follows the book itself. */
+export async function saveWritingMode(id: string, writingMode: WritingMode): Promise<void> {
+  await getAdapters().database.execute('UPDATE books SET writing_mode = ? WHERE id = ?', [
+    writingMode,
+    id,
+  ]);
+}
+
 /** Removes a book with its reading position and files. */
 export async function deleteBook(id: string): Promise<void> {
   const book = await getBookById(id);

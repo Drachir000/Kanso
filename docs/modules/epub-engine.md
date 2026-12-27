@@ -6,10 +6,17 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | File                  | Purpose                                                             |
 | --------------------- | ------------------------------------------------------------------- |
 | `foliate-wrapper.ts`  | `FoliateWrapper`: one instance renders one book into a host element |
-| `section-gestures.ts` | Tells taps from links, drags, long presses and text selection       |
+| `seamless-scroll.ts`  | `SeamlessScrollController`: the book as one long column             |
+| `visible-text.ts`     | Finds the first full line on the screen                             |
+| `writing-mode.ts`     | Detects vertical and right-to-left books                            |
+| `chapter-loading.ts`  | Unpacks chapters one after another, adapts their style sheets       |
+| `section-gestures.ts` | Tells taps from links, drags and text selection; swipes             |
 | `book-metadata.ts`    | Title, author, language and cover, without rendering                |
-| `style-injector.ts`   | Style sheet that gives book pages the colours of the theme          |
+| `style-injector.ts`   | Style sheets for theme colours, furigana and a forced writing mode  |
 | `foliate-js.d.ts`     | Types for the part of foliate-js that is used                       |
+
+The rules without any browser code are in `src/core/`: `reading-mode.ts` (what is shown and which side
+is forward), `scroll-window.ts` (which chapters stay on the page) and `tap-zones.ts`.
 
 foliate-js is a pinned git commit plus `patches/foliate-js@0.0.0.patch`. [Decision 008](../DECISIONS.md)
 says why and what the patch changes. It loads on demand, with the first import or opened book.
@@ -23,8 +30,12 @@ ReaderPage -> EpubViewport (host element, page margins, theme colours)
      -> progress-service  saved CFI
      -> FoliateWrapper.open(bytes, filename, cfi)
            onRelocate -> store.position -> ProgressSaver (400 ms) -> `progress`, `books`
-           onTap      -> core/tap-zones -> previous page | controls | next page
+           onLayout   -> store.layout (flow, direction, detected writing mode)
+           onTap      -> core/tap-zones -> back | controls | forward
            onKeydown  -> arrow keys
+
+ReadingOptionsPanel -> settings-store (flow, furigana), reader-store.setWritingMode()
+  -> FoliateWrapper.setPreferences() / setStyles()   changes the open book in place
 ```
 
 `openBook()` returns the function that closes the book. It must be safe to open and close at any
@@ -37,7 +48,8 @@ The danger is overwriting it with a wrong one. These rules prevent that:
 
 1. **Positions before the saved one is reached are dropped.** On open, foliate-js first reports the
    start of the chapter and only then the requested position.
-2. **`reason: 'open'` is never saved.** Showing a book is not progress. Only `navigation` is saved.
+2. **Only `reason: 'navigation'` is saved.** Showing a book (`open`) or changing its look (`layout`) is
+   not progress.
 3. **Layout changes do not move the reader.** After a rotation, foliate-js reports the new page with
    the reason `anchor`. That is ignored, so turning the phone back leads to the same page.
    - Exception: right after a chapter appears, foliate-js may first count its pages wrong and correct
@@ -45,6 +57,9 @@ The danger is overwriting it with a wrong one. These rules prevent that:
      chapter and view size are unchanged. Without this, a percentage could stay wrong.
 4. **An unusable CFI falls back** to its chapter, or to the start of the book. Because of rule 2, the
    stored value stays until the reader turns a page.
+5. **Switching modes starts from the reader's place**, not from what is on the screen. `place` in the
+   wrapper is the last CFI that came from navigation. So trying out every mode and going back always
+   leads to the same page, although each mode breaks the text differently.
 
 The saver writes 400 ms after the last page turn, and at once when the book closes or the app is
 hidden (`NativeHooksAdapter.onAppHidden`). [Decision 010](../DECISIONS.md) explains why it does not
@@ -52,6 +67,85 @@ use a transaction.
 
 `percent` counts the visible page as read, so the last page is 100. `scroll_fraction` is the position
 within the chapter.
+
+## Changing the mode of an open book
+
+foliate-js decides about the direction of a chapter only while loading it. So a new flow or writing mode
+builds a new `foliate-view` with the same code that opens a book. This runs in the navigation queue:
+
+1. Report scrolling that has not been reported yet.
+2. Close the view. `opening` is true from now on, so nothing it reports counts.
+3. Open a new view at `place` and report it with the reason `layout`.
+
+Switching several times quickly builds only what is wanted last. `needsNewPages()` skips the work if
+nothing visible changes. Furigana and colours only replace a style sheet.
+
+## Continuous scrolling
+
+foliate-js can scroll, but only within one chapter. `SeamlessScrollController` replaces its paginator and
+offers the same interface, so `foliate-view` still handles links, CFIs and the table of contents.
+
+**Stitching.** One scroll container holds one iframe per chapter. A new chapter is put at its final place
+right away, but hidden and without height, because moving an iframe loads it again. Once its fonts are
+ready (1 s at most), it is measured and takes up space.
+
+**Window.** A visible chapter always has both neighbours ready, plus two screens of text each way. A
+chapter is removed only if three screens remain without it, so nothing is loaded and dropped in turns.
+
+**Nothing jumps.** The browser's own scroll anchoring is off. The controller remembers a piece of text and
+its distance from the top edge (`anchor`). Every change goes through `realign()`: apply it, then scroll so
+that the text is back in place, plus whatever the reader has scrolled since. Rules:
+
+- Never change the height or number of chapters outside `realign()` or `moveTo()`.
+- Read `scrollTop` back after setting it. It is rounded and stops at both ends of the book.
+- Chapters above are changed only while the text rests, unless less than a screen is left there.
+- A jump is finished only when text fills the screen, at the end of the book from above as well.
+
+**Position.** It is reported every 200 ms while scrolling and once at the end. The CFI points to the first
+line that is not cut off. The numbers describe the screen as a jump to that line would show it, so they are
+the same after a restart. Chapters without text report nothing, rather than something wrong.
+
+**Taps on the sides and arrow keys** scroll by 90 % of a screen. The movement is animated in small relative
+steps, because the browser's own smooth scrolling stops when a chapter is added above. All other keys are
+left to the browser, except the space bar, which it does not pass on from inside a chapter.
+
+**Later features**: highlights will need the `create-overlayer` event, which the controller does not send yet.
+
+## Vertical and right-to-left books
+
+`books.writing_mode` is the reader's choice for one book. `auto`, the default, means what is detected each
+time the book is opened:
+
+1. `primary-writing-mode` or `page-progression-direction` in the package.
+2. The styles of the longest chapter: `writing-mode` with or without prefix, through imports. A rule counts
+   only if it applies to `<html>` or `<body>`, because common templates contain rules for both directions.
+3. The same chapter once it is on the screen, which corrects the first two.
+
+With `auto`, chapters stay as the publisher made them, so a horizontal imprint in a vertical book stays
+horizontal. A choice is enforced on every chapter with `!important` and the `dir` attribute.
+
+**Forward is where the next page comes from**: right in `ltr`, left in `rtl` and `vertical-rl`.
+`stepTowards()` decides that for taps, arrow keys and swipes alike. It applies to the whole book.
+
+**Scrolling always shows horizontal lines** ([decision 014](../DECISIONS.md)), so forward is on the right there.
+Vertical books remember their flow separately (`verticalReadingFlow`).
+
+**Pages**: foliate-js puts vertical pages below each other and splits them into two tiers on phones. The
+wrapper asks for one tier and turns pages without sliding, which would go up instead of sideways.
+
+**Pages with a fixed design** cannot be scrolled or restyled. A choice only changes which side is forward.
+
+## Furigana
+
+Only `<ruby>` that the publisher wrote is styled. The engine never adds any.
+
+- `ruby-position: over` means above horizontal and to the right of vertical lines.
+- Japanese text gets a line height of 1.75, unless the book sets one. Below that, lines with and without
+  readings are spaced unevenly.
+- "Dim" sets the opacity to the theme's `--kanso-furigana-dim`. "Hide" uses `visibility`, not `display`:
+  the text must not move, and no CFI may change its page.
+- Books that name no font get one with vertical metrics. Without them, characters overlap. The default on
+  some Linux systems is such a font.
 
 ## Taps, swipes and keys
 
@@ -61,7 +155,9 @@ Every chapter is a separate document in an iframe. Its events never reach the ap
   converted, because the iframe is as wide as all pages of the chapter together.
 - **Ignored**: links, form and media elements, movement over 10 px, presses over 500 ms, and clicks
   that create or remove a text selection.
-- **Swipes** are handled by foliate-js itself, across chapters too. They cause no click.
+- **Swipes**: foliate-js moves the page along with the finger if the pages of the chapter lie side by side
+  in reading order. Everywhere else, such as in vertical text, `detectSwipes()` takes the touch over and
+  turns one page per swipe. Neither causes a click.
 - **Keys** are forwarded from chapter documents through `onKeydown`.
 - **Known limit**: taps act at once instead of waiting for a possible second one. A double-click in a
   side zone therefore turns the page instead of selecting a word. Dragging and long presses select.
@@ -75,6 +171,9 @@ the height of the taller of 3 rem and the navigation bar.
 ## foliate-js traps
 
 - `goTo()` during a page turn is **silently ignored**. All navigation goes through one queue.
+- A chapter is laid out by the direction of its own `<body>`, not of the book. Chapters may differ.
+- The loader counts who uses a file, but **loses count** when two chapters load at once or one loads twice.
+  `manageChapterLoading()` puts everything in one line. Never call `section.load()` around it.
 - `goTo()` with a CFI for a missing chapter shows a **blank page** without an error.
 - `View.close()` does not free the book. `destroy()` must also be called on the book, and again once
   a chapter that was still loading has finished. Otherwise its object URLs leak.
@@ -90,12 +189,14 @@ the height of the taller of 3 rem and the navigation bar.
 
 - `tests/fixtures/synthetic-epub.ts` builds EPUB 2 and 3 files in memory. Paragraphs are marked
   `[chapter.paragraph]`, so a test can check which page is visible.
-- `tests/e2e/epub-engine.spec.ts` drives the engine without the app, `reader.spec.ts` the whole reader.
+- `tests/e2e/epub-*.spec.ts` drive the engine without the app, through `engine-helpers.ts`.
+  `reader.spec.ts` and `reading-modes.spec.ts` use the whole reader.
 - `holdChaptersWhileLoading()` in the engine tests keeps chapters half-loaded on purpose. To look for
   other timing problems, run on two cores like CI:
-  `taskset -c 0,1 pnpm exec playwright test reader --repeat-each 10 --workers 4`
+  `taskset -c 0,1 pnpm exec playwright test epub read --repeat-each 10 --workers 4`
 - **Never use Playwright locators inside a book.** They add listeners to the page, which the sandbox
   blocks with a console error on every click. Use `chapterFrame(page).evaluate()` and `page.mouse`.
+  While scrolling, several chapters are on the page: use `chapterFrames()` or `paragraphs()`.
   Trace snapshots do the same, hence `BOOK_TRACE`.
 - In Vitest, parse books in the Node environment with `installDomParsing()`. The `Blob` of jsdom
   corrupts cover images.
@@ -104,4 +205,5 @@ the height of the taller of 3 rem and the navigation bar.
 
 - MOBI, AZW3 and FB2 are accepted and use the same path, but no test covers them.
 - Images that a book loads from the internet are not blocked.
-- `writing_mode` stays `auto`. `getMetadata()` returns the detected direction.
+- Vertical text set on an element inside `<body>` instead of the page itself is not detected.
+- While scrolling, wide tables and code are cut off at the edge of the screen.

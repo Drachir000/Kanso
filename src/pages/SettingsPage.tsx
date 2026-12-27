@@ -42,7 +42,7 @@ export function SettingsPage({ savesData }: { savesData: boolean }) {
 }
 
 function ThemePicker() {
-  const { theme, setTheme, saveFailed } = useSettingsStore();
+  const { theme, change, unsaved } = useSettingsStore();
 
   return (
     <fieldset className="mt-4">
@@ -55,7 +55,7 @@ function ThemePicker() {
               name="theme"
               value={id}
               checked={theme === id}
-              onChange={() => void setTheme(id)}
+              onChange={() => void change('theme', id)}
               className="peer sr-only"
             />
             <span
@@ -71,7 +71,7 @@ function ThemePicker() {
           </label>
         ))}
       </div>
-      {saveFailed && (
+      {unsaved === 'theme' && (
         <p role="alert" className="mt-3 text-sm text-accent">
           Couldn’t save the theme. Try again.
         </p>

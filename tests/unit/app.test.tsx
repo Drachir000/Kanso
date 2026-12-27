@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { DatabaseOpenError } from '@/adapters/database/types';
+import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type * as AppStartup from '@/services/app-startup';
 import type * as LibraryService from '@/services/library-service';
 
@@ -25,7 +26,7 @@ beforeEach(() => {
 describe('App', () => {
   it('shows the library and applies the saved theme', async () => {
     startApp.mockResolvedValue({
-      settings: { theme: 'sepia', libraryView: 'grid' },
+      settings: { ...DEFAULT_APP_SETTINGS, theme: 'sepia' },
       savesData: true,
     });
     render(<App />);

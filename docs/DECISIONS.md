@@ -70,17 +70,19 @@ on the first page. `android-back-button.ts` handles both cases.
 
 The npm package `foliate-js` was published by an account unrelated to the author, from a commit that
 is not in the author's repository. Kanso uses the author's repository at a fixed commit instead.
-`patches/foliate-js@0.0.0.patch`, applied by pnpm, changes three things:
+`patches/foliate-js@0.0.0.patch`, applied by pnpm, changes four things:
 
 - **No PDF and no comics.** The bundled `pdf.js` breaks `vite build`, and comics must not go through
   this engine anyway.
 - **No scripts in books.** See decision 009.
 - **No access to half-loaded chapters.** `View.document` is null until the chapter has loaded, and
   everything that reads it checks for that. Without this, a resize while a chapter loads, or closing a
-  book during a page turn, caused uncaught errors.
+  book during a page turn, caused uncaught errors. A swipe that is still moving when its view is closed
+  no longer loads another chapter.
+- **Another renderer.** `View.open()` accepts one as its second argument. See decision 013.
 
 To update: change the commit in `package.json`, run `pnpm patch foliate-js`, apply the same changes,
-then `pnpm patch-commit`. `epub-engine.spec.ts` covers all three.
+then `pnpm patch-commit`. The `epub-*.spec.ts` tests cover all of them.
 
 ## 009: Scripts inside books never run
 
@@ -112,6 +114,26 @@ forth whenever the controls appear. `system-service.ts` calls it on Android only
 
 Opening the table of contents or a dialog adds a history entry (`ui-store.ts`, `panel`). That way
 Back closes the panel first, on Android and in the browser, without any special handling.
+
+## 013: An own renderer for continuous scrolling
+
+foliate-js has a `scrolled` mode, but it shows one chapter at a time and stops at its end. Joining chapters
+inside it would have meant rewriting its largest file in the patch. `SeamlessScrollController` is a separate
+element with the same interface instead. The patch only lets `View.open()` accept it, and stops a swipe that
+is still moving from loading a chapter into a closed view.
+
+Browsers can keep text in place on their own (scroll anchoring), but not reliably while iframes change their
+height. The controller does it itself. Measured in Chromium: a fling travels as far with a chapter of
+3000 px added above in the middle of it as without (982 to 1005 px compared to 980 to 1009 px).
+
+## 014: Continuous scrolling shows horizontal lines only
+
+Vertical text would have to scroll sideways, from right to left, against the "scroll down" that the mode
+promises. So a vertical book gets horizontal lines while it is scrolled, and its own ones back with pages.
+The options say so.
+
+This is why vertical books remember their flow separately. With one setting for all books, choosing
+continuous scrolling in an English novel would silently turn the lines of every Japanese one.
 
 ## Open points for later work
 

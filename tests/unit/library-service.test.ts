@@ -9,6 +9,7 @@ import {
   listBooks,
   loadBookBytes,
   loadCoverObjectUrl,
+  saveWritingMode,
   type ImportResult,
   type LibraryBook,
 } from '@/services/library-service';
@@ -153,6 +154,28 @@ describe('library', () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cover');
     expect(await loadCoverObjectUrl(imported(result))).toBe('blob:cover');
     expect((create.mock.calls[0]?.[0] as Blob).type).toBe('image/png');
+  });
+
+  it('remembers the writing mode of single books', async () => {
+    const files = [small({ title: 'One' }), small({ title: 'Two', direction: 'rtl' })];
+    const results = await importBookFiles(
+      files.map(({ bytes }, index) => ({ name: `${index}.epub`, bytes })),
+    );
+    const [one, two] = results.map(imported);
+    if (!one || !two) throw new Error('Not imported');
+    // Not what the book declares, so better detection later also helps books from before.
+    expect([one.writingMode, two.writingMode]).toEqual(['auto', 'auto']);
+
+    const execute = vi.spyOn(db, 'execute');
+    for (const mode of ['vertical-rl', 'rtl', 'ltr'] as const) {
+      await saveWritingMode(one.id, mode);
+      expect(await getBookById(one.id)).toEqual({ ...one, writingMode: mode });
+    }
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(await getBookById(two.id)).toEqual(two);
+    await saveWritingMode(one.id, 'auto');
+    expect(await getBookById(one.id)).toEqual(one);
+    await expect(saveWritingMode(one.id, 'sideways' as 'auto')).rejects.toThrow();
   });
 
   it('deletes the row, the reading position and both files, and nothing else', async () => {

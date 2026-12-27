@@ -23,7 +23,9 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/types.ts`                | Domain models, one per database table, plus `AppSettings`                    |
 | `src/core/sql-statement.ts`        | Counts SQL statements; backs the one-statement rule                          |
 | `src/core/app-path.ts`             | Validates paths inside the app's private storage                             |
-| `src/core/tap-zones.ts`            | Turns a tap position into previous page, controls or next page               |
+| `src/core/tap-zones.ts`            | Turns a tap position into back, controls or forward                          |
+| `src/core/reading-mode.ts`         | Resolves flow and writing mode; which side is forward                        |
+| `src/core/scroll-window.ts`        | Which chapters stay on the page while scrolling                              |
 | `src/core/book-format.ts`          | Ebook format from content first, file name second                            |
 | `src/core/book-text.ts`            | Sort titles, authors and languages from messy metadata                       |
 | `src/core/reading-progress.ts`     | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)          |
@@ -40,7 +42,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/system-service.ts`   | Android system bars while reading                                            |
 | `src/store/settings-store.ts`      | Current settings; saves optimistically, reverts on failure                   |
 | `src/store/library-store.ts`       | Books, import, grid or list                                                  |
-| `src/store/reader-store.ts`        | The open book: owns the engine and the saver, controls, position             |
+| `src/store/reader-store.ts`        | The open book: engine, saver, controls, position, reading mode               |
 | `src/store/ui-store.ts`            | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; toast     |
 | `src/pages/`                       | `LibraryPage`, `ReaderPage`, `SettingsPage`                                  |
 | `src/components/`                  | `common/`, `library/`, `reader/`, `panels/` (drawers over the reader)        |
@@ -91,7 +93,7 @@ knows no MIME type for most comic formats.
 | `tests/fixtures/`                      | Builds EPUB, ZIP and PNG files in memory; no real books            |
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
-Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme and reader on
+Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader and modes on
 the production build, where workers, WASM and code loaded on demand can break on their own).
 
 ## Invariants
@@ -99,7 +101,9 @@ the production build, where workers, WASM and code loaded on demand can break on
 - Layers import downward only: UI and stores -> services and engines -> adapters and workers -> core.
 - `@capacitor/*`, `@capgo/*` and `@sqlite.org/*` are imported only in `src/adapters` and `src/workers`.
 - `foliate-js` is imported only in `src/engines/epub`. Comics never go through it.
-- A position with `reason: 'open'` is never saved, and nothing may resize the page while reading.
+- Only positions with `reason: 'navigation'` are saved, and nothing may resize the page while reading.
+- Which side is forward is decided by `stepTowards()` alone, for taps, keys and swipes.
+- The engine styles `<ruby>` of the publisher, but never adds any.
 - Object URLs are revoked by whoever created them.
 - One SQL statement per `execute()` or `query()` call. Never nest `transaction()` calls.
 - No internal terms (slice and phase names, spec references) in anything a user can see.

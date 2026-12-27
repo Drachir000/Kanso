@@ -11,15 +11,41 @@ declare module 'foliate-js/view.js' {
     subitems?: FoliateTocItem[] | null;
   }
 
+  export interface FoliateSection {
+    /** Unpacks the chapter and resolves to its object URL, or to nothing if it is missing. */
+    load: () => unknown;
+    /** Frees what `load` created. */
+    unload?: () => void;
+    /** The chapter without rendering it. */
+    createDocument?: () => Promise<Document>;
+    /** Size in the file. The share of a chapter in the whole book is based on it. */
+    size?: number;
+    /** `no` for parts outside of the reading order, such as notes that are only linked to. */
+    linear?: string | null;
+    resolveHref?: (href: string) => string;
+  }
+
+  /** What to show: a chapter, and a place in it as a share of its length or as a piece of text. */
+  export interface FoliateTarget {
+    index: number;
+    anchor?: FoliateAnchor | ((doc: Document) => FoliateAnchor);
+  }
+  export type FoliateAnchor = number | Element | Range | null | undefined;
+
   export interface FoliateBook {
     /** Shapes vary by format and book: plain strings, objects or lists. */
     metadata?: Record<string, unknown>;
     dir?: string | null;
     toc?: FoliateTocItem[] | null;
-    /** Chapters in reading order. `load` unpacks one and resolves to its object URL. */
-    sections: { load: () => unknown }[];
+    /** Chapters in reading order. */
+    sections: FoliateSection[];
+    rendition?: { layout?: string | null } | null;
     /** Only for EPUB. */
     resources?: { opf: Document };
+    /** Only for EPUB: the text of any file in the book. */
+    loadText?: (path: string) => Promise<string | null>;
+    /** Sends a `data` event with a changeable `detail` for every file that is unpacked. */
+    transformTarget?: EventTarget;
     getCover?: () => Promise<Blob | null>;
     destroy?: () => void;
   }
@@ -33,9 +59,14 @@ declare module 'foliate-js/view.js' {
   }
 
   export interface FoliateRenderer extends HTMLElement {
-    getContents(): { doc: Document }[];
+    open(book: FoliateBook): void;
+    goTo(target: FoliateTarget | Promise<FoliateTarget>): Promise<void>;
+    next(): Promise<void>;
+    prev(): Promise<void>;
+    getContents(): { index: number; doc: Document }[];
     /** Missing on the renderer for fixed-layout books. */
     setStyles?: (css: string) => void;
+    destroy(): void;
   }
 
   export interface FoliateLocation {
@@ -50,7 +81,9 @@ declare module 'foliate-js/view.js' {
     /** Available once `open()` has resolved. */
     renderer: FoliateRenderer;
     lastLocation?: FoliateLocation | null;
-    open(book: FoliateBook): Promise<void>;
+    isFixedLayout: boolean;
+    /** Uses the paginator unless another renderer is given. Fixed-layout books have their own. */
+    open(book: FoliateBook, renderer?: FoliateRenderer): Promise<void>;
     init(options: { lastLocation?: string }): Promise<void>;
     close(): void;
     resolveNavigation(target: string | number): { index: number } | null | undefined;
