@@ -15,10 +15,18 @@ index c582abad1496874a9265cad1ab69e12a475c684d..9dd8cf177daa970d164930377a6e871e
          iframe.setAttribute('part', 'filter')
          this.#root.append(element)
 diff --git a/paginator.js b/paginator.js
-index 7980c20297049e38b5e5a1d44a9eee11b1fbd68e..e68186581516ea651c5094682a69c1b6851ae670 100644
+index 7980c20297049e38b5e5a1d44a9eee11b1fbd68e..3cfc9ceed76bb6b3e6521ffaa3843ed66405f934 100644
 --- a/paginator.js
 +++ b/paginator.js
-@@ -239,9 +239,8 @@ class View {
+@@ -218,6 +218,7 @@ class View {
+     #column = true
+     #size
+     #layout = {}
++    #loaded = false
+     constructor({ container, onExpand }) {
+         this.container = container
+         this.onExpand = onExpand
+@@ -239,21 +240,23 @@ class View {
              display: 'none',
              width: '100%', height: '100%',
          })
@@ -30,7 +38,23 @@ index 7980c20297049e38b5e5a1d44a9eee11b1fbd68e..e68186581516ea651c5094682a69c1b6
          this.#iframe.setAttribute('scrolling', 'no')
      }
      get element() {
-@@ -360,6 +359,7 @@ class View {
+         return this.#element
+     }
++    // Kanso: null until the chapter has loaded. Before that, the iframe may hold a document
++    // that has no root element yet, and nothing here can work with that.
+     get document() {
+-        return this.#iframe.contentDocument
++        return this.#loaded ? this.#iframe.contentDocument : null
+     }
+     async load(src, afterLoad, beforeRender) {
+         if (typeof src !== 'string') throw new Error(`${src} is not string`)
+         return new Promise(resolve => {
+             this.#iframe.addEventListener('load', () => {
++                this.#loaded = true
+                 const doc = this.document
+                 afterLoad?.(doc)
+ 
+@@ -360,6 +363,7 @@ class View {
          }
      }
      expand() {
@@ -38,7 +62,52 @@ index 7980c20297049e38b5e5a1d44a9eee11b1fbd68e..e68186581516ea651c5094682a69c1b6
          const { documentElement } = this.document
          if (this.#column) {
              const side = this.#vertical ? 'height' : 'width'
-@@ -1109,18 +1109,20 @@ export class Paginator extends HTMLElement {
+@@ -620,7 +624,7 @@ export class Paginator extends HTMLElement {
+         })
+ 
+         this.#mediaQueryListener = () => {
+-            if (!this.#view) return
++            if (!this.#view?.document) return
+             this.#background.style.background = getBackground(this.#view.document)
+         }
+         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
+@@ -752,7 +756,8 @@ export class Paginator extends HTMLElement {
+         return { height, width, margin, gap, columnWidth }
+     }
+     render() {
+-        if (!this.#view) return
++        // Kanso: a chapter that is still loading gets its layout as soon as it has loaded
++        if (!this.#view?.document) return
+         this.#view.render(this.#beforeRender({
+             vertical: this.#vertical,
+             rtl: this.#rtl,
+@@ -802,6 +807,7 @@ export class Paginator extends HTMLElement {
+             element[scrollProp] + delta))
+     }
+     snap(vx, vy) {
++        if (!this.#view?.document) return
+         const velocity = this.#vertical ? vy : vx
+         const [offset, a, b] = this.#scrollBounds
+         const { start, end, pages, size } = this
+@@ -902,6 +908,8 @@ export class Paginator extends HTMLElement {
+             element[scrollProp], offset, 300, easeOutQuad,
+             x => element[scrollProp] = x,
+         ).then(() => {
++            // Kanso: the book was closed or moved to another chapter in the meantime
++            if (!this.#view?.document) return
+             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
+             this.#afterScroll(reason)
+         })
+@@ -1090,7 +1098,7 @@ export class Paginator extends HTMLElement {
+         return this.goTo({ index })
+     }
+     getContents() {
+-        if (this.#view) return [{
++        if (this.#view?.document) return [{
+             index: this.#index,
+             overlayer: this.#view.overlayer,
+             doc: this.#view.document,
+@@ -1109,18 +1117,20 @@ export class Paginator extends HTMLElement {
          } else $style.textContent = styles
  
          // NOTE: needs `requestAnimationFrame` in Chromium

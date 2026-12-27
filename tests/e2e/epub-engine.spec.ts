@@ -16,17 +16,25 @@ declare global {
     links: string[];
     /** Set by the hostile test book if one of its scripts runs. */
     bookScriptRan?: string;
+    /** Set by `holdChaptersWhileLoading`. */
+    isLoadingChapter: () => boolean;
+    finishLoading: () => void;
   }
 }
 
 /** Opens a book in an empty page of phone size and waits until it is on screen. */
-async function openBook(page: Page, bytes: Uint8Array, initialCfi?: string): Promise<void> {
+async function openBook(
+  page: Page,
+  bytes: Uint8Array,
+  initialCfi?: string,
+  options: { animatePageTurns?: boolean } = {},
+): Promise<void> {
   if (!page.url().endsWith('/manifest.webmanifest')) {
     // Any same-origin page without the app will do.
     await page.goto('/manifest.webmanifest');
   }
   await page.evaluate(
-    async ([modulePath, encoded, cfi]) => {
+    async ([modulePath, encoded, cfi, wrapperOptions]) => {
       const { FoliateWrapper } = (await import(modulePath)) as typeof Wrapper;
       (window.reader as Wrapper.FoliateWrapper | undefined)?.destroy();
       document.documentElement.style.cssText = 'margin:0;height:100%';
@@ -34,7 +42,7 @@ async function openBook(page: Page, bytes: Uint8Array, initialCfi?: string): Pro
       document.body.replaceChildren(document.createElement('div'));
       const host = document.body.firstElementChild as HTMLElement;
       host.style.cssText = 'width:100vw;height:100vh';
-      window.reader = new FoliateWrapper(host);
+      window.reader = new FoliateWrapper(host, wrapperOptions);
       window.events = [];
       window.links = [];
       window.reader.onRelocate((event) => window.events.push(event));
@@ -42,7 +50,7 @@ async function openBook(page: Page, bytes: Uint8Array, initialCfi?: string): Pro
       const file = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
       await window.reader.open(file, 'book.epub', cfi);
     },
-    [WRAPPER_MODULE, Buffer.from(bytes).toString('base64'), initialCfi] as const,
+    [WRAPPER_MODULE, Buffer.from(bytes).toString('base64'), initialCfi, options] as const,
   );
 }
 
@@ -54,6 +62,20 @@ async function settledPosition(page: Page): Promise<Wrapper.RelocateEvent> {
   const last = (await events(page)).at(-1);
   if (!last) throw new Error('The engine has not reported a position');
   return last;
+}
+
+/** A real touch. With `dragTo`, the finger moves there before it lifts. */
+async function touchTap(page: Page, x: number, y: number, dragTo = x): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: object[]) =>
+    client.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: touchPoints as { x: number; y: number }[],
+    });
+  await send('touchStart', [{ x, y }]);
+  if (dragTo !== x) await send('touchMove', [{ x: dragTo, y }]);
+  await send('touchEnd', []);
+  await client.detach();
 }
 
 test.use({ viewport: { width: 412, height: 915 }, trace: BOOK_TRACE });
@@ -171,6 +193,119 @@ test('ignores targets that the book does not contain', async ({ page }) => {
   expect(await settledPosition(page)).toMatchObject({ reason: 'open', chapterIndex: 0 });
 });
 
+/**
+ * Holds every chapter in the state right after its iframe has switched documents: the new one
+ * exists, but has no root element yet. Normally that lasts for microseconds, or for a few frames
+ * on a busy machine. `finishLoading()` ends it.
+ */
+async function holdChaptersWhileLoading(page: Page): Promise<void> {
+  await page.goto('/manifest.webmanifest');
+  await page.evaluate(() => {
+    const emptyDocument = document.implementation.createDocument(null, null);
+    const loading = new Map<HTMLIFrameElement, () => void>();
+    const createElement = document.createElement.bind(document);
+    document.createElement = (name: string) => {
+      const element = createElement(name);
+      if (element instanceof HTMLIFrameElement) {
+        Object.defineProperty(element, 'contentDocument', {
+          configurable: true,
+          get: () => emptyDocument,
+        });
+        const hold = (event: Event) => {
+          // Chromium also reports the blank page that every new iframe starts with.
+          if (!element.src) return;
+          element.removeEventListener('load', hold);
+          event.stopImmediatePropagation();
+          loading.set(element, () => {
+            // Brings the real property back.
+            Reflect.deleteProperty(element, 'contentDocument');
+            element.dispatchEvent(new Event('load'));
+          });
+        };
+        element.addEventListener('load', hold);
+      }
+      return element;
+    };
+    window.isLoadingChapter = () => loading.size > 0;
+    window.finishLoading = () => {
+      for (const finish of loading.values()) finish();
+      loading.clear();
+    };
+  });
+}
+
+/** Counts object URLs that were created but not freed yet. */
+async function trackObjectUrls(page: Page): Promise<() => Promise<number>> {
+  await page.goto('/manifest.webmanifest');
+  await page.evaluate(() => {
+    const live = new Set<string>();
+    const createObjectURL = URL.createObjectURL.bind(URL);
+    const revokeObjectURL = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (object) => {
+      const url = createObjectURL(object);
+      live.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      live.delete(url);
+      revokeObjectURL(url);
+    };
+    Object.assign(window, { liveUrls: live });
+  });
+  return () => page.evaluate(() => (window as unknown as { liveUrls: Set<string> }).liveUrls.size);
+}
+
+test('waits for a chapter to load before touching its page', async ({ page }) => {
+  await holdChaptersWhileLoading(page);
+  const { bytes } = createSyntheticEpub();
+  const isLoading = () => page.evaluate(() => window.isLoadingChapter());
+  const everythingAtOnce = async () => {
+    await expect.poll(isLoading).toBe(true);
+    // Rotate the device, switch to dark mode, change the theme, and tap impatiently.
+    await page.setViewportSize({ width: 915, height: 412 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => window.reader.setStyles('html { color: teal }'));
+    await touchTap(page, 300, 200);
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForTimeout(150);
+    expect(await isLoading()).toBe(true);
+    await page.evaluate(() => window.finishLoading());
+  };
+
+  const opened = openBook(page, bytes);
+  await everythingAtOnce();
+  await opened;
+  expect(await settledPosition(page)).toMatchObject({ reason: 'open', chapterIndex: 0 });
+
+  const jumped = page.evaluate(() => window.reader.goTo(2));
+  await everythingAtOnce();
+  await jumped;
+  const position = await settledPosition(page);
+  expect(position).toMatchObject({ reason: 'navigation', chapterIndex: 2, chapterFraction: 0 });
+
+  // The page looks as if nothing had happened while it was loading.
+  await page.reload();
+  await openBook(page, bytes, position.cfi);
+  expect(await settledPosition(page)).toEqual({ ...position, reason: 'open' });
+});
+
+test('closes cleanly while a page turn is still moving', async ({ page }) => {
+  const liveUrls = await trackObjectUrls(page);
+  const { bytes } = createSyntheticEpub();
+  // Within a chapter, from the end of one chapter into the next, and in the last chapter.
+  for (const fraction of [0, 0.19, 0.9]) {
+    await openBook(page, bytes, undefined, { animatePageTurns: true });
+    await page.evaluate((target) => window.reader.goToFraction(target), fraction);
+    await touchTap(page, 300, 450, 200);
+    // The slide takes 300 ms.
+    await page.waitForTimeout(50);
+    await page.evaluate(() => window.reader.destroy());
+    await page.waitForTimeout(400);
+    expect(await liveUrls()).toBe(0);
+  }
+});
+
 test('never runs scripts from a book and never opens its links by itself', async ({ page }) => {
   const { bytes } = createSyntheticEpub({
     chapterHead: `<script>window.parent.bookScriptRan = 'inline'</script>`,
@@ -204,26 +339,8 @@ test('never runs scripts from a book and never opens its links by itself', async
 });
 
 test('closes cleanly at any moment and frees every object URL', async ({ page }) => {
-  await page.goto('/manifest.webmanifest');
-  await page.evaluate(() => {
-    const live = new Set<string>();
-    const createObjectURL = URL.createObjectURL.bind(URL);
-    const revokeObjectURL = URL.revokeObjectURL.bind(URL);
-    URL.createObjectURL = (object) => {
-      const url = createObjectURL(object);
-      live.add(url);
-      return url;
-    };
-    URL.revokeObjectURL = (url) => {
-      live.delete(url);
-      revokeObjectURL(url);
-    };
-    Object.assign(window, { liveUrls: live });
-  });
+  const liveUrls = await trackObjectUrls(page);
   const { bytes } = createSyntheticEpub({ firstChapterExtra: '<img src="../images/cover.png"/>' });
-  const liveUrls = () =>
-    page.evaluate(() => (window as unknown as { liveUrls: Set<string> }).liveUrls.size);
-
   await openBook(page, bytes);
   expect(await liveUrls()).toBeGreaterThan(0);
   await page.evaluate(() => window.reader.destroy());

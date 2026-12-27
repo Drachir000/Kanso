@@ -162,7 +162,12 @@ export class FoliateWrapper {
     this.book = book;
     for (const section of book.sections) {
       const load = section.load.bind(section);
-      section.load = () => (this.chapterLoad = Promise.resolve(load()));
+      section.load = () => {
+        // A page turn that was still moving when the book was closed asks for the next chapter.
+        // Nobody would free it again, so the request stays unanswered.
+        if (this.destroyed) return new Promise(() => undefined);
+        return (this.chapterLoad = Promise.resolve(load()));
+      };
     }
 
     const view = document.createElement('foliate-view');

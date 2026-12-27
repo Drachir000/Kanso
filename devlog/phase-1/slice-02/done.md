@@ -61,6 +61,30 @@ Firefox 162, production build: import, tap, arrow key, controls, same position a
 - A double-click near the left or right edge turns the page instead of selecting a word. Dragging works.
 - Images that a book loads from the internet are not blocked.
 
+## Follow-up: failed CI run on `2a5b149`
+
+`reader.spec.ts` › "uses the colours of the theme inside the book" failed once on GitHub Actions with
+`Cannot destructure property 'style' of 'el' as it is null`.
+
+- **Cause**: foliate-js treats a chapter as current while its iframe is still loading. For a moment,
+  that document has no `<html>`. A resize event in that moment laid out the empty document. On two CPU
+  cores, the error appeared exactly as often as such a document was seen, and never otherwise.
+- **Fix**: the patch makes a chapter's document available only after it has loaded. This also covers
+  dark-mode switches, style changes and touches in that moment.
+- **Also found and fixed**: closing a book during a swipe caused uncaught errors, and closing it during
+  a page turn into the next chapter left one object URL behind.
+- **Tests**: two new engine tests force these moments every time. Both failed before the fix.
+
+| Check after the fix | Result |
+| --- | --- |
+| Vitest | 201 passed, 0 skipped |
+| Playwright (Chromium) | 55 passed, 0 skipped (38 on the dev server, 17 on the built bundle) |
+| The failing test, repeated | 20 of 20 passed |
+| Engine and reader tests on two cores, 3 times each | 72 of 72 passed |
+| `pnpm build`, clean install with the new patch | ok |
+
+The APK was not rebuilt, since no Android files changed. The one on the phone does not have this fix yet.
+
 ## Run it
 
 ```sh

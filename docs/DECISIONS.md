@@ -75,7 +75,9 @@ is not in the author's repository. Kanso uses the author's repository at a fixed
 - **No PDF and no comics.** The bundled `pdf.js` breaks `vite build`, and comics must not go through
   this engine anyway.
 - **No scripts in books.** See decision 009.
-- **Clean teardown.** Closing a book while a chapter loads caused uncaught errors.
+- **No access to half-loaded chapters.** `View.document` is null until the chapter has loaded, and
+  everything that reads it checks for that. Without this, a resize while a chapter loads, or closing a
+  book during a page turn, caused uncaught errors.
 
 To update: change the commit in `package.json`, run `pnpm patch foliate-js`, apply the same changes,
 then `pnpm patch-commit`. `epub-engine.spec.ts` covers all three.

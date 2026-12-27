@@ -79,6 +79,11 @@ the height of the taller of 3 rem and the navigation bar.
 - `View.close()` does not free the book. `destroy()` must also be called on the book, and again once
   a chapter that was still loading has finished. Otherwise its object URLs leak.
 - After removing the view, a running `open()` may never resolve.
+- For a moment, the iframe of a loading chapter holds a document **without `<html>`**. That is rarely
+  visible on a fast machine, but on a slow one a resize in that moment broke the layout code. The patch
+  hides the document until it has loaded; the chapter then gets its layout from the current size.
+- A page turn that was still moving when the book was closed asks for the next chapter. The wrapper
+  leaves such requests unanswered, because nobody would free that chapter.
 - `View`'s own `relocate` event has no reason. The wrapper listens to the renderer instead.
 
 ## Testing
@@ -86,6 +91,9 @@ the height of the taller of 3 rem and the navigation bar.
 - `tests/fixtures/synthetic-epub.ts` builds EPUB 2 and 3 files in memory. Paragraphs are marked
   `[chapter.paragraph]`, so a test can check which page is visible.
 - `tests/e2e/epub-engine.spec.ts` drives the engine without the app, `reader.spec.ts` the whole reader.
+- `holdChaptersWhileLoading()` in the engine tests keeps chapters half-loaded on purpose. To look for
+  other timing problems, run on two cores like CI:
+  `taskset -c 0,1 pnpm exec playwright test reader --repeat-each 10 --workers 4`
 - **Never use Playwright locators inside a book.** They add listeners to the page, which the sandbox
   blocks with a console error on every click. Use `chapterFrame(page).evaluate()` and `page.mouse`.
   Trace snapshots do the same, hence `BOOK_TRACE`.
