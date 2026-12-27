@@ -327,7 +327,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 1. `hasAllFilesAccess()` / `requestAllFilesAccess()` — checks `Environment.isExternalStorageManager()` and opens `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`.
 2. `listDirectory({ path })` — enumerates directories & supported ebook/comic files (`.epub`, `.cbz`, `.cbr`, `.cb7`, `.mobi`, `.azw3`, `.fb2`).
 3. `readFileBase64({ path, uri })` / streaming chunk reader `readFileChunk({ path, offset, length })` — reads large archives (500MB+ colored manga) in 4MB chunks without triggering Android Binder `TransactionTooLargeException`.
-4. `exportImageToGallery({ base64, filename, mimeType })` — writes unmodified bytes via `MediaStore.Images.Media` into `Pictures/Kanso/` (`RELATIVE_PATH`), zero re-encoding.
+4. `exportImageToGallery({ cachePath, filename, mimeType })` → `{ savedPath }` — copies a file from the app's cache folder unmodified via `MediaStore.Images.Media` into `Pictures/Kanso/` (`RELATIVE_PATH`, `IS_PENDING`), zero re-encoding. The caller writes the cache file first and deletes it afterwards. Requires Android 10; older versions reject with `UNAVAILABLE`.
 5. `setVolumeKeyInterception({ enabled })` + `volumeKeyPressed` Capacitor event (`{ direction: 'up' | 'down' }`) — wired via `MainActivity.dispatchKeyEvent()`.
 6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread.
 7. `invokeProcessText({ text })` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly.

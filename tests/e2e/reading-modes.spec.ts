@@ -50,6 +50,8 @@ async function choose(page: Page, option: string): Promise<void> {
   await closeOptions(page);
   await tapPage(page, 0.5);
   await expect(page.getByRole('button', { name: 'Reading settings' })).toBeHidden();
+  // A new mode builds all pages again, and for a moment there are none.
+  await waitForPage(page);
 }
 
 const firstParagraph = async (page: Page) => (await visibleParagraphs(page))[0];

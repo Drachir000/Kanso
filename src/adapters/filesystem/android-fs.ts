@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { bytesToBase64 } from '@/adapters/base64';
+import { writeInChunks } from '@/adapters/chunked-write';
 import { KansoNative, orFallback } from '@/adapters/native/kanso-native';
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
@@ -8,8 +8,6 @@ import { pickFiles } from './file-input';
 import type { DirectoryEntry, FileSystemAdapter, PickedFile } from './types';
 
 const APP_FOLDER = 'app-files';
-/** Keeps single bridge messages small. A multiple of 3, so base64 chunks join without padding. */
-const WRITE_CHUNK_BYTES = 3 * 1024 * 1024;
 
 const locate = (path: string) => ({
   path: `${APP_FOLDER}/${normalizeAppPath(path)}`,
@@ -31,14 +29,7 @@ export class AndroidFileSystem implements FileSystemAdapter {
 
   async writeAppFile(relativePath: string, data: Uint8Array): Promise<string> {
     const path = normalizeAppPath(relativePath);
-    const target = locate(path);
-
-    const firstChunk = await bytesToBase64(data.subarray(0, WRITE_CHUNK_BYTES));
-    await Filesystem.writeFile({ ...target, data: firstChunk, recursive: true });
-    for (let offset = WRITE_CHUNK_BYTES; offset < data.length; offset += WRITE_CHUNK_BYTES) {
-      const chunk = await bytesToBase64(data.subarray(offset, offset + WRITE_CHUNK_BYTES));
-      await Filesystem.appendFile({ ...target, data: chunk });
-    }
+    await writeInChunks(locate(path), data);
     return path;
   }
 

@@ -1,10 +1,14 @@
 import { create } from 'zustand';
+import type { ImageFile } from '@/core/image-file';
 
 export type Route = { page: 'library' } | { page: 'settings' } | { page: 'reader'; bookId: string };
 
 /** Something that covers the page. Back closes it before it leaves the page. */
 export type Panel =
-  { kind: 'toc' } | { kind: 'reader-settings' } | { kind: 'book-actions'; bookId: string };
+  | { kind: 'toc' }
+  | { kind: 'reader-settings' }
+  | { kind: 'book-actions'; bookId: string }
+  | { kind: 'lightbox' };
 
 export interface Toast {
   id: number;
@@ -39,28 +43,41 @@ const readHistoryState = (): HistoryState => (window.history.state ?? {}) as His
 interface UiState {
   route: Route;
   panel: Panel | null;
+  /** The image that covers the whole screen. Set exactly as long as `panel` is the lightbox. */
+  lightbox: ImageFile | null;
   toast: Toast | null;
   openPage: (route: Route) => void;
   /** Returns to where the user came from, or to the library after a direct visit. */
   goBack: () => void;
   openPanel: (panel: Panel) => void;
   closePanel: () => void;
+  /** Shows an image on the whole screen. It is closed like every other panel. */
+  openLightbox: (image: ImageFile) => void;
   showToast: (message: string) => void;
   dismissToast: () => void;
 }
 
-const readLocation = () => ({ route: readRoute(), panel: readHistoryState().panel ?? null });
+/**
+ * The history only remembers that there was an image, because it could not hold a large one. So
+ * after a reload, or after going forward again, there is none to show.
+ */
+function readLocation(lightbox: ImageFile | null) {
+  const route = readRoute();
+  const panel = readHistoryState().panel ?? null;
+  if (panel?.kind !== 'lightbox') return { route, panel, lightbox: null };
+  return { route, panel: lightbox && panel, lightbox };
+}
 
 /** Pages live in the browser history, so browser and Android Back work as expected. */
 export const useUiStore = create<UiState>()((set, get) => ({
-  ...readLocation(),
+  ...readLocation(null),
   toast: null,
 
   openPage: (route) => {
     const state: HistoryState = { openedInApp: true };
     window.history.pushState(state, '', toHash(route));
     // Feedback about the previous page would only cover the new one.
-    set({ route, panel: null, toast: null });
+    set({ route, panel: null, lightbox: null, toast: null });
   },
 
   goBack: () => {
@@ -70,7 +87,7 @@ export const useUiStore = create<UiState>()((set, get) => ({
     }
     const route: Route = { page: 'library' };
     window.history.replaceState(null, '', toHash(route));
-    set({ route, panel: null });
+    set({ route, panel: null, lightbox: null });
   },
 
   openPanel: (panel) => {
@@ -82,8 +99,15 @@ export const useUiStore = create<UiState>()((set, get) => ({
 
   closePanel: () => {
     if (!get().panel) return;
-    set({ panel: null });
+    set({ panel: null, lightbox: null });
     window.history.back();
+  },
+
+  openLightbox: (image) => {
+    if (get().panel) return;
+    // Nothing may cover the image, not even feedback about something else.
+    set({ lightbox: image, toast: null });
+    get().openPanel({ kind: 'lightbox' });
   },
 
   showToast: (message) => set((state) => ({ toast: { id: (state.toast?.id ?? 0) + 1, message } })),
@@ -91,4 +115,6 @@ export const useUiStore = create<UiState>()((set, get) => ({
   dismissToast: () => set({ toast: null }),
 }));
 
-window.addEventListener('popstate', () => useUiStore.setState(readLocation()));
+window.addEventListener('popstate', () =>
+  useUiStore.setState(({ lightbox }) => readLocation(lightbox)),
+);

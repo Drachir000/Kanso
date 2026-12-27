@@ -28,6 +28,7 @@ export default defineConfig({
         'reader.spec.ts',
         'reading-modes.spec.ts',
         'reader-settings.spec.ts',
+        'lightbox.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },

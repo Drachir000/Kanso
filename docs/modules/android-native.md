@@ -1,0 +1,49 @@
+# Android native code
+
+`KansoNativePlugin.kt` is the only Kotlin code of Kanso. The contract is in `SPEC.md` section 5, the TypeScript side in
+`src/adapters/native/`. Everything above that layer uses `NativeHooksAdapter` and works in a browser as well.
+
+| File                | Purpose                                                          |
+| ------------------- | ---------------------------------------------------------------- |
+| `kanso-native.ts`   | Types of the plugin; `orFallback()` for methods that are missing |
+| `android-native.ts` | The adapter on Android                                           |
+| `web-native.ts`     | The same in a browser                                            |
+
+## Rules
+
+- Plugin methods run on a thread of their own. File access is fine there, but anything about the window has to go
+  through `activity.runOnUiThread`.
+- Release builds run R8, which cannot see that Capacitor calls the methods. `proguard-rules.pro` keeps them. To check:
+  `./gradlew :app:assembleRelease`, then look for the method with `dexdump`.
+- `orFallback()` is only for features the reader can do without. Saving must not use it, or a failure would look like
+  success.
+
+## Saving an image
+
+```text
+ImageLightbox -> media-service.exportImage() -> AndroidNativeHooks.exportImageLossless()
+  1. chunked-write.ts   cache/export-<uuid>, 3 MB per message
+  2. Kotlin             new entry in MediaStore with IS_PENDING = 1, stream copy, IS_PENDING = 0
+  3. finally            delete the cache file
+```
+
+- Nothing decodes the image. The file in `Pictures/Kanso/` has the same SHA-256 as the one in the book.
+- While `IS_PENDING` is 1, no other app sees the image. If anything fails, the entry is deleted.
+- **Equal names**: Android appends `(1)`, `(2)` and so on, when the image is _published_, not when the entry is
+  created. After 32 it throws an `IllegalStateException`. Then Kotlin saves again with the time in the name.
+- The path in the message comes from MediaStore, because of that.
+- No permission is needed from Android 10 on. Older versions reject with `UNAVAILABLE`.
+
+In a browser, `web-native.ts` downloads a `Blob` with the same bytes, and frees its URL after 10 s.
+
+## Testing on a phone
+
+Unit tests replace the plugin, so changes in Kotlin need a real device. A debug build can be controlled from the
+computer, even if the phone is locked:
+
+```sh
+adb forward tcp:9333 localabstract:webview_devtools_remote_(adb shell pidof app.kanso.reader)
+```
+
+Then open `chrome://inspect`, or connect to `http://127.0.0.1:9333/json`. Android stops apps in the background after a
+few seconds. `adb shell am unfreeze --sticky app.kanso.reader` prevents that until the app is closed.

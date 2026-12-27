@@ -2,6 +2,8 @@ import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
 
 const SYSTEM_BRIGHTNESS = -1;
+/** Browsers start reading a download a moment after the click. */
+const DOWNLOAD_START_MS = 10_000;
 
 /** Browser equivalents where they exist, harmless no-ops where they do not. */
 export class WebNativeHooks implements NativeHooksAdapter {
@@ -38,8 +40,7 @@ export class WebNativeHooks implements NativeHooksAdapter {
     link.href = url;
     link.download = params.filename;
     link.click();
-    // The download reads the blob asynchronously, so it must outlive this call.
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_START_MS);
     return Promise.resolve({ savedPath: params.filename });
   }
 

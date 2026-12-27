@@ -130,9 +130,14 @@ export async function holdChaptersWhileLoading(page: Page): Promise<void> {
   });
 }
 
-/** Counts object URLs that were created but not freed yet. */
+/** Counts object URLs that were created but not freed yet, in an empty page. */
 export async function trackObjectUrls(page: Page): Promise<() => Promise<number>> {
   await page.goto('/manifest.webmanifest');
+  return countNewObjectUrls(page);
+}
+
+/** Counts object URLs that the open page creates from now on and has not freed yet. */
+export async function countNewObjectUrls(page: Page): Promise<() => Promise<number>> {
   await page.evaluate(() => {
     const live = new Set<string>();
     const createObjectURL = URL.createObjectURL.bind(URL);

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import {
   chapterFrame,
+  dragMouse,
   epubFile,
   importBooks,
   openFromLibrary,
@@ -260,31 +261,5 @@ async function swipe(page: Page, fromX: number, toX: number): Promise<void> {
     await page.waitForTimeout(16);
   }
   await touch('touchEnd');
-  await client.detach();
-}
-
-/**
- * Playwright's own mouse waits for a script that it injects into every frame during a drag. The
- * sandbox around book pages blocks that script, so this sends the events directly.
- */
-async function dragMouse(page: Page, from: [number, number], to: [number, number]): Promise<void> {
-  const client = await page.context().newCDPSession(page);
-  const send = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
-    client.send('Input.dispatchMouseEvent', {
-      type,
-      x,
-      y,
-      button: 'left',
-      buttons: 1,
-      clickCount: 1,
-    });
-  await send('mousePressed', ...from);
-  for (let step = 1; step <= 5; step++) {
-    const along = (axis: 0 | 1) => from[axis] + ((to[axis] - from[axis]) * step) / 5;
-    await send('mouseMoved', along(0), along(1));
-    // The browser updates the selection once per frame.
-    await page.waitForTimeout(30);
-  }
-  await send('mouseReleased', ...to);
   await client.detach();
 }

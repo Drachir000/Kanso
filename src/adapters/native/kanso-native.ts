@@ -14,8 +14,12 @@ export interface KansoNativePlugin {
   getInitialIntentFile(): Promise<{
     file: { path: string; name: string; storageKind: 'external' | 'saf_uri' } | null;
   }>;
+  /**
+   * Copies a file from the app's cache folder into the gallery. `cachePath` is relative to that
+   * folder. The image itself would be too large for a message to the native side.
+   */
   exportImageToGallery(options: {
-    base64: string;
+    cachePath: string;
     filename: string;
     mimeType: string;
   }): Promise<{ savedPath: string }>;

@@ -70,7 +70,7 @@ on the first page. `android-back-button.ts` handles both cases.
 
 The npm package `foliate-js` was published by an account unrelated to the author, from a commit that
 is not in the author's repository. Kanso uses the author's repository at a fixed commit instead.
-`patches/foliate-js@0.0.0.patch`, applied by pnpm, changes four things:
+`patches/foliate-js@0.0.0.patch`, applied by pnpm, changes five things:
 
 - **No PDF and no comics.** The bundled `pdf.js` breaks `vite build`, and comics must not go through
   this engine anyway.
@@ -80,9 +80,10 @@ is not in the author's repository. Kanso uses the author's repository at a fixed
   book during a page turn, caused uncaught errors. A swipe that is still moving when its view is closed
   no longer loads another chapter.
 - **Another renderer.** `View.open()` accepts one as its second argument. See decision 013.
+- **SVG images with a plain `href`.** foliate-js only replaced `xlink:href`, so others stayed invisible.
 
 To update: change the commit in `package.json`, run `pnpm patch foliate-js`, apply the same changes,
-then `pnpm patch-commit`. The `epub-*.spec.ts` tests cover all of them.
+then `pnpm patch-commit`. The `epub-*.spec.ts` and `lightbox.spec.ts` tests cover all of them.
 
 ## 009: Scripts inside books never run
 
@@ -167,6 +168,33 @@ own, so "Mincho" and "Gothic" are lists of system fonts. Anything else can be im
 Pages use exactly the chosen colours. The app around them uses the same background, but falls back to black or white
 if text or links would be hard to read (contrast below 4.5 and 3). Otherwise a bad choice could hide the setting that
 undoes it. All other colours of the app are mixed from background and text.
+
+## 019: In fixed-layout books, only pinching opens an image
+
+Tapping an illustration opens it, except in books with a fixed layout. Every page of a picture book or manga EPUB is one
+image, so a tap could never turn the page or show the controls. Known limit: with a mouse, there is no way to open
+these images.
+
+## 020: Images reach the gallery through a file
+
+`exportImageToGallery` takes the path of a file in the cache instead of the image as base64. Capacitor 9 sends
+messages within the process, so Android's 1 MB limit for Binder does not apply. But an image of 20 MB would become a
+text of 27 MB that is copied several times. The adapter writes the file in pieces of 3 MB, Kotlin copies it as a
+stream, and the adapter deletes it in any case. Measured on a Pixel 10 Pro: about 3 seconds for 18 MB.
+
+Android 8 and 9 would need the permission for the whole storage. Kanso does not ask for it, so saving fails there with
+a message.
+
+## 021: The image viewer handles gestures itself
+
+- **No library and no React state while a finger moves.** Less than 300 lines with Pointer Events are enough, and the
+  element is changed directly.
+- **`will-change` only during a gesture.** Chromium keeps the resolution an element had before as long as it is
+  set, so an enlarged image would stay blurry.
+- **Taps come from `pointerup`, not from `click`.** Chromium leaves out the click of the first tap after a flick, even
+  when that was long ago. A double tap would then count as a single one. `click` is only used without a pointer, that
+  is by keyboards and screen readers.
+- **A single tap waits 300 ms**, because it may become a double tap.
 
 ## Open points for later work
 

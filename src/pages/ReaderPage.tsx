@@ -13,7 +13,7 @@ export function ReaderPage({ bookId }: { bookId: string }) {
   const { phase, position, hudVisible, setHudVisible, handleKey } = useReaderStore();
   const panel = useUiStore((state) => state.panel?.kind);
   const failed = phase === 'missing' || phase === 'unreadable';
-  useImmersiveMode(!hudVisible && !panel && !failed);
+  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && !failed));
 
   useEffect(() => {
     window.addEventListener('keydown', handleKey);

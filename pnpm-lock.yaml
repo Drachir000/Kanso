@@ -185,7 +185,7 @@ overrides:
   '@capgo/capacitor-fast-sql>@sqlite.org/sqlite-wasm': 3.55.0-build1
 
 patchedDependencies:
-  foliate-js@0.0.0: 7b6afb8edef3c8c34ca1470c3034b3baba3238dd90bf57e5bc5181f148c554d0
+  foliate-js@0.0.0: 41fb0607cca6f5381a1651a8548f5ada74cf4c7b116f214d51fa27f8a8fb7b65
 
 importers:
 
@@ -220,7 +220,7 @@ importers:
         version: 3.55.0-build1
       foliate-js:
         specifier: github:johnfactotum/foliate-js#78914aef4466eb960965702401634c2cb348e9b1
-        version: https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=7b6afb8edef3c8c34ca1470c3034b3baba3238dd90bf57e5bc5181f148c554d0)
+        version: https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=41fb0607cca6f5381a1651a8548f5ada74cf4c7b116f214d51fa27f8a8fb7b65)
       lucide-react:
         specifier: ^1.96.0
         version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
@@ -3429,7 +3429,7 @@ snapshots:
 
   flatted@3.6.1: {}
 
-  foliate-js@https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=7b6afb8edef3c8c34ca1470c3034b3baba3238dd90bf57e5bc5181f148c554d0): {}
+  foliate-js@https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=41fb0607cca6f5381a1651a8548f5ada74cf4c7b116f214d51fa27f8a8fb7b65): {}
 
   fs-extra@11.4.1:
     dependencies:

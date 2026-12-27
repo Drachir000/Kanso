@@ -22,6 +22,7 @@ declare module 'foliate-js/view.js' {
     size?: number;
     /** `no` for parts outside of the reading order, such as notes that are only linked to. */
     linear?: string | null;
+    /** Only for EPUB: turns an address in the chapter into a path in the archive. */
     resolveHref?: (href: string) => string;
   }
 
@@ -44,6 +45,8 @@ declare module 'foliate-js/view.js' {
     resources?: { opf: Document };
     /** Only for EPUB: the text of any file in the book. */
     loadText?: (path: string) => Promise<string | null>;
+    /** Only for EPUB: any file in the book, unpacked but otherwise unchanged. Null if missing. */
+    loadBlob?: (path: string) => Promise<Blob> | null;
     /** Sends a `data` event with a changeable `detail` for every file that is unpacked. */
     transformTarget?: EventTarget;
     getCover?: () => Promise<Blob | null>;

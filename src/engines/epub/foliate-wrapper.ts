@@ -1,4 +1,5 @@
 import type { FoliateBook, FoliateRelocateDetail, FoliateTocItem, View } from 'foliate-js/view.js';
+import type { ImageFile } from '@/core/image-file';
 import {
   needsNewPages,
   resolveReadingLayout,
@@ -10,8 +11,9 @@ import {
 import { clampFraction, clampPercent } from '@/core/reading-progress';
 import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-metadata';
 import { adaptStyles, manageChapterLoading } from './chapter-loading';
+import { extractImage, illustrationAt } from './image-extractor';
 import { SeamlessScrollController } from './seamless-scroll';
-import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
+import { detectPinch, detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
 import {
   DEFAULT_BOOK_STYLES,
   FontFaceInjector,
@@ -115,6 +117,8 @@ export class FoliateWrapper {
 
   private readonly relocated = new Listeners<RelocateEvent>();
   private readonly tapped = new Listeners<ClientPoint>();
+  private readonly imageActivated = new Listeners<Promise<ImageFile>>();
+  private isExtracting = false;
   private readonly keyPressed = new Listeners<KeyboardEvent>();
   private readonly externalLinkOpened = new Listeners<string>();
   private readonly layoutChanged = new Listeners<ReadingLayout>();
@@ -122,6 +126,11 @@ export class FoliateWrapper {
   /** Each of these returns a function that removes the listener. */
   readonly onRelocate = this.relocated.add;
   readonly onTap = this.tapped.add;
+  /**
+   * Called when the reader taps or pinches an illustration, instead of `onTap`. The file is still
+   * being unpacked then. The promise rejects if that fails.
+   */
+  readonly onImageActivate = this.imageActivated.add;
   /** Keys pressed while a page has the focus. They never reach the app's own document. */
   readonly onKeydown = this.keyPressed.add;
   readonly onExternalLink = this.externalLinkOpened.add;
@@ -132,7 +141,7 @@ export class FoliateWrapper {
     private readonly host: HTMLElement,
     private readonly options: { animatePageTurns?: boolean } = {},
   ) {
-    this.stopHostGestures = this.listenForGestures(host);
+    this.stopHostGestures = this.listenForGestures(host, null);
   }
 
   /**
@@ -403,7 +412,7 @@ export class FoliateWrapper {
     });
 
     view.addEventListener('load', (event) => {
-      const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
+      const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
       const { direction } = this.layout.forced;
       if (direction) {
         // foliate-js looks at these attributes, and not only at the style.
@@ -411,7 +420,8 @@ export class FoliateWrapper {
         doc.body.removeAttribute('dir');
       }
       this.fontFaces.addTo(doc);
-      this.listenForGestures(doc);
+      this.listenForGestures(doc, index);
+      this.listenForPinches(doc, index);
       doc.addEventListener('keydown', (key) => this.keyPressed.emit(key));
     });
 
@@ -462,13 +472,22 @@ export class FoliateWrapper {
   }
 
   /** Gestures in a chapter never reach the page around it, so both have to be watched. */
-  private listenForGestures(target: Document | HTMLElement): (() => void)[] {
+  private listenForGestures(
+    target: Document | HTMLElement,
+    chapterIndex: number | null,
+  ): (() => void)[] {
     const isOwnSwipe = () =>
       this.layout.flow === 'paginated' &&
       (window.visualViewport?.scale ?? 1) <= 1 &&
       !this.pagesFollowFinger();
     return [
-      detectTaps(target, (point) => this.tapped.emit(point)),
+      detectTaps(target, (point, element) => {
+        // In books with a fixed design, a page usually is one large image. If tapping it did not
+        // turn the page, nothing would.
+        const image = this.view?.isFixedLayout ? null : illustrationAt(element);
+        if (image && chapterIndex !== null) this.activateImage(image, chapterIndex);
+        else this.tapped.emit(point);
+      }),
       detectSwipes(target, isOwnSwipe, (fingerMovedTo) => {
         // The finger pulls the next page over from the opposite side.
         const side = fingerMovedTo === 'right' ? 'left' : 'right';
@@ -476,6 +495,20 @@ export class FoliateWrapper {
         void (step === 'forward' ? this.next() : this.prev());
       }),
     ];
+  }
+
+  private listenForPinches(doc: Document, chapterIndex: number): void {
+    detectPinch(doc, illustrationAt, (image) => this.activateImage(image, chapterIndex));
+  }
+
+  private activateImage(image: Element, chapterIndex: number): void {
+    // Tapping again while a large file is being unpacked must not open a second one afterwards.
+    if (!this.book || this.isExtracting) return;
+    this.isExtracting = true;
+    const loading = extractImage(this.book, chapterIndex, image).finally(() => {
+      this.isExtracting = false;
+    });
+    this.imageActivated.emit(loading);
   }
 
   /** Resolves to whether `initialCfi` was found. */

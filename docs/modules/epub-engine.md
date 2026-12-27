@@ -10,7 +10,8 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | `visible-text.ts`     | Finds the first full line on the screen                             |
 | `writing-mode.ts`     | Detects vertical and right-to-left books                            |
 | `chapter-loading.ts`  | Unpacks chapters one after another, adapts their styles             |
-| `section-gestures.ts` | Tells taps from links, drags and text selection; swipes             |
+| `section-gestures.ts` | Tells taps from links, drags and text selection; swipes, pinches    |
+| `image-extractor.ts`  | Finds the original file behind an image on the page                 |
 | `book-metadata.ts`    | Title, author, language and cover, without rendering                |
 | `style-injector.ts`   | Places styles and margins; `@font-face` rules for every chapter     |
 | `foliate-js.d.ts`     | Types for the part of foliate-js that is used                       |
@@ -34,6 +35,7 @@ ReaderPage -> EpubViewport (host element, safe areas)
            onRelocate -> store.position -> ProgressSaver (400 ms) -> `progress`, `books`
            onLayout   -> store.layout (flow, direction, detected writing mode) -> preset -> setStyles()
            onTap      -> core/tap-zones -> back | controls | forward
+           onImageActivate -> ui-store.openLightbox()
            onKeydown  -> arrow keys
 
 SettingsSheet -> settings-store (theme, presets, fonts, flow, furigana), reader-store.setWritingMode()
@@ -191,6 +193,34 @@ Only `<ruby>` that the publisher wrote is styled. The engine never adds any.
 - Books that name no font get one with vertical metrics. Without them, characters overlap. The default on
   some Linux systems is such a font.
 
+## Images
+
+Images are shown without anything on top of them. `onImageActivate` reports a tap or pinch on one, with a promise
+for the file.
+
+**Finding the file.** foliate-js replaces every address in a chapter with a `blob:` URL, so the page does not know
+where an image came from. `extractImage()` parses the original chapter again, takes the image at the same position
+and resolves its address with `section.resolveHref()`, the function that foliate-js uses for showing it. Then
+`book.loadBlob()` unpacks the entry. MOBI and FB2 have no paths. There, and for `data:` images, the bytes come from
+the address on the page, which are the original ones too, and the file is called `image.<ext>`.
+
+**What counts as an illustration** (`illustrationAt()`): `<img>` and SVG `<image>` with a file from the book, at
+least 48 px on both sides. Smaller ones are rare characters or ornaments, and belong to the text.
+
+| Touched                      | Tap                   | Pinch    |
+| ---------------------------- | --------------------- | -------- |
+| Illustration                 | opens it              | opens it |
+| Illustration inside a link   | follows the link      | opens it |
+| Image in a fixed-layout book | turns pages, controls | opens it |
+| Small image, text            | turns pages, controls | nothing  |
+
+In fixed-layout books a page usually is one image, so nothing would turn pages otherwise
+([decision 019](../DECISIONS.md)).
+
+**Pinches** (`detectPinch()`) are reported once the fingers have spread by 16 px. After that no movement reaches
+foliate-js, but the end of the touch does. It has to: the first finger may already have moved the page, and only
+the end makes foliate-js put it back.
+
 ## Taps, swipes and keys
 
 Every chapter is a separate document in an iframe. Its events never reach the app's document.
@@ -198,7 +228,8 @@ Every chapter is a separate document in an iframe. Its events never reach the ap
 - **Taps**: `detectTaps()` is attached to every chapter document and to the host. Coordinates are
   converted, because the iframe is as wide as all pages of the chapter together.
 - **Ignored**: links, form and media elements, movement over 10 px, presses over 500 ms, and clicks
-  that create or remove a text selection.
+  that create or remove a text selection. Chromium does not remove one if an image is tapped, so
+  `detectTaps()` does.
 - **Swipes**: foliate-js moves the page along with the finger if the pages of the chapter lie side by side
   in reading order. Everywhere else, such as in vertical text, `detectSwipes()` takes the touch over and
   turns one page per swipe. Neither causes a click.
@@ -234,7 +265,12 @@ the height of the taller of 3 rem and the navigation bar.
 - `tests/fixtures/synthetic-epub.ts` builds EPUB 2 and 3 files in memory. Paragraphs are marked
   `[chapter.paragraph]`, so a test can check which page is visible.
 - `tests/e2e/epub-*.spec.ts` drive the engine without the app, through `engine-helpers.ts`.
-  `reader.spec.ts`, `reading-modes.spec.ts` and `reader-settings.spec.ts` use the whole reader.
+  `reader.spec.ts`, `reading-modes.spec.ts`, `reader-settings.spec.ts` and `lightbox.spec.ts` use the whole
+  reader.
+- `tests/fixtures/images.ts` has images with their SHA-256. `PLATE` contains metadata, which any program that
+  encodes it again would drop. `touch-helpers.ts` sends real touches with several fingers.
+- Do not build (`./kanso apk`, `pnpm build`) while browser tests run. The dev server notices the new files and
+  reloads the pages under test.
 - `tests/fixtures/synthetic-font.ts` builds a font whose characters are all 1.25 em wide. A test can tell by
   the width of the text whether a chapter really uses it.
 - `holdChaptersWhileLoading()` in the engine tests keeps chapters half-loaded on purpose. To look for

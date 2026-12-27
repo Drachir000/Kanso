@@ -164,6 +164,25 @@ export async function positionInBook(page: Page, text: string): Promise<{ x: num
   throw new Error(`"${text}" is not on the page`);
 }
 
+/** The first element that matches `selector`: its middle in coordinates of the window. */
+export async function boxInBook(page: Page, selector: string) {
+  for (const chapter of chapterFrames(page)) {
+    const box = await chapter.evaluate((query) => {
+      const frame = window.frameElement?.getBoundingClientRect();
+      const element = document.querySelector(query)?.getBoundingClientRect();
+      if (!frame || !element) return null;
+      // Pages with a fixed size are scaled as a whole.
+      const zoom = frame.width / window.innerWidth;
+      return {
+        x: frame.left + (element.left + element.width / 2) * zoom,
+        y: frame.top + (element.top + element.height / 2) * zoom,
+      };
+    }, selector);
+    if (box) return box;
+  }
+  throw new Error(`"${selector}" is not on the page`);
+}
+
 /** Where the reader is, as the app knows it. */
 export async function readerPosition(page: Page) {
   // Page turns are animated, and the layout may settle a moment later.
@@ -179,4 +198,34 @@ export async function readerPosition(page: Page) {
 export async function tapPage(page: Page, x: number, y = 0.5): Promise<void> {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   await page.mouse.click(width * x, height * y);
+}
+
+/**
+ * Playwright's own mouse waits for a script that it injects into every frame during a drag. The
+ * sandbox around book pages blocks that script, so this sends the events directly.
+ */
+export async function dragMouse(
+  page: Page,
+  from: [number, number],
+  to: [number, number],
+): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  const send = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
+    client.send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+  await send('mousePressed', ...from);
+  for (let step = 1; step <= 5; step++) {
+    const along = (axis: 0 | 1) => from[axis] + ((to[axis] - from[axis]) * step) / 5;
+    await send('mouseMoved', along(0), along(1));
+    // The browser updates the selection once per frame.
+    await page.waitForTimeout(30);
+  }
+  await send('mouseReleased', ...to);
+  await client.detach();
 }

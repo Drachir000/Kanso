@@ -167,6 +167,18 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
             set((state) => ({ hudVisible: !state.hudVisible }));
         }
       });
+      reader.onImageActivate((loading) => {
+        loading.then(
+          (image) => {
+            if (!isClosed()) useUiStore.getState().openLightbox(image);
+          },
+          (error: unknown) => {
+            if (isClosed()) return;
+            console.error('Could not open the image', error);
+            useUiStore.getState().showToast('Couldn’t open the image.');
+          },
+        );
+      });
       reader.onKeydown((event) => get().handleKey(event));
       reader.onExternalLink((href) => {
         if (OPENABLE_LINK.test(href)) window.open(href, '_blank', 'noopener');

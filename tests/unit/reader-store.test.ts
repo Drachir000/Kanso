@@ -5,6 +5,7 @@ import {
   type ReadingPreferences,
   type TextLayout,
 } from '@/core/reading-mode';
+import type { ImageFile } from '@/core/image-file';
 import { DEFAULT_APP_SETTINGS, type WritingMode } from '@/core/types';
 import { DEFAULT_PRESETS } from '@/core/typography';
 import type { FoliateWrapper, RelocateEvent } from '@/engines/epub/foliate-wrapper';
@@ -13,6 +14,7 @@ import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { useReaderStore } from '@/store/reader-store';
 import { useSettingsStore } from '@/store/settings-store';
+import { useUiStore } from '@/store/ui-store';
 
 /** Replaces the engine. Tests emit its events by hand. */
 class FakeEngine {
@@ -20,6 +22,7 @@ class FakeEngine {
   relocate!: (event: RelocateEvent) => void;
   tap!: (point: { clientX: number; clientY: number }) => void;
   link!: (href: string) => void;
+  activateImage!: (loading: Promise<ImageFile>) => void;
   open = vi.fn<(bytes: Uint8Array, name: string, cfi?: string) => Promise<void>>();
   next = vi.fn(() => Promise.resolve());
   prev = vi.fn(() => Promise.resolve());
@@ -46,6 +49,9 @@ class FakeEngine {
   }
   onExternalLink(listener: FakeEngine['link']) {
     this.link = listener;
+  }
+  onImageActivate(listener: FakeEngine['activateImage']) {
+    this.activateImage = listener;
   }
 }
 
@@ -404,5 +410,46 @@ describe('controls', () => {
     FakeEngine.latest.link('https://example.com/');
     FakeEngine.latest.link('mailto:a@example.com');
     expect(openWindow).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('images in a book', () => {
+  const image: ImageFile = { bytes: new Uint8Array(3), filename: 'a.png', mimeType: 'image/png' };
+  const ui = () => useUiStore.getState();
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '#/read/b');
+    useUiStore.setState({ panel: null, lightbox: null, toast: null });
+  });
+
+  it('open on the whole screen without touching the page or the controls', async () => {
+    open();
+    FakeEngine.latest.activateImage(Promise.resolve(image));
+    await vi.waitFor(() => expect(ui().lightbox).toBe(image));
+    expect(ui().panel).toEqual({ kind: 'lightbox' });
+    expect(useReaderStore.getState().hudVisible).toBe(false);
+    expect(FakeEngine.latest.next).not.toHaveBeenCalled();
+    expect(FakeEngine.latest.prev).not.toHaveBeenCalled();
+  });
+
+  it('say so when they cannot be read', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    open();
+    FakeEngine.latest.activateImage(Promise.reject(new Error('lost.png is missing')));
+    await vi.waitFor(() => expect(ui().toast?.message).toBe('Couldn’t open the image.'));
+    expect(ui().lightbox).toBeNull();
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('do not appear any more after the book was closed', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const close = open();
+    const { activateImage } = FakeEngine.latest;
+    close();
+    activateImage(Promise.resolve(image));
+    activateImage(Promise.reject(new Error('closed')));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(ui()).toMatchObject({ lightbox: null, panel: null, toast: null });
+    expect(log).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,16 @@
+diff --git a/epub.js b/epub.js
+index e8bd70333accb9f9f6fb7389cb434b6805156da0..c0100364551621b0da6f8d557cc932c28002dba6 100644
+--- a/epub.js
++++ b/epub.js
+@@ -843,6 +843,8 @@ class Loader {
+             for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src')
+             for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster')
+             for (const el of doc.querySelectorAll('object[data]')) await replace(el, 'data')
++            // Kanso: images inside of SVG may also use `href` without a prefix
++            for (const el of doc.querySelectorAll('image[href]')) await replace(el, 'href')
+             for (const el of doc.querySelectorAll('[*|href]:not([href])'))
+                 el.setAttributeNS(NS.XLINK, 'href', await this.loadHref(
+                     el.getAttributeNS(NS.XLINK, 'href'), href, parents))
 diff --git a/fixed-layout.js b/fixed-layout.js
 index c582abad1496874a9265cad1ab69e12a475c684d..9dd8cf177daa970d164930377a6e871e801582a8 100644
 --- a/fixed-layout.js

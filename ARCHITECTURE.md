@@ -95,6 +95,8 @@ Kanso/
 │   ├── core/                        # LAYER 1: Pure domain logic (100% unit-testable)
 │   │   ├── types.ts                 # Shared domain models (Book, Series, Progress, etc.)
 │   │   ├── magic-bytes.ts           # Archive (ZIP/RAR4/RAR5/7z) & image signature sniffer
+│   │   ├── image-file.ts            # ImageFile payload, file name, type & size for people
+│   │   ├── lightbox-transform.ts    # Zoom around a point, pan limits, dismiss thresholds
 │   │   ├── natural-sort.ts          # Natural numeric page & volume comparator
 │   │   ├── comic-info.ts            # ComicInfo.xml parser & image filter rules
 │   │   ├── series-parser.ts         # 3-tier series extraction & normalization heuristics
@@ -117,6 +119,7 @@ Kanso/
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
 │   │   ├── index.ts                 # Runtime adapter registry / singleton factory
+│   │   ├── chunked-write.ts         # Large files over the Capacitor bridge, 3 MB at a time
 │   │   ├── filesystem/
 │   │   │   ├── types.ts             # FileSystemAdapter interface
 │   │   │   ├── android-fs.ts        # Capacitor + KansoNativePlugin (All Files / SAF)
@@ -138,7 +141,7 @@ Kanso/
 │   ├── engines/                     # LAYER 3: Rendering Engines
 │   │   ├── epub/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
-│   │   │   ├── section-gestures.ts  # Tap & swipe detection inside chapter documents
+│   │   │   ├── section-gestures.ts  # Tap, swipe & pinch detection inside chapter documents
 │   │   │   ├── book-metadata.ts     # Title, author, language & cover without rendering
 │   │   │   ├── style-injector.ts    # Placement of styles & margins, @font-face per chapter
 │   │   │   ├── seamless-scroll.ts   # Chapter-stitching controller for continuous scroll
@@ -157,6 +160,7 @@ Kanso/
 │   │   ├── font-service.ts          # Font import/delete, Blob URLs & @font-face rules
 │   │   ├── file-hash.ts             # SHA-256 of file contents
 │   │   ├── system-service.ts        # System bars (immersive mode, icon contrast)
+│   │   ├── media-service.ts         # Lossless image export (gallery / download)
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export

@@ -1,3 +1,4 @@
+import { PHOTO, PLATE } from './images';
 import { createPng } from './png';
 import { createZip, type ZipEntry } from './zip';
 
@@ -14,6 +15,8 @@ export interface SyntheticEpubOptions {
   direction?: 'ltr' | 'rtl' | null;
   /** Style sheets by name. Every chapter uses `main.css`, if there is one. */
   styles?: Record<string, string>;
+  /** Files in the folder `images` by name. Chapters refer to them with `../images/<name>`. */
+  images?: Record<string, Uint8Array>;
   /** Every chapter is one page with a fixed size, like in picture books. */
   fixedPages?: boolean;
   /** Text of every paragraph, after its marker. */
@@ -63,6 +66,15 @@ export const VERTICAL_BOOK = {
   },
 } as const satisfies SyntheticEpubOptions;
 
+/**
+ * Options for a book with images. The first page shows `PLATE` below the heading. Replace
+ * `firstChapterExtra` to show an image in another way.
+ */
+export const ILLUSTRATED_BOOK = {
+  images: { [PLATE.name]: PLATE.bytes, [PHOTO.name]: PHOTO.bytes },
+  firstChapterExtra: `<div><img src="../images/${PLATE.name}" alt="" style="width: 160px"/></div>`,
+} as const satisfies SyntheticEpubOptions;
+
 const xhtml = (title: string, head: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
@@ -91,6 +103,7 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
     version = 3,
     direction = 'ltr',
     styles = {},
+    images = {},
     fixedPages = false,
     filler = FILLER,
     chapterHead = '',
@@ -102,6 +115,10 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
 
   const styleEntries = Object.entries(styles).map(([name, data]): ZipEntry => ({
     name: `OEBPS/styles/${name}`,
+    data,
+  }));
+  const imageEntries = Object.entries(images).map(([name, data]): ZipEntry => ({
+    name: `OEBPS/images/${name}`,
     data,
   }));
   const head = [
@@ -139,6 +156,10 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
       : []),
     ...Object.keys(styles).map(
       (name, index) => `<item id="css${index}" href="styles/${name}" media-type="text/css"/>`,
+    ),
+    ...Object.keys(images).map(
+      (name, index) =>
+        `<item id="image${index}" href="images/${encodeURI(name)}" media-type="image/${name.endsWith('.png') ? 'png' : 'jpeg'}"/>`,
     ),
     ...numbers.map(
       (n) => `<item id="c${n}" href="text/chapter-${n}.xhtml" media-type="application/xhtml+xml"/>`,
@@ -179,6 +200,7 @@ ${numbers.map((n) => `<itemref idref="c${n}"/>`).join('')}
         : { name: 'OEBPS/toc.ncx', data: ncxDocument(numbers) },
       ...(cover ? [{ name: 'OEBPS/images/cover.png', data: cover, stored: true }] : []),
       ...styleEntries,
+      ...imageEntries,
       ...chapterEntries,
     ]),
   };

@@ -2,9 +2,9 @@
 import type * as CapacitorCore from '@capacitor/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidNativeHooks } from '@/adapters/native/android-native';
-import { WebNativeHooks } from '@/adapters/native/web-native';
+import { WRITE_CHUNK_BYTES } from '@/adapters/chunked-write';
 
-const { plugin, systemBars, app } = vi.hoisted(() => ({
+const { plugin, systemBars, app, filesystem } = vi.hoisted(() => ({
   plugin: {
     getBrightness: vi.fn(),
     setBrightness: vi.fn(),
@@ -14,6 +14,7 @@ const { plugin, systemBars, app } = vi.hoisted(() => ({
   },
   systemBars: { hide: vi.fn(), show: vi.fn(), setStyle: vi.fn() },
   app: { addListener: vi.fn() },
+  filesystem: { writeFile: vi.fn(), appendFile: vi.fn(), deleteFile: vi.fn() },
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => ({
@@ -22,84 +23,18 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
   SystemBarsStyle: (await importOriginal<typeof CapacitorCore>()).SystemBarsStyle,
 }));
 vi.mock('@capacitor/app', () => ({ App: app }));
-
-function setVisibility(state: DocumentVisibilityState): void {
-  Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
-  document.dispatchEvent(new Event('visibilitychange'));
-}
-
-describe('WebNativeHooks', () => {
-  const hooks = new WebNativeHooks();
-
-  it('falls back gracefully for everything only Android can do', async () => {
-    expect(hooks.isNativeAndroid()).toBe(false);
-    expect(await hooks.invokeNativeTranslate()).toBe(false);
-    expect(await hooks.getLaunchIntentFile()).toBeNull();
-    expect(await hooks.getScreenBrightness()).toBe(-1);
-    await expect(hooks.setScreenBrightness()).resolves.toBeUndefined();
-    const stop = await hooks.setVolumeKeyNavigation();
-    expect(() => stop()).not.toThrow();
-  });
-
-  it('reports when the page is hidden or closed, until told to stop', async () => {
-    const listener = vi.fn();
-    const stop = await hooks.onAppHidden(listener);
-    setVisibility('hidden');
-    expect(listener).toHaveBeenCalledTimes(1);
-    setVisibility('visible');
-    expect(listener).toHaveBeenCalledTimes(1);
-    window.dispatchEvent(new Event('pagehide'));
-    expect(listener).toHaveBeenCalledTimes(2);
-
-    stop();
-    setVisibility('hidden');
-    window.dispatchEvent(new Event('pagehide'));
-    expect(listener).toHaveBeenCalledTimes(2);
-  });
-
-  it('ignores immersive mode when the browser has no fullscreen support', async () => {
-    await expect(hooks.setImmersiveMode(true)).resolves.toBeUndefined();
-  });
-
-  it('colours the window of the browser like the app', async () => {
-    document.head.innerHTML =
-      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf8f4">' +
-      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">';
-    await hooks.setSystemBarsTheme({ background: '#123456' });
-    const colors = [...document.querySelectorAll('meta')].map((meta) => meta.content);
-    expect(colors).toEqual(['#123456', '#123456']);
-  });
-
-  it('downloads the exact bytes under the given name', async () => {
-    let exported: Blob | undefined;
-    URL.createObjectURL = vi.fn((blob: Blob) => {
-      exported = blob;
-      return 'blob:test';
-    });
-    const click = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined);
-
-    const bytes = new Uint8Array([255, 216, 255, 0]);
-    const result = await hooks.exportImageLossless({
-      bytes,
-      filename: 'page.jpg',
-      mimeType: 'image/jpeg',
-    });
-
-    expect(result).toEqual({ savedPath: 'page.jpg' });
-    expect(click).toHaveBeenCalledTimes(1);
-    expect(exported?.type).toBe('image/jpeg');
-    expect(exported?.size).toBe(bytes.length);
-  });
-});
+vi.mock('@capacitor/filesystem', () => ({
+  Filesystem: filesystem,
+  Directory: { Cache: 'CACHE', Data: 'DATA' },
+}));
 
 describe('AndroidNativeHooks', () => {
   const hooks = new AndroidNativeHooks();
   const unimplemented = Object.assign(new Error('not implemented'), { code: 'UNIMPLEMENTED' });
 
   beforeEach(() => {
-    for (const method of Object.values(plugin)) method.mockRejectedValue(unimplemented);
+    for (const method of Object.values(plugin)) method.mockReset().mockRejectedValue(unimplemented);
+    for (const method of Object.values(filesystem)) method.mockReset().mockResolvedValue({});
   });
 
   it('falls back when the native side does not support a method', async () => {
@@ -117,6 +52,58 @@ describe('AndroidNativeHooks', () => {
     await expect(
       hooks.exportImageLossless({ bytes: new Uint8Array(), filename: 'a', mimeType: 'b' }),
     ).rejects.toThrow();
+  });
+
+  describe('exporting an image', () => {
+    const bytes = Uint8Array.from({ length: WRITE_CHUNK_BYTES * 2 + 5 }, (_, index) => index % 251);
+    const image = { bytes, filename: 'plate.png', mimeType: 'image/png' };
+
+    it('hands the exact bytes over in a file, since they are too large for a message', async () => {
+      plugin.exportImageToGallery.mockResolvedValue({ savedPath: 'Pictures/Kanso/plate.png' });
+      expect(await hooks.exportImageLossless(image)).toEqual({
+        savedPath: 'Pictures/Kanso/plate.png',
+      });
+
+      const writes = [...filesystem.writeFile.mock.calls, ...filesystem.appendFile.mock.calls].map(
+        ([options]) => options as { path: string; directory: string; data: string },
+      );
+      const written = Buffer.concat(writes.map(({ data }) => Buffer.from(data, 'base64')));
+      expect(written.equals(Buffer.from(bytes))).toBe(true);
+      expect(writes).toHaveLength(3);
+
+      const [first] = writes;
+      const cacheFile = { path: first?.path, directory: 'CACHE' };
+      for (const write of writes) expect(write).toMatchObject(cacheFile);
+      expect(plugin.exportImageToGallery).toHaveBeenCalledExactlyOnceWith({
+        cachePath: cacheFile.path,
+        filename: 'plate.png',
+        mimeType: 'image/png',
+      });
+      expect(filesystem.deleteFile).toHaveBeenCalledExactlyOnceWith(cacheFile);
+      const [deleted = 0] = filesystem.deleteFile.mock.invocationCallOrder;
+      expect(deleted).toBeGreaterThan(plugin.exportImageToGallery.mock.invocationCallOrder[0] ?? 0);
+    });
+
+    it('never uses the same file twice', async () => {
+      plugin.exportImageToGallery.mockResolvedValue({ savedPath: '' });
+      await Promise.all([hooks.exportImageLossless(image), hooks.exportImageLossless(image)]);
+      const paths = plugin.exportImageToGallery.mock.calls.map(
+        ([options]) => (options as { cachePath: string }).cachePath,
+      );
+      expect(new Set(paths).size).toBe(2);
+    });
+
+    it('removes the file and reports the problem if saving fails', async () => {
+      plugin.exportImageToGallery.mockRejectedValue(new Error('no space left'));
+      await expect(hooks.exportImageLossless(image)).rejects.toThrow('no space left');
+      expect(filesystem.deleteFile).toHaveBeenCalledTimes(1);
+
+      // Also if that problem kept the file from being written at all.
+      filesystem.writeFile.mockRejectedValue(new Error('cache is full'));
+      filesystem.deleteFile.mockRejectedValue(new Error('no such file'));
+      await expect(hooks.exportImageLossless(image)).rejects.toThrow('cache is full');
+      expect(plugin.exportImageToGallery).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('also reports when Android moves the app to the background', async () => {

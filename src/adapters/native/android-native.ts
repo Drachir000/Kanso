@@ -1,6 +1,7 @@
 import { App } from '@capacitor/app';
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { bytesToBase64 } from '@/adapters/base64';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { writeInChunks } from '@/adapters/chunked-write';
 import { KansoNative, orFallback } from './kanso-native';
 import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
@@ -23,16 +24,22 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
     await SystemBars.setStyle({ style: isDark ? SystemBarsStyle.Dark : SystemBarsStyle.Light });
   }
 
+  /** Hands the image over as a file in the cache, which nobody needs afterwards. */
   async exportImageLossless(params: {
     bytes: Uint8Array;
     filename: string;
     mimeType: string;
   }): Promise<{ savedPath: string }> {
-    return KansoNative.exportImageToGallery({
-      base64: await bytesToBase64(params.bytes),
-      filename: params.filename,
-      mimeType: params.mimeType,
-    });
+    const { bytes, filename, mimeType } = params;
+    const cachePath = `export-${crypto.randomUUID()}`;
+    const cacheFile = { path: cachePath, directory: Directory.Cache };
+    try {
+      await writeInChunks(cacheFile, bytes);
+      return await KansoNative.exportImageToGallery({ cachePath, filename, mimeType });
+    } finally {
+      // Fails if there never was a file. If it stays for another reason, Android clears the cache.
+      await Filesystem.deleteFile(cacheFile).catch(() => undefined);
+    }
   }
 
   /** The native key hook does not exist yet, so the volume keys keep changing the volume. */

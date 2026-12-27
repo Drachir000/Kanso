@@ -13,7 +13,7 @@ Early development. You can import EPUB books, read them, and always continue exa
 - [x] EPUB reader with library, table of contents and exact resume
 - [x] Continuous scrolling, Japanese vertical text and furigana
 - [x] Typography settings, custom themes and fonts
-- [ ] Full-screen image viewer with lossless export
+- [x] Full-screen image viewer with lossless export
 - [ ] Manga and comics (CBZ, CBR, CB7)
 - [ ] Bookmarks, highlights and notes
 - [ ] Full-text search and spoiler-free "First Mention" lookup
@@ -43,6 +43,15 @@ Early development. You can import EPUB books, read them, and always continue exa
   - _Native Furigana_: show, dim or hide the readings that the publisher printed next to kanji.
 
   Typography and layout are saved separately for horizontal books and vertical Japanese ones.
+
+- **Images**: tap an illustration, or spread two fingers on it, to see it on the whole screen without anything
+  around it.
+  - Zoom with two fingers, a double tap or the mouse wheel, up to 8 times. Move it with a finger or the mouse.
+  - Tap once for the controls. _Lossless Export_ saves exactly the file from the book, to `Pictures/Kanso` on
+    Android (10 or newer) or as a download in the browser.
+  - Close it with a swipe down, by pinching it together, or with Back or Escape. The page stays where it was.
+  - In picture books and manga with a fixed layout, taps still turn the pages. Use two fingers there.
+  - An image inside of a link opens the link when tapped. Two fingers enlarge it.
 
 - **Your own fonts**: "Import Font" under Typography takes `.ttf`, `.otf` and `.woff2` files. Kanso keeps its own
   copy until you delete the font there.

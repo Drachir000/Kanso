@@ -3,6 +3,7 @@ import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { StartupError, StartupLoading } from '@/components/common/StartupScreen';
 import { themeVariables } from '@/components/common/theme-variables';
 import { Toast } from '@/components/common/Toast';
+import { ImageLightbox } from '@/components/lightbox/ImageLightbox';
 import { resolveTheme } from '@/core/themes';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
@@ -28,6 +29,8 @@ export function App() {
 
 function AppContent() {
   const startup = useStartup();
+  const lightbox = useUiStore((state) => state.lightbox);
+  const closePanel = useUiStore((state) => state.closePanel);
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');
 
@@ -36,7 +39,7 @@ function AppContent() {
   return (
     <>
       <CurrentPage savesData={startup.savesData} />
-      <Toast />
+      {lightbox ? <ImageLightbox image={lightbox} onClose={closePanel} /> : <Toast />}
     </>
   );
 }
