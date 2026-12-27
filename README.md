@@ -7,11 +7,10 @@ and usable as a web app on the desktop. No accounts, no ads, no tracking.
 
 ## Status
 
-Early development. The app starts, stores its data on the device, and lets you choose a theme.
-It cannot open books yet.
+Early development. You can import EPUB books, read them, and always continue exactly where you stopped.
 
 - [x] App shell for Android and web, local database, themes, test and build tooling
-- [ ] EPUB reader with library, table of contents and exact resume
+- [x] EPUB reader with library, table of contents and exact resume
 - [ ] Continuous scrolling, Japanese vertical text and furigana
 - [ ] Typography settings, custom themes and fonts
 - [ ] Full-screen image viewer with lossless export
@@ -22,6 +21,15 @@ It cannot open books yet.
 - [ ] On-demand kanji hints, offline dictionary, vocabulary export, translation
 - [ ] Jellyfin client
 - [ ] Volume-key page turns, reading stats, backup and restore
+
+## Reading
+
+- **Add books**: "Import book" in the library takes one or more `.epub` files. Kanso keeps its own copy.
+  MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
+- **Turn pages**: tap the left or right side, swipe, or press the arrow keys.
+- **Controls**: tap the middle for the title, table of contents and a slider for the whole book.
+- **Remove a book**: open its menu with ⋮, a long press or a right click. The file you imported it from
+  is not touched.
 
 ## Requirements
 

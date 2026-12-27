@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { SafeAreaFrame } from './SafeAreaFrame';
 
-/** Full-page message for problems that keep the app from running. */
+/** Full-page message for problems that keep the app or a page from working. */
 export function MessageScreen(props: {
   title: string;
   children: ReactNode;

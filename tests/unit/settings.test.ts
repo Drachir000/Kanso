@@ -20,13 +20,13 @@ afterEach(() => db.close());
 
 describe('settings service', () => {
   it('returns defaults for an empty database', async () => {
-    expect(await loadSettings()).toEqual({ theme: 'paper' });
+    expect(await loadSettings()).toEqual({ theme: 'paper', libraryView: 'grid' });
   });
 
   it('stores and overwrites values', async () => {
     await saveSetting('theme', 'sepia');
     await saveSetting('theme', 'oled');
-    expect(await loadSettings()).toEqual({ theme: 'oled' });
+    expect(await loadSettings()).toEqual({ theme: 'oled', libraryView: 'grid' });
     expect(await db.query('SELECT key, value_json FROM app_settings')).toEqual([
       { key: 'theme', value_json: '"oled"' },
     ]);
@@ -34,17 +34,23 @@ describe('settings service', () => {
 
   it.each(['not json', '"neon"', '42', 'null'])('ignores the invalid value %j', async (json) => {
     await db.execute("INSERT INTO app_settings VALUES ('theme', ?, 1)", [json]);
-    expect(await loadSettings()).toEqual({ theme: 'paper' });
+    expect(await loadSettings()).toEqual({ theme: 'paper', libraryView: 'grid' });
+  });
+
+  it('keeps settings independent of each other', async () => {
+    await saveSetting('libraryView', 'list');
+    await db.execute("INSERT INTO app_settings VALUES ('theme', 'broken', 1)");
+    expect(await loadSettings()).toEqual({ theme: 'paper', libraryView: 'list' });
   });
 });
 
 describe('settings store', () => {
-  beforeEach(() => useSettingsStore.getState().hydrate({ theme: 'paper' }));
+  beforeEach(() => useSettingsStore.getState().hydrate({ theme: 'paper', libraryView: 'grid' }));
 
   it('saves a new theme', async () => {
     await useSettingsStore.getState().setTheme('dark');
     expect(useSettingsStore.getState()).toMatchObject({ theme: 'dark', saveFailed: false });
-    expect(await loadSettings()).toEqual({ theme: 'dark' });
+    expect(await loadSettings()).toEqual({ theme: 'dark', libraryView: 'grid' });
   });
 
   it('restores the previous theme and says so when saving fails', async () => {

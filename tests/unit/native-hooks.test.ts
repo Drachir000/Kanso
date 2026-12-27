@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidNativeHooks } from '@/adapters/native/android-native';
 import { WebNativeHooks } from '@/adapters/native/web-native';
 
-const { plugin, systemBars } = vi.hoisted(() => ({
+const { plugin, systemBars, app } = vi.hoisted(() => ({
   plugin: {
     getBrightness: vi.fn(),
     setBrightness: vi.fn(),
@@ -12,9 +12,16 @@ const { plugin, systemBars } = vi.hoisted(() => ({
     invokeProcessText: vi.fn(),
   },
   systemBars: { hide: vi.fn(), show: vi.fn() },
+  app: { addListener: vi.fn() },
 }));
 
 vi.mock('@capacitor/core', () => ({ registerPlugin: () => plugin, SystemBars: systemBars }));
+vi.mock('@capacitor/app', () => ({ App: app }));
+
+function setVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 describe('WebNativeHooks', () => {
   const hooks = new WebNativeHooks();
@@ -27,6 +34,22 @@ describe('WebNativeHooks', () => {
     await expect(hooks.setScreenBrightness()).resolves.toBeUndefined();
     const stop = await hooks.setVolumeKeyNavigation();
     expect(() => stop()).not.toThrow();
+  });
+
+  it('reports when the page is hidden or closed, until told to stop', async () => {
+    const listener = vi.fn();
+    const stop = await hooks.onAppHidden(listener);
+    setVisibility('hidden');
+    expect(listener).toHaveBeenCalledTimes(1);
+    setVisibility('visible');
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    stop();
+    setVisibility('hidden');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it('ignores immersive mode when the browser has no fullscreen support', async () => {
@@ -80,6 +103,26 @@ describe('AndroidNativeHooks', () => {
     await expect(
       hooks.exportImageLossless({ bytes: new Uint8Array(), filename: 'a', mimeType: 'b' }),
     ).rejects.toThrow();
+  });
+
+  it('also reports when Android moves the app to the background', async () => {
+    const remove = vi.fn();
+    app.addListener.mockResolvedValue({ remove });
+    const listener = vi.fn();
+    const stop = await hooks.onAppHidden(listener);
+
+    const [event, onChange] = app.addListener.mock.calls[0] as [
+      string,
+      (state: { isActive: boolean }) => void,
+    ];
+    expect(event).toBe('appStateChange');
+    onChange({ isActive: true });
+    expect(listener).not.toHaveBeenCalled();
+    onChange({ isActive: false });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    stop();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('hides and shows the system bars', async () => {

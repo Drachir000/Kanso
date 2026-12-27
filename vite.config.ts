@@ -16,7 +16,8 @@ export default defineConfig({
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true },
   // Pre-bundling would break sqlite-wasm's `new URL('sqlite3.wasm', import.meta.url)` lookup.
-  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
+  // foliate-js is loaded on demand. Finding it only then would reload the page in development.
+  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm', 'foliate-js'] },
   worker: { format: 'es' },
   build: { target: 'es2022' },
 });

@@ -1,6 +1,8 @@
+import { App } from '@capacitor/app';
 import { SystemBars } from '@capacitor/core';
 import { bytesToBase64 } from '@/adapters/base64';
 import { KansoNative, orFallback } from './kanso-native';
+import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
 
 const SYSTEM_BRIGHTNESS = -1;
@@ -47,5 +49,16 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
 
   async getLaunchIntentFile(): ReturnType<NativeHooksAdapter['getLaunchIntentFile']> {
     return (await orFallback(KansoNative.getInitialIntentFile(), { file: null })).file;
+  }
+
+  async onAppHidden(listener: () => void): Promise<() => void> {
+    const stopPageEvents = onPageHidden(listener);
+    const appState = await App.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive) listener();
+    });
+    return () => {
+      stopPageEvents();
+      void appState.remove();
+    };
   }
 }

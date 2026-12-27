@@ -20,9 +20,9 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], baseURL: DEV_URL },
     },
     {
-      // Worker and WASM bundling can break only in the production bundle.
+      // Workers, WASM and code loaded on demand can break only in the production bundle.
       name: 'built-bundle',
-      testMatch: ['boot.spec.ts', 'theme.spec.ts'],
+      testMatch: ['boot.spec.ts', 'theme.spec.ts', 'reader.spec.ts'],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },
   ],

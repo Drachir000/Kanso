@@ -5,11 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { DatabaseOpenError } from '@/adapters/database/types';
 import type * as AppStartup from '@/services/app-startup';
+import type * as LibraryService from '@/services/library-service';
 
 const startApp = vi.hoisted(() => vi.fn<typeof AppStartup.startApp>());
 vi.mock('@/services/app-startup', async (importOriginal) => ({
   ...(await importOriginal<typeof AppStartup>()),
   startApp,
+}));
+vi.mock('@/services/library-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof LibraryService>()),
+  listBooks: () => Promise.resolve([]),
 }));
 
 beforeEach(() => {
@@ -19,9 +24,13 @@ beforeEach(() => {
 
 describe('App', () => {
   it('shows the library and applies the saved theme', async () => {
-    startApp.mockResolvedValue({ settings: { theme: 'sepia' }, savesData: true });
+    startApp.mockResolvedValue({
+      settings: { theme: 'sepia', libraryView: 'grid' },
+      savesData: true,
+    });
     render(<App />);
     await screen.findByRole('heading', { name: 'Library' });
+    await screen.findByText('Your library is empty');
     expect(document.documentElement.dataset.theme).toBe('sepia');
 
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }));

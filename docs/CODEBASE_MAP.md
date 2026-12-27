@@ -10,7 +10,7 @@ main.tsx -> App.tsx (useStartup)
   -> services/app-startup.ts   startApp()
      -> adapters/index.ts      initAdapters(): picks Android or web, opens the DB, migrates it
      -> services/settings-service.ts   loadSettings()
-  -> store/settings-store.ts   hydrate(), then <html data-theme="...">
+  -> store/settings-store.ts, library-store.ts   hydrate(), then <html data-theme="...">
 ```
 
 `initAdapters()` runs once and is shared. After it resolves, services call `getAdapters()`.
@@ -18,23 +18,37 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 
 ## Source
 
-| Path                                   | Purpose                                                                      |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| `src/core/types.ts`                    | Domain models, one per database table, plus `AppSettings`                    |
-| `src/core/sql-statement.ts`            | Counts SQL statements; backs the one-statement rule                          |
-| `src/core/app-path.ts`                 | Validates paths inside the app's private storage                             |
-| `src/adapters/index.ts`                | Platform registry: `initAdapters()`, `getAdapters()`                         |
-| `src/adapters/database/`               | SQLite on both platforms. See [modules/database.md](modules/database.md)     |
-| `src/adapters/filesystem/`             | App files and file pickers                                                   |
-| `src/adapters/native/`                 | Android features and their browser fallbacks                                 |
-| `src/workers/sqlite.worker.ts`         | Owns the web database (OPFS works only in workers)                           |
-| `src/services/app-startup.ts`          | Startup sequence and failure reasons                                         |
-| `src/services/settings-service.ts`     | Reads and writes `app_settings`, validated with Zod                          |
-| `src/store/settings-store.ts`          | Current settings; saves optimistically, reverts on failure                   |
-| `src/store/ui-store.ts`                | Current page, backed by the browser history (`#/`, `#/settings`)             |
-| `src/pages/`, `src/components/common/` | Views and shared UI                                                          |
-| `src/styles/reader-themes.css`         | Colour tokens per `data-theme`                                               |
-| `src/styles/index.css`                 | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`) |
+| Path                               | Purpose                                                                      |
+| ---------------------------------- | ---------------------------------------------------------------------------- |
+| `src/core/types.ts`                | Domain models, one per database table, plus `AppSettings`                    |
+| `src/core/sql-statement.ts`        | Counts SQL statements; backs the one-statement rule                          |
+| `src/core/app-path.ts`             | Validates paths inside the app's private storage                             |
+| `src/core/tap-zones.ts`            | Turns a tap position into previous page, controls or next page               |
+| `src/core/book-format.ts`          | Ebook format from content first, file name second                            |
+| `src/core/book-text.ts`            | Sort titles, authors and languages from messy metadata                       |
+| `src/core/reading-progress.ts`     | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)          |
+| `src/adapters/index.ts`            | Platform registry: `initAdapters()`, `getAdapters()`                         |
+| `src/adapters/database/`           | SQLite on both platforms. See [modules/database.md](modules/database.md)     |
+| `src/adapters/filesystem/`         | App files and file pickers                                                   |
+| `src/adapters/native/`             | Android features and their browser fallbacks                                 |
+| `src/workers/sqlite.worker.ts`     | Owns the web database (OPFS works only in workers)                           |
+| `src/engines/epub/`                | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)        |
+| `src/services/app-startup.ts`      | Startup sequence and failure reasons                                         |
+| `src/services/settings-service.ts` | Reads and writes `app_settings`, validated with Zod                          |
+| `src/services/library-service.ts`  | Import, list, delete; book and cover files                                   |
+| `src/services/progress-service.ts` | Reading position; `ProgressSaver` saves it in time                           |
+| `src/services/system-service.ts`   | Android system bars while reading                                            |
+| `src/store/settings-store.ts`      | Current settings; saves optimistically, reverts on failure                   |
+| `src/store/library-store.ts`       | Books, import, grid or list                                                  |
+| `src/store/reader-store.ts`        | The open book: owns the engine and the saver, controls, position             |
+| `src/store/ui-store.ts`            | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; toast     |
+| `src/pages/`                       | `LibraryPage`, `ReaderPage`, `SettingsPage`                                  |
+| `src/components/`                  | `common/`, `library/`, `reader/`, `panels/` (drawers over the reader)        |
+| `src/styles/reader-themes.css`     | Colour tokens per `data-theme`                                               |
+| `src/styles/index.css`             | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`) |
+
+A book lives in `books/<id>.<ext>` and `covers/<id>.<ext>`. Import writes the files first and the row
+last, delete does the opposite, so a listed book always has its file.
 
 ## Android
 
@@ -73,15 +87,19 @@ knows no MIME type for most comic formats.
 | `tests/unit/`                          | Vitest, Node environment by default, network disabled              |
 | `tests/unit/schema-lock.test.ts`       | Fails if migration 1 and the DDL in `SPEC.md` differ               |
 | `tests/unit/eslint-boundaries.test.ts` | Proves the layer rules fire                                        |
-| `tests/helpers/`                       | Row builders and an on-disk database for WAL tests                 |
+| `tests/helpers/`                       | Row builders, on-disk database, in-memory adapters, DOM parsing    |
+| `tests/fixtures/`                      | Builds EPUB, ZIP and PNG files in memory; no real books            |
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
-Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot and theme on the
-production build, where worker and WASM bundling can break on its own).
+Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme and reader on
+the production build, where workers, WASM and code loaded on demand can break on their own).
 
 ## Invariants
 
 - Layers import downward only: UI and stores -> services and engines -> adapters and workers -> core.
 - `@capacitor/*`, `@capgo/*` and `@sqlite.org/*` are imported only in `src/adapters` and `src/workers`.
+- `foliate-js` is imported only in `src/engines/epub`. Comics never go through it.
+- A position with `reason: 'open'` is never saved, and nothing may resize the page while reading.
+- Object URLs are revoked by whoever created them.
 - One SQL statement per `execute()` or `query()` call. Never nest `transaction()` calls.
 - No internal terms (slice and phase names, spec references) in anything a user can see.

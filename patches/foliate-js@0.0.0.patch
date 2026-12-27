@@ -1,0 +1,111 @@
+diff --git a/fixed-layout.js b/fixed-layout.js
+index c582abad1496874a9265cad1ab69e12a475c684d..9dd8cf177daa970d164930377a6e871e801582a8 100644
+--- a/fixed-layout.js
++++ b/fixed-layout.js
+@@ -81,9 +81,8 @@ export class FixedLayout extends HTMLElement {
+             display: 'none',
+             overflow: 'hidden',
+         })
+-        // `allow-scripts` is needed for events because of WebKit bug
+-        // https://bugs.webkit.org/show_bug.cgi?id=218086
+-        iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
++        // Kanso: no `allow-scripts`, so scripts inside a book never run
++        iframe.setAttribute('sandbox', 'allow-same-origin')
+         iframe.setAttribute('scrolling', 'no')
+         iframe.setAttribute('part', 'filter')
+         this.#root.append(element)
+diff --git a/paginator.js b/paginator.js
+index 7980c20297049e38b5e5a1d44a9eee11b1fbd68e..e68186581516ea651c5094682a69c1b6851ae670 100644
+--- a/paginator.js
++++ b/paginator.js
+@@ -239,9 +239,8 @@ class View {
+             display: 'none',
+             width: '100%', height: '100%',
+         })
+-        // `allow-scripts` is needed for events because of WebKit bug
+-        // https://bugs.webkit.org/show_bug.cgi?id=218086
+-        this.#iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
++        // Kanso: no `allow-scripts`, so scripts inside a book never run
++        this.#iframe.setAttribute('sandbox', 'allow-same-origin')
+         this.#iframe.setAttribute('scrolling', 'no')
+     }
+     get element() {
+@@ -360,6 +359,7 @@ class View {
+         }
+     }
+     expand() {
++        if (!this.document) return
+         const { documentElement } = this.document
+         if (this.#column) {
+             const side = this.#vertical ? 'height' : 'width'
+@@ -1109,18 +1109,20 @@ export class Paginator extends HTMLElement {
+         } else $style.textContent = styles
+ 
+         // NOTE: needs `requestAnimationFrame` in Chromium
+-        requestAnimationFrame(() =>
+-            this.#background.style.background = getBackground(this.#view.document))
++        requestAnimationFrame(() => {
++            if (this.#view?.document)
++                this.#background.style.background = getBackground(this.#view.document)
++        })
+ 
+         // needed because the resize observer doesn't work in Firefox
+-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
++        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
+     }
+     focusView() {
+         this.#view.document.defaultView.focus()
+     }
+     destroy() {
+-        this.#observer.unobserve(this)
+-        this.#view.destroy()
++        this.#observer.disconnect()
++        this.#view?.destroy()
+         this.#view = null
+         this.sections[this.#index]?.unload?.()
+         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
+diff --git a/view.js b/view.js
+index 9bdaf022e29f8b491cddfa601a643a2b9df1e990..921bf3cfe926b75eba4ed5ad729d6a5d21fafc89 100644
+--- a/view.js
++++ b/view.js
+@@ -10,16 +10,6 @@ const isZip = async file => {
+     return arr[0] === 0x50 && arr[1] === 0x4b && arr[2] === 0x03 && arr[3] === 0x04
+ }
+ 
+-const isPDF = async file => {
+-    const arr = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+-    return arr[0] === 0x25
+-        && arr[1] === 0x50 && arr[2] === 0x44 && arr[3] === 0x46
+-        && arr[4] === 0x2d
+-}
+-
+-const isCBZ = ({ name, type }) =>
+-    type === 'application/vnd.comicbook+zip' || name.endsWith('.cbz')
+-
+ const isFB2 = ({ name, type }) =>
+     type === 'application/x-fictionbook+xml' || name.endsWith('.fb2')
+ 
+@@ -87,11 +77,7 @@ export const makeBook = async file => {
+     else if (!file.size) throw new NotFoundError('File not found')
+     else if (await isZip(file)) {
+         const loader = await makeZipLoader(file)
+-        if (isCBZ(file)) {
+-            const { makeComicBook } = await import('./comic-book.js')
+-            book = makeComicBook(loader, file)
+-        }
+-        else if (isFBZ(file)) {
++        if (isFBZ(file)) {
+             const { makeFB2 } = await import('./fb2.js')
+             const { entries } = loader
+             const entry = entries.find(entry => entry.filename.endsWith('.fb2'))
+@@ -103,10 +89,6 @@ export const makeBook = async file => {
+             book = await new EPUB(loader).init()
+         }
+     }
+-    else if (await isPDF(file)) {
+-        const { makePDF } = await import('./pdf.js')
+-        book = await makePDF(file)
+-    }
+     else {
+         const { isMOBI, MOBI } = await import('./mobi.js')
+         if (await isMOBI(file)) {

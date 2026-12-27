@@ -75,10 +75,11 @@ Kanso/
 ├── devlog/                          # Automated historical archive (ignored during normal coding)
 │   ├── templates/
 │   └── phase-1/
-│       └── slice-01/
+│       └── slice-01/                # One folder per slice
 │           ├── prompt.md
 │           ├── plan.md
 │           └── done.md
+├── patches/                         # pnpm patches for dependencies (foliate-js)
 ├── scripts/
 │   └── build-dict-db.ts             # Optional offline tool to compile JMdict/KANJIDIC2 SQLite
 ├── public/
@@ -98,6 +99,9 @@ Kanso/
 │   │   ├── series-parser.ts         # 3-tier series extraction & normalization heuristics
 │   │   ├── spoiler-guard.ts         # Spoiler-free First-Mention boundary filter & ranking
 │   │   ├── japanese-text.ts         # Katakana->Hiragana, kanji detection, sentence extraction
+│   │   ├── book-format.ts           # Ebook format detection, content before extension
+│   │   ├── book-text.ts             # Sort titles & metadata normalization
+│   │   ├── reading-progress.ts      # Percent, read status thresholds
 │   │   ├── tap-zones.ts             # Tap-zone grid & RTL/vertical-rl mirroring math
 │   │   ├── anki-export.ts           # Saved vocab -> Anki TSV & highlights -> Markdown
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
@@ -124,6 +128,8 @@ Kanso/
 │   ├── engines/                     # LAYER 3: Rendering Engines
 │   │   ├── epub/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
+│   │   │   ├── section-gestures.ts  # Tap detection inside chapter documents
+│   │   │   ├── book-metadata.ts     # Title, author, language & cover without rendering
 │   │   │   ├── style-injector.ts    # Theme, typography, font-face & ruby CSS injection
 │   │   │   ├── seamless-scroll.ts   # Chapter-stitching controller for continuous scroll
 │   │   │   ├── image-extractor.ts   # Raw unmodified illustration byte extraction
@@ -135,6 +141,7 @@ Kanso/
 │   ├── services/                    # LAYER 3: Application Services
 │   │   ├── app-startup.ts           # Opens adapters, runs migrations, loads settings
 │   │   ├── settings-service.ts      # Zod-validated app_settings access
+│   │   ├── system-service.ts        # System bars (immersive mode) while reading
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export

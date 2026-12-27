@@ -1,0 +1,136 @@
+import { getAdapters } from '@/adapters';
+import { clampFraction, clampPercent, readStatusFor } from '@/core/reading-progress';
+import type { Progress } from '@/core/types';
+
+export interface ProgressUpdate {
+  locationCfi: string;
+  chapterIndex: number;
+  /** Position within the chapter, 0..1. */
+  scrollFraction: number;
+  /** Position within the book, 0..100. */
+  percent: number;
+}
+
+interface ProgressRow {
+  book_id: string;
+  location_cfi: string | null;
+  chapter_index: number;
+  char_offset: number;
+  page_index: number;
+  scroll_fraction: number;
+  percent: number;
+  updated_at: number;
+}
+
+export async function getProgress(bookId: string): Promise<Progress | null> {
+  const [row] = await getAdapters().database.query<ProgressRow>(
+    'SELECT * FROM progress WHERE book_id = ?',
+    [bookId],
+  );
+  if (!row) return null;
+  return {
+    bookId: row.book_id,
+    locationCfi: row.location_cfi,
+    chapterIndex: row.chapter_index,
+    charOffset: row.char_offset,
+    pageIndex: row.page_index,
+    scrollFraction: row.scroll_fraction,
+    percent: row.percent,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** Puts the book at the top of "Continue Reading" without claiming any progress. */
+export async function markOpened(bookId: string): Promise<void> {
+  await getAdapters().database.execute('UPDATE books SET last_opened_at = ? WHERE id = ?', [
+    Date.now(),
+    bookId,
+  ]);
+}
+
+/**
+ * Stores the position, then the status shown in the library.
+ *
+ * Deliberately not a transaction. This often runs while the page is being closed, when only
+ * statements that were already sent still arrive. A BEGIN without its COMMIT would lose the
+ * position, whereas the first statement alone is enough to resume. That is also why both are
+ * sent at once instead of one after the other.
+ */
+export async function saveProgress(bookId: string, update: ProgressUpdate): Promise<void> {
+  const { database } = getAdapters();
+  const now = Date.now();
+  const percent = clampPercent(update.percent);
+  await Promise.all([
+    database.execute(
+      `INSERT INTO progress (book_id, location_cfi, chapter_index, scroll_fraction, percent, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (book_id) DO UPDATE SET
+         location_cfi = excluded.location_cfi,
+         chapter_index = excluded.chapter_index,
+         scroll_fraction = excluded.scroll_fraction,
+         percent = excluded.percent,
+         updated_at = excluded.updated_at`,
+      [
+        bookId,
+        update.locationCfi,
+        update.chapterIndex,
+        clampFraction(update.scrollFraction),
+        percent,
+        now,
+      ],
+    ),
+    database.execute('UPDATE books SET last_opened_at = ?, read_status = ? WHERE id = ?', [
+      now,
+      readStatusFor(percent),
+      bookId,
+    ]),
+  ]);
+}
+
+const SAVE_DELAY_MS = 400;
+
+/** Saves the position of one open book shortly after the last page turn, or at once on demand. */
+export class ProgressSaver {
+  private pending: ProgressUpdate | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Saves run one after another, so an older position never overwrites a newer one. */
+  private saving: Promise<void> = Promise.resolve();
+  private stopListening: Promise<() => void>;
+
+  constructor(
+    private readonly bookId: string,
+    private readonly onError: (error: unknown) => void,
+  ) {
+    this.stopListening = getAdapters().nativeHooks.onAppHidden(() => void this.flush());
+  }
+
+  schedule(update: ProgressUpdate): void {
+    this.pending = update;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), SAVE_DELAY_MS);
+  }
+
+  /** Saves a waiting position now. Resolves when every save has finished, and never rejects. */
+  flush(): Promise<void> {
+    clearTimeout(this.timer);
+    const update = this.pending;
+    this.pending = null;
+    if (update) {
+      this.saving = this.saving
+        .then(() => saveProgress(this.bookId, update))
+        .catch((error: unknown) => {
+          // Try again with the next flush, unless the reader has moved on since.
+          this.pending ??= update;
+          this.onError(error);
+        });
+    }
+    return this.saving;
+  }
+
+  /** Saves what is waiting and stops watching the app. */
+  async close(): Promise<void> {
+    const saved = this.flush();
+    (await this.stopListening)();
+    await saved;
+  }
+}

@@ -28,4 +28,11 @@ export const test = base.extend<{ problems: string[] }>({
   ],
 });
 
+/**
+ * Trace settings for tests that render a book. Traces normally inject a script into every frame
+ * to record the page, and the sandbox that keeps book scripts from running blocks that too,
+ * with a console error per chapter.
+ */
+export const BOOK_TRACE = { mode: 'retain-on-failure', snapshots: false } as const;
+
 export { expect };

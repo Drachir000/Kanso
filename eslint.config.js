@@ -21,6 +21,8 @@ const folderPatterns = (folders) =>
 
 const REACT = ['react', 'react/*', 'react-dom', 'react-dom/*', 'zustand', 'zustand/*'];
 const NATIVE_PLUGINS = ['@capacitor/*', '@capgo/*', '@sqlite.org/*'];
+/** Only `src/engines/epub` may use it, and hides its quirks from everything else. */
+const BOOK_RENDERER = ['foliate-js', 'foliate-js/*'];
 
 /**
  * @param {string} message
@@ -64,6 +66,7 @@ export default defineConfig(
         [
           ...REACT,
           ...NATIVE_PLUGINS,
+          ...BOOK_RENDERER,
           ...folderPatterns(['adapters', 'workers', 'engines', 'services', ...PRESENTATION]),
         ],
       ),
@@ -92,16 +95,26 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': forbid('Adapters and workers may only import src/core.', [
         ...REACT,
+        ...BOOK_RENDERER,
         ...folderPatterns(['engines', 'services', ...PRESENTATION]),
       ]),
     },
   },
   {
-    files: ['src/engines/**/*.{ts,tsx}', 'src/services/**/*.{ts,tsx}'],
+    files: ['src/engines/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': forbid(
-        'Engines and services reach the platform through src/adapters and never import UI.',
+        'Engines reach the platform through src/adapters and never import UI.',
         [...REACT, ...NATIVE_PLUGINS, ...folderPatterns(PRESENTATION)],
+      ),
+    },
+  },
+  {
+    files: ['src/services/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': forbid(
+        'Services reach the platform through src/adapters, books through src/engines, and never import UI.',
+        [...REACT, ...NATIVE_PLUGINS, ...BOOK_RENDERER, ...folderPatterns(PRESENTATION)],
       ),
     },
   },
@@ -115,6 +128,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': forbid('UI and stores talk to src/services or src/engines only.', [
         ...NATIVE_PLUGINS,
+        ...BOOK_RENDERER,
         ...folderPatterns(['adapters', 'workers']),
         // Relative form used by files directly inside src/.
         './adapters',

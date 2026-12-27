@@ -1,3 +1,4 @@
+import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
 
 const SYSTEM_BRIGHTNESS = -1;
@@ -52,5 +53,9 @@ export class WebNativeHooks implements NativeHooksAdapter {
 
   getLaunchIntentFile(): Promise<null> {
     return Promise.resolve(null);
+  }
+
+  onAppHidden(listener: () => void): Promise<() => void> {
+    return Promise.resolve(onPageHidden(listener));
   }
 }

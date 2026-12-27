@@ -1,6 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
 
-export function IconButton(props: { icon: LucideIcon; label: string; onClick: () => void }) {
+export function IconButton(props: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
   const Icon = props.icon;
   return (
     <button
@@ -8,7 +13,8 @@ export function IconButton(props: { icon: LucideIcon; label: string; onClick: ()
       aria-label={props.label}
       title={props.label}
       onClick={props.onClick}
-      className="grid size-12 cursor-pointer place-items-center rounded-full hover:bg-surface"
+      disabled={props.disabled}
+      className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-surface disabled:cursor-default disabled:opacity-50"
     >
       <Icon aria-hidden size={22} strokeWidth={1.75} />
     </button>

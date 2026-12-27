@@ -5,8 +5,8 @@ export function SafeAreaFrame({ header, children }: { header?: ReactNode; childr
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-ink">
       {header && (
-        <header className="sticky top-0 z-10 bg-bg pt-safe-2 px-safe-4">
-          <div className="mx-auto flex h-14 max-w-3xl items-center gap-1 [&>button:first-child]:-ml-3 [&>button:last-child]:-mr-3">
+        <header className="sticky top-0 z-10 bg-bg pt-safe-2">
+          <div className="mx-auto flex h-14 max-w-3xl px-safe-4 items-center gap-1 [&>button:first-child]:-ml-3 [&>button:last-child]:-mr-3">
             {header}
           </div>
         </header>

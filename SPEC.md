@@ -11,7 +11,7 @@
 | **State & Validation** | Zustand + Zod | Zustand `^5.0.0`, Zod `^3.24.0` | Zod validates all external JSON (Jellyfin, backups, settings) |
 | **Mobile Shell** | Capacitor 9 | `@capacitor/core`, `@capacitor/cli`, `@capacitor/android` `^9.2.0` | `compileSdk 37` (Android 17), `minSdk 26`, `targetSdk 37`, native `SystemBars` |
 | **Native Android Build** | Java JDK + Gradle | OpenJDK 21 | Android SDK Build-Tools 37.x, Platform 37 |
-| **EPUB3 Engine** | `foliate-js` | Pinned git/npm module (MIT) | Handles EPUB2/3, MOBI, AZW3, FB2, CFI, `<ruby>`, `vertical-rl`, SVG overlays |
+| **EPUB3 Engine** | `foliate-js` | Upstream git commit `78914ae` (MIT) + `patches/` | Handles EPUB2/3, MOBI, AZW3, FB2, CFI, `<ruby>`, `vertical-rl`, SVG overlays. The npm package of that name is not from the author (`docs/DECISIONS.md` 008) |
 | **Comic Archives** | `fflate` + `libarchive.js` | `fflate@^0.8.2`, `libarchive.js@^2.0.2` | `fflate` for ZIP; `libarchive.js` WASM Worker for RAR4/RAR5/7z |
 | **SQLite (Android)** | `@capgo/capacitor-fast-sql` + `net.zetetic:sqlcipher-android` | `^9.0.0`, `4.20.0` | Via localhost HTTP. SQLCipher is required because Android's own SQLite has no FTS5 (`docs/DECISIONS.md` 001) |
 | **SQLite (Web)** | `@sqlite.org/sqlite-wasm` | `3.55.0-build1` | Official SQLite WASM in `sqlite.worker.ts`, OPFS SAH pool, no COOP/COEP headers needed |
@@ -312,6 +312,7 @@ export interface NativeHooksAdapter {
   setScreenBrightness(value: number): Promise<void>;
   invokeNativeTranslate(text: string): Promise<boolean>; // false if unavailable -> fallback to in-app sheet
   getLaunchIntentFile(): Promise<{ path: string; name: string; storageKind: 'external' | 'saf_uri' } | null>;
+  onAppHidden(listener: () => void): Promise<() => void>; // last chance to save: visibilitychange/pagehide + Android appStateChange
 }
 ```
 

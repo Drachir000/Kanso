@@ -161,9 +161,13 @@ export interface WatchedFolder {
 export const THEME_IDS = ['paper', 'sepia', 'dark', 'oled'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
+export const LIBRARY_VIEWS = ['grid', 'list'] as const;
+export type LibraryView = (typeof LIBRARY_VIEWS)[number];
+
 /** Settings stored as one JSON value per key in `app_settings`. */
 export interface AppSettings {
   theme: ThemeId;
+  libraryView: LibraryView;
 }
 
-export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = { theme: 'paper' };
+export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = { theme: 'paper', libraryView: 'grid' };

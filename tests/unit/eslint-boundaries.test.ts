@@ -39,6 +39,10 @@ describe('layer boundaries', () => {
     ['src/pages/x.tsx', "import '@capacitor/core';"],
     ['src/pages/x.tsx', "import '@capgo/capacitor-fast-sql';"],
     ['src/components/common/x.tsx', "import '../../adapters/index';"],
+    ['src/core/x.ts', "import 'foliate-js/view.js';"],
+    ['src/adapters/x.ts', "import 'foliate-js/view.js';"],
+    ['src/services/x.ts', "import 'foliate-js/view.js';"],
+    ['src/components/reader/x.tsx', "import 'foliate-js/view.js';"],
     ['src/App.tsx', "import './adapters';"],
     ['src/App.tsx', "import './adapters/index';"],
   ])('%s may not contain %s', async (filePath, code) => {
@@ -55,6 +59,7 @@ describe('layer boundaries', () => {
   it.each([
     ['src/adapters/x.ts', "import '@capacitor/core'; import '@/core/types';"],
     ['src/services/x.ts', "import '@/adapters'; import '@/core/types';"],
+    ['src/engines/epub/x.ts', "import 'foliate-js/view.js'; import '@/core/types';"],
     ['src/pages/x.tsx', "import 'react'; import '@/services/app-startup'; import '@/core/types';"],
   ])('%s may contain %s', async (filePath, code) => {
     expect(await violations(filePath, code)).toEqual([]);

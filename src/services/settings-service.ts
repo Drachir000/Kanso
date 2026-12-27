@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { getAdapters } from '@/adapters';
-import { DEFAULT_APP_SETTINGS, THEME_IDS, type AppSettings } from '@/core/types';
+import { DEFAULT_APP_SETTINGS, LIBRARY_VIEWS, THEME_IDS, type AppSettings } from '@/core/types';
 
 /** One schema per setting. The key is also the `app_settings.key` value in the database. */
-const SETTING_SCHEMAS = {
+const SETTING_SCHEMAS: { [K in keyof AppSettings]: z.ZodType<AppSettings[K]> } = {
   theme: z.enum(THEME_IDS),
-} satisfies { [K in keyof AppSettings]: z.ZodType<AppSettings[K]> };
+  libraryView: z.enum(LIBRARY_VIEWS),
+};
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
 export async function loadSettings(): Promise<AppSettings> {
@@ -13,7 +14,10 @@ export async function loadSettings(): Promise<AppSettings> {
     'SELECT key, value_json FROM app_settings',
   );
   const stored = new Map(rows.map((row) => [row.key, row.value_json]));
-  return { theme: readSetting(stored, 'theme') };
+  return {
+    theme: readSetting(stored, 'theme'),
+    libraryView: readSetting(stored, 'libraryView'),
+  };
 }
 
 export async function saveSetting<K extends keyof AppSettings>(

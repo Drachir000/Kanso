@@ -59,14 +59,62 @@ nor Android 17's local network permission.
 ## 006: Services between UI and adapters
 
 Layers may not be skipped, so the UI cannot call adapters. `app-startup.ts` and `settings-service.ts`
-exist for that reason and own everything the UI needs from the database so far.
+were the first ones. Every feature that touches the database, files or Android gets its own.
 
 ## 007: `@capacitor/app` for the Back gesture
 
 Without it, Back closes the app even from Settings. With it but without a listener, Back does nothing
 on the first page. `android-back-button.ts` handles both cases.
 
+## 008: foliate-js from a pinned commit, with a patch
+
+The npm package `foliate-js` was published by an account unrelated to the author, from a commit that
+is not in the author's repository. Kanso uses the author's repository at a fixed commit instead.
+`patches/foliate-js@0.0.0.patch`, applied by pnpm, changes three things:
+
+- **No PDF and no comics.** The bundled `pdf.js` breaks `vite build`, and comics must not go through
+  this engine anyway.
+- **No scripts in books.** See decision 009.
+- **Clean teardown.** Closing a book while a chapter loads caused uncaught errors.
+
+To update: change the commit in `package.json`, run `pnpm patch foliate-js`, apply the same changes,
+then `pnpm patch-commit`. `epub-engine.spec.ts` covers all three.
+
+## 009: Scripts inside books never run
+
+foliate-js shows chapters in a same-origin iframe that allows scripts. A script in a test book really
+ran. On Android it could also reach Capacitor's native bridge, and with it the library and files. The
+patch removes `allow-scripts` from the sandbox. Books with interactive content lose it.
+
+foliate-js allows scripts because of a [WebKit bug](https://bugs.webkit.org/show_bug.cgi?id=218086)
+that otherwise swallows events. Chromium, Android's WebView and Firefox are not affected. Safari would
+be, so taps on pages would probably not work there.
+
+Links open only if they start with `http`, `https` or `mailto`.
+
+## 010: Saving the position without a transaction
+
+`saveProgress()` sends two single statements, `progress` first, without waiting in between. It often
+runs while the page is closing. Then only statements that were already sent still arrive, and a
+`BEGIN` without its `COMMIT` would lose the position. The first statement alone is enough to resume.
+If the second is lost, the library shows an outdated status until the next page turn.
+
+Measured in Chromium: 16 of 16 positions survived leaving the page right after a page turn.
+
+## 011: Immersive mode only on Android
+
+In a browser, `setImmersiveMode()` means fullscreen, which would switch the whole window back and
+forth whenever the controls appear. `system-service.ts` calls it on Android only.
+
+## 012: Panels are part of the browser history
+
+Opening the table of contents or a dialog adds a history entry (`ui-store.ts`, `panel`). That way
+Back closes the panel first, on Android and in the browser, without any special handling.
+
 ## Open points for later work
+
+- **Remote images in books** are loaded when a page shows them, which tells their server that the
+  book is being read. Blocking them needs a content security policy for the chapter documents.
 
 - **Search**: see "known traps" in [modules/database.md](modules/database.md).
 - **Jellyfin on the local network**: apps targeting Android 17 must declare and request

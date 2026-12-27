@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type ThemeId } from '@/core/types';
 import { saveSetting } from '@/services/settings-service';
 
-interface SettingsState extends AppSettings {
+interface SettingsState {
+  theme: ThemeId;
   /** True after the last change could not be stored. */
   saveFailed: boolean;
   hydrate: (settings: AppSettings) => void;
@@ -10,10 +11,10 @@ interface SettingsState extends AppSettings {
 }
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
-  ...DEFAULT_APP_SETTINGS,
+  theme: DEFAULT_APP_SETTINGS.theme,
   saveFailed: false,
 
-  hydrate: (settings) => set({ ...settings, saveFailed: false }),
+  hydrate: ({ theme }) => set({ theme, saveFailed: false }),
 
   setTheme: async (theme) => {
     const previous = get().theme;

@@ -23,4 +23,9 @@ export interface NativeHooksAdapter {
     name: string;
     storageKind: 'external' | 'saf_uri';
   } | null>;
+  /**
+   * Reports that the app leaves the screen and may be closed without further notice. May report
+   * the same moment more than once. Resolves to a function that stops listening.
+   */
+  onAppHidden(listener: () => void): Promise<() => void>;
 }
