@@ -1,0 +1,38 @@
+Okay, we’re planning another Project for the Holiday Claude Code 2x Usage Event. This time I want to vibecode an Ebook Reader. This project is different from everything I’ve done before, since it’s the first time I specifically want it to be a phone app. Once again, yes, I do know there already are Apps that can do this out there, but I want one specifically tailored to my specifications and with no ads, subscriptions, or the like. Since this is a slightly larger project, in an area where I have little experience and knowledge, I expect you to make some decisions based on my priorities and what you expect will suit my needs best.
+
+First, my platform requirements:
+
+* It NEEDS to run on Android. I don’t mind if it’s compatible with multiple versions, but I actually only care about myself right now, so it should definitely run on my Google Pixel 10 Pro (It’s currently running Android 17, I believe)  
+* I don’t care if it’s compatible with iPhones. I don’t have one, and if it’s more work to do, or limiting in any way, just don’t. If it doesn’t limit us and is practically no extra work, why not just enable it too? Just don’t expect me to test it, because I don’t know how.  
+* Now, it should definitely run on Android, but IF it can also run as either a web app or even a local program on either CachyOS or Windows (again, without limiting or significantly increasing the workload), then that would be nice too.
+
+In terms of the technical stack, I’ll leave this to you completely, since I have no experience whatsoever here. Decide which works best for realizing my goals and which works well with Vibecoding.
+
+As for features I definitely want:
+
+* It should obviously be able to open local EPUB files and then offer a nice and easy-to-use reader.  
+* It should also be able to read comics/mangas (CBZ and CBR at the very least).  
+  By the way: I have one manga that was edited (colored) by the community, and somehow Jellyfin seems to have an issue displaying it. It always only shows blank pages, yet I know the file isn’t corrupted, since Calibre can show it just fine… I don’t want you to fix this issue with Jellyfin, but if there are potential issues, please plan the app in a way that it still works.  
+* It should also support multiple reading directions:  
+  * Obviously, the classic left-to-right.  
+  * Then I have my Amazon Kindle app configured so I can just continuously scroll down with no concept of pages at all. If possible, please add that too  
+  * Depending on how much context you have on me outside of this project, you probably know that I’m currently learning Japanese, so I can eventually read light novels and manga in Japanese. It should thus support both right-to-left and left-to- right for comics (Some online readers also seem to have up-to-down, but with pages instead of the continuous scrolling actual books I just described), plus it should support the Japanese top-right-then-down, and then to the left system, where lines become columns.  
+* While we’re at it, it should also support those small hiragana above or next to kanji (especially with names, but I don’t think exclusively with names). I haven’t actually read a Japanese EPUB yet, but I do have a physical copy of the first volume of That Time I Got Reincarnated As A Slime in Japanese as a souvenir from my Nagasaki trip. And in it, I noticed that they exist in (at least some) light novels.  
+* Depending on whether it’s possible or how realistic it is, maybe also add optional “hint” or helper hiragana besides kanji, when I click on them, as a feature to help me learn new Kanji (only if realistically doable, and they should only show up after some sort of direct action, not by default, I don’t want to get used and thus rely on them forever.)  
+* Another feature I want is that when I mark a word or small passage, it should offer options like translate and/or dictionary. I’ve found that incredibly useful with the Amazon Kindle App.  
+* Now back to more general features: I want to be able to customize the way the reader looks. Colors, fonts, text size, line spacing, borders, text wrapping, etc. Everything I could need.  
+* It should also have some absolute essentials like:  
+  * Saving my last position in a book and automatically returning there  
+  * Bookmarks (perhaps even, optionally, labeling them)  
+  * Marking text  
+  * Searching (Perhaps also searching for a definition of a Name, word, or Phrase within the same book or earlier in the book series. E.g., if I highlight a name, it finds where the character was first introduced, or when I highlight a fictional term from that series, it finds where it was first explained, etc.)  \[I definitely want normal search capabilities; the extra one I described to you would be really nice to have, although I leave it to you to decide how feasible, realistic, etc. it is\]  
+* Now to features outside the actual reader itself (but still part of the App):  
+  It should have a small library, where it keeps all ebooks I opened with it, where I can explore and resume them. Maybe also add folders to structure and sort them, and if possible add a feature to automatically find, group, and sort the same series of books.  
+* It should be able to explore the local file structure of the device it’s running on and open new ebooks that way.  
+* And now to one of my biggest motivations behind this project:  
+  It should be able to work with Jellyfin. (Because I don’t really like the Jellyfin App’s reader. It’s so clunky and uncomfortable to use. I really feel how I enjoy reading with it less). I don’t know what exactly is possible here. Maybe somehow interact with a Jellyfin server (although that could get complicated pretty quickly…), maybe Jellyfin supports external Apps as readers for Ebooks, just like it supports external video players? If so, that would be perfect (as long as it still maintains all its other features, like, e.g saving progress, because Jellyfin doesn’t seem to do that…). If nothing here is realistic or feasible, I suppose I will just have to download the files and then open them that way.  
+* Finally, some features I want regarding images:  
+  * Images should be displayed as normal in the book reader, with no clutter like buttons or info, etc., destroying the immersion. I, however, also want to be able to zoom in on them; then they should enter the full-screen mode, where I can further zoom in to the details, or zoom out to view them in full-screen mode. Here I want to be able to both view the image with no clutter whatsoever, and when I click the screen once, perhaps have some options like, e.g. closing full screen, or exporting the image in lossless quality.  
+* If you have other good ideas, or can think of something I might have missed, please add it to the plan as well.
+
+Right now, I want you to thoroughly research and think about everything, including what programs, libraries, tools, programming languages, etc., to use. What features are feasible, and how to best implement them. Everything else involved with the App, everything else needed, other features that might be useful, features I missed or didn’t think about, how to make the app as easy, simple, smooth, and comfortable to use as possible, etc. Then I want you to completely and comprehensively plan out the entire project. Don’t create specific files yet, but plan out the entire stack, specifications, features, structure, etc. and explain it structured in detail. I will prompt you again after that, either to correct something or to tell you how and what exactly to create in terms of files and/or prompts to actually start the project.
