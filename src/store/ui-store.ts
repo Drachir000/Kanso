@@ -9,7 +9,30 @@ import {
   type ReturnStack,
 } from '@/core/navigation-history';
 
-export type Route = { page: 'library' } | { page: 'settings' } | { page: 'reader'; bookId: string };
+/** A folder on the way to the one that is open. */
+export interface Crumb {
+  label: string;
+  path: string;
+}
+
+export type Route =
+  /** All books. */
+  | { page: 'library' }
+  /** All series, or one of them. */
+  | { page: 'series'; seriesId?: string }
+  | { page: 'shelves'; shelfId?: string }
+  /** The start of the explorer, or a folder with everything above it. */
+  | { page: 'explorer'; trail: readonly Crumb[] }
+  | { page: 'settings' }
+  | { page: 'reader'; bookId: string };
+
+/** What the main navigation leads to. */
+export type Section = 'library' | 'explorer' | 'settings';
+
+export function sectionOf(route: Route): Section | null {
+  if (route.page === 'reader') return null;
+  return route.page === 'explorer' || route.page === 'settings' ? route.page : 'library';
+}
 
 /** Something that covers the page. Back closes it before it leaves the page. */
 export type Panel =
@@ -21,6 +44,13 @@ export type Panel =
   | { kind: 'glossary' }
   | { kind: 'reader-settings' }
   | { kind: 'book-actions'; bookId: string }
+  | {
+      kind: 'rename-series' | 'merge-series' | 'delete-series' | 'add-to-series';
+      seriesId: string;
+    }
+  | { kind: 'new-shelf' }
+  | { kind: 'rename-shelf' | 'delete-shelf' | 'add-to-shelf'; shelfId: string }
+  | { kind: 'forget-folder'; folder: Crumb }
   | { kind: 'lightbox' }
   | FloatingPanel;
 
@@ -44,6 +74,23 @@ const FLOATING: readonly Panel['kind'][] = ['selection', 'highlight', 'bookmark'
 export const isFloating = (panel: Panel | null): panel is FloatingPanel =>
   panel !== null && FLOATING.includes(panel.kind);
 
+const DIALOGS: readonly Panel['kind'][] = [
+  'book-actions',
+  'rename-series',
+  'merge-series',
+  'delete-series',
+  'add-to-series',
+  'new-shelf',
+  'rename-shelf',
+  'delete-shelf',
+  'add-to-shelf',
+  'forget-folder',
+];
+
+/** Whether it is a question or a small form in the middle of the screen. */
+export const isDialog = (panel: Panel | null): boolean =>
+  panel !== null && DIALOGS.includes(panel.kind);
+
 export interface ToastAction {
   label: string;
   run: () => void;
@@ -55,27 +102,54 @@ export interface Toast {
   action?: ToastAction;
 }
 
-const READER_PREFIX = '#/read/';
-
 /** Kept in the browser history, next to the address of the page. */
 interface HistoryState {
-  openedInApp?: true;
+  /** How many steps back it is to the first page. */
+  depth?: number;
   panel?: Panel;
+  /** Too long for an address, and nobody else has the same folders. */
+  trail?: readonly Crumb[];
 }
 
+const ADDRESSES = {
+  library: '#/',
+  series: '#/series',
+  shelves: '#/shelves',
+  explorer: '#/explorer',
+  settings: '#/settings',
+  reader: '#/read',
+} as const satisfies Record<Route['page'], string>;
+
 function toHash(route: Route): string {
-  if (route.page === 'reader') return READER_PREFIX + encodeURIComponent(route.bookId);
-  return route.page === 'settings' ? '#/settings' : '#/';
+  const base = ADDRESSES[route.page];
+  const id =
+    route.page === 'reader'
+      ? route.bookId
+      : route.page === 'series'
+        ? route.seriesId
+        : route.page === 'shelves'
+          ? route.shelfId
+          : undefined;
+  return id === undefined ? base : `${base}/${encodeURIComponent(id)}`;
 }
 
 function readRoute(): Route {
-  const { hash } = window.location;
-  if (hash === '#/settings') return { page: 'settings' };
-  // Book ids contain nothing that needs decoding, so a broken address is just an unknown book.
-  if (hash.startsWith(READER_PREFIX)) {
-    return { page: 'reader', bookId: hash.slice(READER_PREFIX.length) };
+  // Ids contain nothing that needs decoding, so a broken address is just something unknown.
+  const [, page, id] = window.location.hash.split('/');
+  switch (page) {
+    case 'read':
+      return { page: 'reader', bookId: id ?? '' };
+    case 'series':
+      return id ? { page: 'series', seriesId: id } : { page: 'series' };
+    case 'shelves':
+      return id ? { page: 'shelves', shelfId: id } : { page: 'shelves' };
+    case 'explorer':
+      return { page: 'explorer', trail: readHistoryState().trail ?? [] };
+    case 'settings':
+      return { page: 'settings' };
+    default:
+      return { page: 'library' };
   }
-  return { page: 'library' };
 }
 
 const readHistoryState = (): HistoryState => (window.history.state ?? {}) as HistoryState;
@@ -91,8 +165,18 @@ interface UiState {
   /** Where a book has to be opened, if a jump leads to another one. */
   arrival: { bookId: string; target: JumpTarget } | null;
   openPage: (route: Route) => void;
-  /** Shows a place in another book instead of this one. Back still leads to where it did before. */
-  openBookAt: (bookId: string, target: JumpTarget) => void;
+  /**
+   * Shows a part of the main navigation, or another list in the library. However often somebody
+   * changes between them, Back leads to the library, and from there out of the app.
+   */
+  openSection: (route: Exclude<Route, { page: 'reader' }>) => void;
+  /** Goes up to a folder above the open one. 0 is the start of the explorer. */
+  openCrumb: (length: number) => void;
+  /**
+   * Shows a place in a book, or with null where the reader was. If a book is open, it takes the
+   * place of that one, so Back still leads to where it did before.
+   */
+  openBookAt: (bookId: string, target: JumpTarget | null) => void;
   /** The book is open, so opening it again must not lead to the same place. */
   finishArrival: (bookId: string) => void;
   /** Returns to where the user came from, or to the library after a direct visit. */
@@ -129,121 +213,191 @@ function readLocation(lightbox: ImageFile | null) {
 const AT_REST = { returnStack: [], arrival: null } as const;
 
 /**
- * What has to wait until a panel has left the history, which takes the browser a moment. Null while
- * none is being closed. A new entry before that would be the one that gets removed.
+ * What has to wait until the browser has gone back, which takes it a moment. Null while it does not.
+ * A new entry before that would be the one that gets removed.
  */
 let afterClosing: (() => void)[] | null = null;
+/** Comes first, and cannot be cancelled by closing a panel. */
+let onArrival: (() => void) | null = null;
 
 function whenClosed(step: () => void): void {
   if (afterClosing) afterClosing.push(step);
   else step();
 }
 
+function travelBack(steps: number, arrive: () => void): void {
+  if (steps <= 0) {
+    arrive();
+    return;
+  }
+  afterClosing = [];
+  onArrival = arrive;
+  window.history.go(-steps);
+}
+
+const depthOf = ({ depth = 0 }: HistoryState) => depth;
+
+const stateFor = (route: Route, depth: number): HistoryState => ({
+  ...(depth > 0 && { depth }),
+  ...(route.page === 'explorer' && { trail: route.trail }),
+});
+
+/** Where Back leads if nobody came from there. */
+function parentOf(route: Route): Route {
+  if (route.page === 'series' && route.seriesId) return { page: 'series' };
+  if (route.page === 'shelves' && route.shelfId) return { page: 'shelves' };
+  return { page: 'library' };
+}
+
 /** Pages live in the browser history, so browser and Android Back work as expected. */
-export const useUiStore = create<UiState>()((set, get) => ({
-  ...readLocation(null),
-  toast: null,
-  returnStack: [],
-  arrival: null,
-
-  openPage: (route) => {
-    const state: HistoryState = { openedInApp: true };
-    window.history.pushState(state, '', toHash(route));
-    // Feedback about the previous page would only cover the new one.
+export const useUiStore = create<UiState>()((set, get) => {
+  // Feedback about the previous page would only cover the new one.
+  const show = (route: Route) => {
     set({ route, panel: null, lightbox: null, toast: null, ...AT_REST });
-  },
+    // Going back is different: there, the browser returns to where the page was.
+    document.documentElement.scrollTop = 0;
+  };
+  const push = (route: Route) => {
+    const state = stateFor(route, depthOf(readHistoryState()) + 1);
+    window.history.pushState(state, '', toHash(route));
+    show(route);
+  };
+  const replace = (route: Route) => {
+    const state = stateFor(route, depthOf(readHistoryState()));
+    window.history.replaceState(state, '', toHash(route));
+    show(route);
+  };
 
-  openBookAt: (bookId, target) => {
-    get().closePanel();
-    whenClosed(() => {
-      const { openedInApp } = readHistoryState();
-      const route: Route = { page: 'reader', bookId };
-      const state: HistoryState = openedInApp ? { openedInApp } : {};
-      window.history.replaceState(state, '', toHash(route));
-      set({ route, panel: null, lightbox: null, toast: null, arrival: { bookId, target } });
-    });
-  },
+  return {
+    ...readLocation(null),
+    toast: null,
+    returnStack: [],
+    arrival: null,
 
-  finishArrival: (bookId) => {
-    if (get().arrival?.bookId === bookId) set({ arrival: null });
-  },
+    openPage: push,
 
-  goBack: () => {
-    // With a floating panel open, the entry before this one is still the same page.
-    if (get().panel) {
+    openSection: (route) => {
       get().closePanel();
-      whenClosed(() => get().goBack());
-      return;
-    }
-    if (readHistoryState().openedInApp) {
-      window.history.back();
-      return;
-    }
-    const route: Route = { page: 'library' };
-    window.history.replaceState(null, '', toHash(route));
-    set({ route, panel: null, lightbox: null, ...AT_REST });
-  },
+      whenClosed(() => {
+        const section = sectionOf(route);
+        const isInside = section === sectionOf(get().route);
+        const depth = depthOf(readHistoryState());
+        if (section === 'library') {
+          travelBack(depth, () => {
+            // From another section, this leads to the list that was open last.
+            if (isInside || sectionOf(get().route) !== 'library') replace(route);
+          });
+          return;
+        }
+        travelBack(depth - 1, () => {
+          if (depthOf(readHistoryState()) > 0) {
+            replace(route);
+            return;
+          }
+          if (sectionOf(get().route) !== 'library') replace({ page: 'library' });
+          push(route);
+        });
+      });
+    },
 
-  openPanel: (panel) =>
-    whenClosed(() => {
-      const { panel: current } = get();
-      if (isFloating(current)) get().replacePanel(panel);
-      if (current) return;
+    openCrumb: (length) => {
+      const { route } = get();
+      if (route.page !== 'explorer' || length >= route.trail.length) return;
+      const trail = route.trail.slice(0, length);
+      const steps = Math.min(route.trail.length - length, depthOf(readHistoryState()));
+      travelBack(steps, () => {
+        const { route: arrived } = get();
+        if (arrived.page !== 'explorer' || arrived.trail.length !== length) {
+          replace({ page: 'explorer', trail });
+        }
+      });
+    },
+
+    openBookAt: (bookId, target) => {
+      get().closePanel();
+      whenClosed(() => {
+        const { route, returnStack } = get();
+        if (route.page !== 'reader') push({ page: 'reader', bookId });
+        else if (route.bookId !== bookId || target !== null) replace({ page: 'reader', bookId });
+        // Unlike a book that is opened anew, a jump needs its way back.
+        if (target !== null) set({ returnStack, arrival: { bookId, target } });
+      });
+    },
+
+    finishArrival: (bookId) => {
+      if (get().arrival?.bookId === bookId) set({ arrival: null });
+    },
+
+    goBack: () => {
+      // With a panel open, the entry before this one is still the same page.
+      if (get().panel) get().closePanel();
+      whenClosed(() => {
+        if (depthOf(readHistoryState()) > 0) window.history.back();
+        else replace(parentOf(get().route));
+      });
+    },
+
+    openPanel: (panel) =>
+      whenClosed(() => {
+        const { panel: current } = get();
+        if (isFloating(current)) get().replacePanel(panel);
+        if (current) return;
+        const state: HistoryState = { ...readHistoryState(), panel };
+        window.history.pushState(state, '');
+        set({ panel });
+      }),
+
+    replacePanel: (panel) => {
+      if (!get().panel) {
+        get().openPanel(panel);
+        return;
+      }
       const state: HistoryState = { ...readHistoryState(), panel };
-      window.history.pushState(state, '');
+      window.history.replaceState(state, '');
       set({ panel });
-    }),
+    },
 
-  replacePanel: (panel) => {
-    if (!get().panel) {
-      get().openPanel(panel);
-      return;
-    }
-    const state: HistoryState = { ...readHistoryState(), panel };
-    window.history.replaceState(state, '');
-    set({ panel });
-  },
+    closePanel: () => {
+      if (!get().panel) {
+        // It may only be waiting to be opened.
+        if (afterClosing) afterClosing = [];
+        return;
+      }
+      set({ panel: null, lightbox: null });
+      afterClosing = [];
+      window.history.back();
+    },
 
-  closePanel: () => {
-    if (!get().panel) {
-      // It may only be waiting to be opened.
-      if (afterClosing) afterClosing = [];
-      return;
-    }
-    set({ panel: null, lightbox: null });
-    afterClosing = [];
-    window.history.back();
-  },
+    openLightbox: (image) =>
+      whenClosed(() => {
+        const { panel } = get();
+        if (panel && !isFloating(panel)) return;
+        // Nothing may cover the image, not even feedback about something else.
+        set({ lightbox: image, toast: null });
+        get().openPanel({ kind: 'lightbox' });
+      }),
 
-  openLightbox: (image) =>
-    whenClosed(() => {
-      const { panel } = get();
-      if (panel && !isFloating(panel)) return;
-      // Nothing may cover the image, not even feedback about something else.
-      set({ lightbox: image, toast: null });
-      get().openPanel({ kind: 'lightbox' });
-    }),
+    showToast: (message, action) =>
+      set((state) => ({
+        toast: { id: (state.toast?.id ?? 0) + 1, message, ...(action && { action }) },
+      })),
 
-  showToast: (message, action) =>
-    set((state) => ({
-      toast: { id: (state.toast?.id ?? 0) + 1, message, ...(action && { action }) },
-    })),
+    dismissToast: () => set({ toast: null }),
 
-  dismissToast: () => set({ toast: null }),
+    pushReturnSpot: (spot) =>
+      set(({ returnStack }) => ({ returnStack: pushReturnSpot(returnStack, spot) })),
 
-  pushReturnSpot: (spot) =>
-    set(({ returnStack }) => ({ returnStack: pushReturnSpot(returnStack, spot) })),
+    popReturnSpot: () => {
+      const { spot, stack } = popReturnSpot(get().returnStack);
+      set({ returnStack: stack });
+      return spot;
+    },
 
-  popReturnSpot: () => {
-    const { spot, stack } = popReturnSpot(get().returnStack);
-    set({ returnStack: stack });
-    return spot;
-  },
-
-  clearReturnSpots: () => {
-    if (get().returnStack.length > 0) set({ returnStack: [] });
-  },
-}));
+    clearReturnSpots: () => {
+      if (get().returnStack.length > 0) set({ returnStack: [] });
+    },
+  };
+});
 
 /** Closes what floats over the page. Returns the kind of panel that it was, or null. */
 export function closeFloatingPanel(): FloatingPanel['kind'] | null {
@@ -265,6 +419,9 @@ window.addEventListener('popstate', () => {
     return { ...location, ...(toHash(location.route) !== toHash(before) && AT_REST) };
   });
   const waiting = afterClosing ?? [];
+  const arrive = onArrival;
   afterClosing = null;
+  onArrival = null;
+  arrive?.();
   for (const step of waiting) step();
 });

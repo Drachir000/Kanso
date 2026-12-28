@@ -8,6 +8,7 @@
 | `kanso-native.ts`   | Types of the plugin; `orFallback()` for methods that are missing |
 | `android-native.ts` | The adapter on Android                                           |
 | `web-native.ts`     | The same in a browser                                            |
+| `DeviceFiles.kt`    | Files of the device, by real path or `content://` address        |
 
 ## Rules
 
@@ -59,13 +60,63 @@ into a note needs it. After an update of Capacitor, compare the layout file with
 
 For images, `web-native.ts` downloads a `Blob` with the same bytes, and frees its URL after 10 s.
 
+## Files of the device
+
+`storage_kind` says who owns a file:
+
+| Kind       | Path                            | Comes from                                   | `deleteBook()` |
+| ---------- | ------------------------------- | -------------------------------------------- | -------------- |
+| `internal` | `books/<id>.<ext>`              | "Import book", "Open with" with `content://` | deletes it     |
+| `external` | `/storage/emulated/0/…`         | explorer and scans with access to all files  | never          |
+| `saf_uri`  | `content://…/tree/…/document/…` | explorer and scans in a picked folder        | never          |
+
+The adapters have no method to change or delete a file of the reader, so no mistake above them can do that
+([decision 044](../DECISIONS.md)).
+
+- **Access to all files** is a page in the settings of Android, not a dialog. `requestAllFilesAccess()` answers when the app is
+  on the screen again. Android 10 and older reject with `UNAVAILABLE`.
+- **One picked folder** (SAF) works without that. `takePersistableUriPermission()` keeps the access until it is released, or
+  until the app is uninstalled.
+- Without access, Android claims that a file does not exist. `DeviceFiles.unavailable()` looks at the permission to tell
+  `NO_ACCESS` from `NOT_FOUND`. In TypeScript, both become a `FileUnavailableError`.
+- **Moved files**: the reader says that the file is gone. When the same content is imported from another place, by hand or by a
+  scan, the book gets the new path and keeps everything else (`status: 'reconnected'`).
+
+## "Open with"
+
+```text
+VIEW intent -> KansoNativePlugin.load() or handleOnNewIntent()   keeps the file until somebody takes it
+  -> event launchIntentFile if JavaScript listens, else getInitialIntentFile()   each file exactly once
+  -> store/launch.ts -> libraryStore.openFile() -> reader
+```
+
+- Access to a `content://` address ends with the activity, so that file is copied first, stream to stream in Kotlin
+  ([decision 045](../DECISIONS.md)).
+- `BridgeActivity` already passes intents on to plugins. `MainActivity` only drops the intent when Android restores the
+  activity. Otherwise the same book would open again and again.
+- Android knows no MIME type for most comics. File managers send `application/octet-stream` or nothing useful, which is why the
+  manifest has three filters. The price is that Kanso is also offered for other unknown files. It then says that it cannot open them.
+
 ## Reading large files
 
 `android-fs.ts` reads files through the local server of the WebView, because base64 over the bridge would need several times
 the memory. That server sends no `Content-Length`, so `arrayBuffer()` would have to grow and copy its buffer again and again.
 `readWithSize()` gets the size from `stat()` and fills one buffer of the right length.
 
+Files of the device take the same way, at `/_capacitor_file_…` and `/_capacitor_content_/…`. Capacitor does not encode those
+addresses, so `encodePath()` does. Without that, a name with `#` or `%` would not be found. If the server sends less than it
+should, `readFileChunk` takes over with messages of at most 4 MB.
+
+Measured on a Pixel 10 Pro with a comic of 400 MB: 1.7 s through the server, about 13 MB per second with messages. Adding it in
+place took 5.5 s, and its first page 1.9 s more. No copy was made.
+
 ## Testing on a phone
+
+"Open with" from the computer:
+
+```sh
+adb shell am start -a android.intent.action.VIEW -t application/epub+zip -d file:///sdcard/Download/a.epub app.kanso.reader
+```
 
 Unit tests replace the plugin, so changes in Kotlin need a real device. A debug build can be controlled from the
 computer, even if the phone is locked:

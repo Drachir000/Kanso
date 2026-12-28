@@ -46,6 +46,8 @@ test('reads the nested table of contents and the metadata', async ({ page }) => 
     language: 'en',
     writingMode: 'ltr',
     cover: { mimeType: 'image/png', bytes: Array.from(cover ?? []) },
+    // This book says nothing about a series.
+    series: { calibre: null, collections: [] },
   });
 });
 

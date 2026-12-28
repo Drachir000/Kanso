@@ -42,21 +42,15 @@ async function importSeries(page: Page): Promise<void> {
     ...JURA_VOLUMES.map((options, index) => epubFile(`jura-${index + 1}.epub`, options)),
   );
   await expect(allBooks(page).getByRole('listitem')).toHaveCount(3);
-  // Series have no buttons yet.
-  await runSql(
-    page,
-    'execute',
-    `INSERT INTO series (id, name, sort_name, created_at, updated_at)
-     VALUES ('jura', 'Chronicles of Jura', 'chronicles of jura', 1, 1)`,
-  );
-  for (const [index, { title }] of JURA_VOLUMES.entries()) {
+  // Their titles say everything about the series.
+  expect(
     await runSql(
       page,
-      'execute',
-      `UPDATE books SET series_id = 'jura', series_index = ? WHERE title = ?`,
-      [index + 1, title],
-    );
-  }
+      'query',
+      `SELECT name, series_index FROM books JOIN series ON series.id = series_id
+       ORDER BY series_index`,
+    ),
+  ).toEqual([1, 2, 3].map((series_index) => ({ name: 'Chronicles of Jura', series_index })));
 }
 
 const whenIndexed = (page: Page, count: number) =>
@@ -321,14 +315,16 @@ test('pins a name to the glossary, where it can be changed and deleted', async (
 });
 
 test('offers a series for the first entry of a book without one', async ({ page }) => {
+  // Without a number in the title, nothing says that there are other volumes.
+  const title = 'The Storm Dragon';
   await page.goto('/');
-  await importBooks(page, epubFile('jura.epub', VOL_1));
-  await openFromLibrary(page, VOL_1.title);
+  await importBooks(page, epubFile('jura.epub', { ...VOL_1, title }));
+  await openFromLibrary(page, title);
   await lookUpFirstMention(page, 'Veldora');
   await expect(earliest(page)).toContainText('This is the first time “Veldora” is mentioned.');
   await expect(button(page, 'Jump to passage')).toHaveCount(0);
   await button(page, 'Pin to Series Glossary').click();
-  await expect(page.getByLabel('Series', { exact: true })).toHaveValue(VOL_1.title);
+  await expect(page.getByLabel('Series', { exact: true })).toHaveValue(title);
   await page.getByLabel('Series', { exact: true }).fill('Chronicles of Jura');
   await button(page, 'Create series and pin').click();
   await expect(page.getByText('Pinned “Veldora”.')).toBeVisible();

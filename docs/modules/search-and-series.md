@@ -1,7 +1,7 @@
-# Search, first mentions and glossary
+# Search, first mentions, series and shelves
 
 Finds text in ebooks, and tells where a name came up first without giving away anything that the reader has not
-reached yet. Everything happens on the device.
+reached yet. Also puts volumes into series, and books onto shelves. Everything happens on the device.
 
 | File                                             | Purpose                                                                     |
 | ------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -17,6 +17,11 @@ reached yet. Everything happens on the device.
 | `engines/epub/chapter-offsets.ts`                | The same positions for a chapter on the page                                |
 | `store/search-store.ts`, `glossary-store.ts`     | Term, results, progress; cards with undo                                    |
 | `components/panels/LookupPanel.tsx`              | Drawer with the tabs Search, First mention and Glossary                     |
+| `core/series-parser.ts`                          | Which series a book belongs to, and which volume it is                      |
+| `services/series-service.ts`                     | Grouping, renaming, merging, splitting, reordering                          |
+| `services/library-records.ts`                    | Remembers what the reader decided, and which files a scan has seen          |
+| `services/shelf-service.ts`                      | Shelves                                                                     |
+| `core/library-filter.ts`                         | Filters and sort orders                                                     |
 
 ## Positions
 
@@ -100,7 +105,49 @@ Entries belong to a series, and all of its volumes show them. A book without a s
 entry, or joins the one with the same name. It gets **no number**, so it never counts as an earlier volume by accident.
 Deleting a book keeps its entries, without the link to the source.
 
+## Series
+
+`detectSeriesInfo()` asks three sources, and the first one that knows a name wins:
+
+1. **EPUB metadata**: `belongs-to-collection` with `group-position`, then `calibre:series`. A collection of the type `set`
+   is no series. `book-metadata.ts` reads this from the package itself, because foliate-js loses it
+   ([decision 048](../DECISIONS.md)).
+2. **`ComicInfo.xml`**: `Series` with `Number`, or with `Volume` unless that is a year.
+3. **Title, then file name**: `Vol. 3`, `v03`, `#12`, `Book 2`, `第3巻`, `Band 4`, or a number at the end. Years and names such as
+   `Catch-22` do not count.
+
+If the first two know the name but not the number, the third may add it.
+
+- **Certain or not**: `Vol. 3` is certain. `Dune 2` could be anything, so such a book waits (`isCertain: false`) until a
+  second volume of the same name with another number is there. Then both are put into the series.
+- `normalizeSeriesKey()` decides which names are equal: case, accents, punctuation and full-width letters do not matter.
+- **Novel and manga** of the same name are two series. Only a series that holds both, because the reader merged
+  them, takes both kinds ([decision 046](../DECISIONS.md)).
+- A series without volumes disappears, unless it has a glossary.
+
+### What the reader decides stays
+
+`auto_detected` becomes 0 with the first correction. That alone would not be enough, so `library-records.ts` keeps:
+
+| Key in `app_settings`   | Why                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `seriesAliases`         | Volume 4 of a renamed or merged series still arrives with the old name                     |
+| `standaloneBooks`       | A volume that was taken out must not be put back by "Find series" or by the next volume    |
+| `seenFiles:<folder id>` | A removed book must not come back with the next scan, and damaged files are not read again |
+
+There is one key per folder, because Android cannot read rows of more than about 2 MB.
+
+`mergeSeries()` moves books **and glossary** before it deletes the source: `ON DELETE CASCADE` would take the glossary with it.
+`renumberVolumes()` reorders by swapping the numbers that are there (3, 4, 5 stays 3, 4, 5). Only missing or equal numbers
+are counted from 1 again.
+
+`autoGroupUngroupedBooks()` is the button "Find series". It is not automatic, since it has to read every file once.
+
+## Shelves and filters
+
+Names of shelves are unique, no matter how they are capitalized (`ShelfExistsError`). `filterAndSortBooks()` does all
+filtering in memory, for the library, for shelves and for the lists to choose books from. Filters are saved, the search text is not.
+
 ## Not covered yet
 
-- Volume numbers cannot be set in the app yet. Until then, first mentions only cover the open book, except in tests.
 - Books with a fixed layout open at the right page, but without a frame around the match.

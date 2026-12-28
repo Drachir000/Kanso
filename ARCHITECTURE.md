@@ -107,7 +107,10 @@ Kanso/
 │   │   ├── zip-directory.ts         # ZIP central directory reader (incl. ZIP64)
 │   │   ├── archive-headers.ts       # RAR4/RAR5/7z: complete, solid, encrypted?
 │   │   ├── archive-path.ts          # Entry name decoding & path normalization
-│   │   ├── series-parser.ts         # 3-tier series extraction & normalization heuristics
+│   │   ├── series-parser.ts         # 3-tier series extraction, name keys & volume order
+│   │   ├── library-filter.ts        # Filters & sort orders of the library
+│   │   ├── device-path.ts           # Files of the device: extensions, storage kind, sorting
+│   │   ├── queue.ts                 # Runs async work one after another
 │   │   ├── spoiler-guard.ts         # Spoiler-free First-Mention boundary filter & ranking
 │   │   ├── search-text.ts           # Query normalization, matches, sentences & excerpts
 │   │   ├── chapter-text.ts          # Paragraphs & character offsets, for indexer and reader
@@ -143,7 +146,9 @@ Kanso/
 │   │   ├── filesystem/
 │   │   │   ├── types.ts             # FileSystemAdapter interface
 │   │   │   ├── android-fs.ts        # Capacitor + KansoNativePlugin (All Files / SAF)
-│   │   │   └── web-fs.ts            # File System Access API + OPFS / Blob store
+│   │   │   ├── web-fs.ts            # OPFS / IndexedDB store for app files
+│   │   │   ├── web-folders.ts       # Folders of the computer (File System Access API)
+│   │   │   └── indexed-db.ts        # Small key-value store
 │   │   ├── database/
 │   │   │   ├── types.ts             # DatabaseAdapter interface
 │   │   │   ├── migrations.ts        # Versioned single-statement SQLite migrations
@@ -194,6 +199,12 @@ Kanso/
 │   │   ├── system-service.ts        # System bars, Android's text selection toolbar
 │   │   ├── media-service.ts         # Lossless image export (gallery / download)
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
+│   │   ├── book-query.ts            # Reads books from the database
+│   │   ├── library-records.ts       # Remembered decisions: aliases, single books, seen files
+│   │   ├── series-service.ts        # Grouping, rename, merge, split, reorder
+│   │   ├── shelf-service.ts         # Shelves and the books on them
+│   │   ├── folder-service.ts        # Browsing, access, watched folders & scans
+│   │   ├── stored-values.ts         # One validated JSON value per app_settings key
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export
 │   │   ├── index-service.ts         # Background queue, FTS5 writes & delete sync
@@ -206,7 +217,10 @@ Kanso/
 │   │   ├── jellyfin-service.ts      # Auth, browse, covers, download, played/bookreader sync
 │   │   └── backup-service.ts        # Full JSON export/import & merge
 │   ├── store/                       # LAYER 4: Zustand State Stores
-│   │   ├── library-store.ts
+│   │   ├── library-store.ts         # Books, series, shelves, filters, import
+│   │   ├── library-actions.ts       # What the reader changes about series and shelves
+│   │   ├── explorer-store.ts        # Folders of the device, selection, scans
+│   │   ├── launch.ts                # "Open with", scans when the app comes back
 │   │   ├── reader-store.ts          # The open ebook
 │   │   ├── comic-store.ts           # The open comic
 │   │   ├── annotation-store.ts      # Bookmarks, highlights & selection of the open book
@@ -221,8 +235,9 @@ Kanso/
 │   │   ├── JellyfinPage.tsx
 │   │   └── SettingsPage.tsx
 │   └── components/                  # LAYER 4: UI Components
-│       ├── common/                  # BottomNav, Toast, Modal, SafeAreaFrame
-│       ├── library/                 # BookCard, BookGrid, SeriesView, ShelfManager
+│       ├── common/                  # BottomNav, Toast, Modal, Dialog, SafeAreaFrame
+│       ├── library/                 # BookCard, BookList, LibraryFilters, SeriesView, SeriesDetail,
+│       │                            # ShelfManager, BookActionsDialog, LibraryDialogs
 │       ├── reader/                  # EbookReader, ComicReader, EpubViewport, ComicViewport,
 │       │                            # ComicScroller, ReaderHud, SettingsSheet
 │       │                            # (tabs in settings/),
@@ -240,6 +255,7 @@ Kanso/
 │       └── java/app/kanso/reader/
 │           ├── MainActivity.java    # Registers KansoNativePlugin + volume-key hook
 │           ├── KansoWebView.kt      # Hides Android's toolbar for selected text
+│           ├── DeviceFiles.kt       # Real paths & content:// addresses: list, stat, read, copy
 │           └── KansoNativePlugin.kt # All Files, MediaStore export, brightness, PROCESS_TEXT
 └── tests/
     ├── fixtures/                    # Programmatic synthetic EPUB/CBZ/RAR/DB generators

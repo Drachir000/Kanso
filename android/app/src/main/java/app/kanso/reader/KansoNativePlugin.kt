@@ -1,5 +1,7 @@
 package app.kanso.reader
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
@@ -7,15 +9,21 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Base64
+import androidx.activity.result.ActivityResult
 import androidx.annotation.RequiresApi
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import org.json.JSONObject
 
 /**
@@ -27,11 +35,138 @@ import org.json.JSONObject
  */
 @CapacitorPlugin(name = "KansoNative")
 class KansoNativePlugin : Plugin() {
+    private lateinit var deviceFiles: DeviceFiles
+
+    /**
+     * All plugins share one thread. Copying a large comic there would keep everything else waiting,
+     * the database included.
+     */
+    private lateinit var fileThread: ExecutorService
+
+    /** The file of the last "Open with" that the app has not asked for yet. */
+    private var launchUri: Uri? = null
+
+    override fun load() {
+        deviceFiles = DeviceFiles(context)
+        fileThread = Executors.newSingleThreadExecutor()
+    }
+
+    override fun handleOnDestroy() {
+        fileThread.shutdown()
+    }
 
     @PluginMethod
     fun hasAllFilesAccess(call: PluginCall) {
-        val granted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
-        call.resolve(JSObject().put("granted", granted))
+        call.resolve(JSObject().put("granted", isStorageManager()))
+    }
+
+    /** Opens the settings of Android. Resolves when the reader comes back from there. */
+    @PluginMethod
+    fun requestAllFilesAccess(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            call.unavailable("All files access requires Android 11")
+            return
+        }
+        val forThisApp = Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.fromParts("package", context.packageName, null),
+        )
+        try {
+            startActivityForResult(call, forThisApp, "onAllFilesAccessDecided")
+        } catch (_: ActivityNotFoundException) {
+            // Some manufacturers only have the list of all apps.
+            startForResult(call, Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), "onAllFilesAccessDecided")
+        }
+    }
+
+    /** The settings report no result, so this asks again. */
+    @ActivityCallback
+    private fun onAllFilesAccessDecided(call: PluginCall?, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+        call?.resolve(JSObject().put("granted", isStorageManager()))
+    }
+
+    /** Folders and books in a folder. The adapter sorts them. */
+    @PluginMethod
+    fun listDirectory(call: PluginCall) = onFileThread(call) {
+        call.resolve(JSObject().put("entries", deviceFiles.list(call.require("path"))))
+    }
+
+    @PluginMethod
+    fun getDefaultStorageRoots(call: PluginCall) = onFileThread(call) {
+        call.resolve(JSObject().put("roots", deviceFiles.roots(isStorageManager())))
+    }
+
+    @PluginMethod
+    fun statFile(call: PluginCall) = onFileThread(call) {
+        call.resolve(JSObject().put("file", deviceFiles.stat(call.require("path")) ?: JSONObject.NULL))
+    }
+
+    /** For files that cannot be streamed. A message can only carry text, and only a few megabytes. */
+    @PluginMethod
+    fun readFileChunk(call: PluginCall) = onFileThread(call) {
+        val offset = call.data.getLong("offset")
+        val length = call.data.getInt("length")
+        if (offset < 0 || length !in 1..MAX_CHUNK_BYTES) throw IllegalArgumentException("Invalid range")
+        val bytes = deviceFiles.read(call.require("path"), offset, length)
+        call.resolve(JSObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+    }
+
+    /** Copies a file of the device to a path below the private files of the app. */
+    @PluginMethod
+    fun copyToAppFiles(call: PluginCall) = onFileThread(call) {
+        val root = context.filesDir.canonicalFile
+        val target = File(root, call.require("destination")).canonicalFile
+        if (!target.path.startsWith("${root.path}/")) throw IllegalArgumentException("Destination is outside of the app")
+        deviceFiles.copy(call.require("path"), target)
+        call.resolve()
+    }
+
+    /** Resolves with no files if the reader cancels. */
+    @PluginMethod
+    fun pickFiles(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            // Android knows no type for most comics and would grey them out.
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        startForResult(call, intent, "onFilesPicked")
+    }
+
+    @ActivityCallback
+    private fun onFilesPicked(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val data = result.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        val clip = data?.clipData
+        val uris = when {
+            clip != null -> List(clip.itemCount) { clip.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        onFileThread(call) {
+            val files = JSArray()
+            for (uri in uris) files.put(JSObject().put("path", uri.toString()).put("name", deviceFiles.nameOf(uri)))
+            call.resolve(JSObject().put("files", files))
+        }
+    }
+
+    /** Lets the reader choose one folder. Resolves with null if they cancel. */
+    @PluginMethod
+    fun pickDirectory(call: PluginCall) {
+        startForResult(call, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "onDirectoryPicked")
+    }
+
+    @ActivityCallback
+    private fun onDirectoryPicked(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val uri = result.data?.data?.takeIf { result.resultCode == Activity.RESULT_OK }
+        onFileThread(call) {
+            call.resolve(JSObject().put("folder", uri?.let(deviceFiles::keepFolder) ?: JSONObject.NULL))
+        }
+    }
+
+    @PluginMethod
+    fun releaseDirectory(call: PluginCall) = onFileThread(call) {
+        deviceFiles.releaseFolder(Uri.parse(call.require("path")))
+        call.resolve()
     }
 
     /** Resolves with 0..1, or -1 while the window follows the system brightness. */
@@ -57,10 +192,28 @@ class KansoNativePlugin : Plugin() {
         }
     }
 
-    /** Resolves with the file the app was opened with, or null after a normal launch. */
+    /**
+     * Called for every launch, also for the first one. Keeps the file until somebody asks for it, or
+     * reports it at once if the app is already listening.
+     */
+    override fun handleOnNewIntent(intent: Intent) {
+        super.handleOnNewIntent(intent)
+        val uri = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
+        // Opening the app from the list of recent apps repeats the last intent.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val isListening = synchronized(this) {
+            hasListeners(LAUNCH_EVENT).also { if (!it) launchUri = uri }
+        }
+        if (isListening) fileThread.execute { describeFile(uri)?.let { notifyListeners(LAUNCH_EVENT, it) } }
+    }
+
+    /**
+     * Resolves with the file the app was opened with, or null after a normal launch. Only once, or
+     * every reload would open it again.
+     */
     @PluginMethod
-    fun getInitialIntentFile(call: PluginCall) {
-        val uri = activity.intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+    fun getInitialIntentFile(call: PluginCall) = onFileThread(call) {
+        val uri = synchronized(this) { launchUri.also { launchUri = null } }
         call.resolve(JSObject().put("file", uri?.let(::describeFile) ?: JSONObject.NULL))
     }
 
@@ -136,7 +289,8 @@ class KansoNativePlugin : Plugin() {
     }
 
     private fun describeFile(uri: Uri): JSObject? = when (uri.scheme) {
-        ContentResolver.SCHEME_FILE -> uri.path?.let { path ->
+        // Another app must not make Kanso open its own private files.
+        ContentResolver.SCHEME_FILE -> uri.path?.takeIf { deviceFiles.isShared(File(it)) }?.let { path ->
             JSObject()
                 .put("path", path)
                 .put("name", path.substringAfterLast('/'))
@@ -145,21 +299,41 @@ class KansoNativePlugin : Plugin() {
         ContentResolver.SCHEME_CONTENT ->
             JSObject()
                 .put("path", uri.toString())
-                .put("name", queryDisplayName(uri) ?: uri.lastPathSegment.orEmpty())
+                .put("name", deviceFiles.nameOf(uri))
                 .put("storageKind", "saf_uri")
         else -> null
     }
 
-    private fun queryDisplayName(uri: Uri): String? = try {
-        context.contentResolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-    } catch (_: SecurityException) {
-        // The other app did not share read access. The name is only informational here.
-        null
+    private fun isStorageManager() =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+
+    /** Every failure reaches the caller. An exception on this thread would close the app. */
+    private fun onFileThread(call: PluginCall, action: () -> Unit) {
+        fileThread.execute {
+            try {
+                action()
+            } catch (error: DeviceFileException) {
+                call.reject(error.message, error.code, error)
+            } catch (error: Exception) {
+                call.reject(error.message ?: "The file could not be used", error)
+            }
+        }
     }
+
+    private fun startForResult(call: PluginCall, intent: Intent, callback: String) {
+        try {
+            startActivityForResult(call, intent, callback)
+        } catch (error: ActivityNotFoundException) {
+            call.unavailable("This device has no app for that: ${error.message}")
+        }
+    }
+
+    private fun PluginCall.require(name: String): String =
+        getString(name) ?: throw IllegalArgumentException("$name is required")
 
     private companion object {
         val GALLERY_FOLDER = "${Environment.DIRECTORY_PICTURES}/Kanso"
+        const val LAUNCH_EVENT = "launchIntentFile"
+        const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
     }
 }

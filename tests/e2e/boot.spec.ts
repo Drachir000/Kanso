@@ -30,12 +30,13 @@ test('works with the browser history', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
 
   await page.goForward();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.getByRole('button', { name: 'Library' }).click();
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
 });
 
 test('goes back to the library after opening settings directly', async ({ page }) => {
   await page.goto('/#/settings');
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Library' }).click();
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
 });

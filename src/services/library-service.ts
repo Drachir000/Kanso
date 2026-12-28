@@ -1,22 +1,35 @@
 import { getAdapters } from '@/adapters';
+import { FileUnavailableError, type FileProblem } from '@/adapters/filesystem/types';
 import { detectBookFormat, isComicFormat } from '@/core/book-format';
 import { normalizeSortTitle } from '@/core/book-text';
-import type { Book, BookFormat, ReadStatus, StorageKind, WritingMode } from '@/core/types';
+import { deviceFilename, isOwnFile, storageKindOf } from '@/core/device-path';
+import { createQueue } from '@/core/queue';
+import { detectSeriesInfo, type SeriesInfo } from '@/core/series-parser';
+import type { Book, BookFormat, StorageKind, WritingMode } from '@/core/types';
 import { ArchiveError } from '@/engines/comic/comic-archive';
 import { readComicMetadata } from '@/engines/comic/comic-metadata';
 import { readBookMetadata } from '@/engines/epub/book-metadata';
+import { findBook, getBookById, listBooks, type LibraryBook } from './book-query';
 import { sha256 } from './file-hash';
 import { bookIndexer, deleteText } from './index-service';
+import { loadStandaloneBooks, setStandalone } from './library-records';
+import { groupBook, removeSeriesIfEmpty } from './series-service';
 
-/** A book together with how far it has been read. */
-export interface LibraryBook extends Book {
-  /** 0..100 */
-  percent: number;
-}
+export { getBookById, listBooks, type LibraryBook } from './book-query';
 
 export interface BookFile {
   name: string;
   read: () => Promise<Uint8Array>;
+  /** Where the file is, if Kanso can copy it from there without loading it, or read it in place. */
+  externalPath?: string;
+  /** Kanso keeps access to the file, so it does not need a copy. */
+  staysAccessible?: boolean;
+}
+
+/** A file in a folder that Kanso has permanent access to. */
+export interface DeviceFile {
+  name: string;
+  path: string;
 }
 
 export type ImportFailure =
@@ -37,6 +50,8 @@ export type ImportFailure =
 
 export type ImportResult =
   | { status: 'imported' | 'duplicate'; book: LibraryBook }
+  /** The file of this book was gone. It can be opened again, with everything the reader had. */
+  | { status: 'reconnected'; book: LibraryBook }
   | { status: 'failed'; filename: string; reason: ImportFailure };
 
 /** Also fixes the file extension under which a cover is stored, and its type when it is shown. */
@@ -54,23 +69,39 @@ export function pickBookFiles(): Promise<BookFile[]> {
   return getAdapters().fileSystem.pickBookFiles();
 }
 
+/** Files of the device that stay where they are. In browsers, Kanso needs a copy anyway. */
+export const toBookFile = ({ name, path }: DeviceFile): BookFile => ({
+  name,
+  read: () => getAdapters().fileSystem.readFileBytes(path, storageKindOf(path)),
+  externalPath: path,
+  staysAccessible: true,
+});
+
+/** The reader may pick files while a folder is scanned, and another app may open one as well. */
+const inOrder = createQueue();
+
 /**
  * Adds files one after another, so that only one is in memory at a time. A file that fails does not
  * affect the others.
  */
 export async function importBookFiles(files: readonly BookFile[]): Promise<ImportResult[]> {
   const results: ImportResult[] = [];
-  for (const file of files) results.push(await importBookFile(file));
+  for (const file of files) results.push(await inOrder(() => importBookFile(file)));
   return results;
 }
 
 async function importBookFile(file: BookFile): Promise<ImportResult> {
-  const { name } = file;
+  const { name, externalPath } = file;
   const failed = (reason: ImportFailure): ImportResult => ({
     status: 'failed',
     filename: name,
     reason,
   });
+
+  if (externalPath !== undefined && file.staysAccessible) {
+    const known = await findBook('file_path', externalPath);
+    if (known) return { status: 'duplicate', book: known };
+  }
 
   let bytes: Uint8Array;
   try {
@@ -85,17 +116,22 @@ async function importBookFile(file: BookFile): Promise<ImportResult> {
   try {
     const hash = await sha256(bytes);
     const existing = await findBook('file_hash', hash);
-    if (existing) return { status: 'duplicate', book: existing };
+    if (existing) {
+      if (await canBeRead(existing)) return { status: 'duplicate', book: existing };
+      return { status: 'reconnected', book: await reconnect(existing, file, bytes) };
+    }
 
-    let metadata: BookDetails;
+    const size = bytes.length;
+    let details: BookDetails;
     try {
-      metadata = await readDetails(format, bytes, name);
+      details = await readDetails(format, bytes, name, { givesAway: isUsedOnDevice(file) });
     } catch (error) {
       console.info(`Could not read "${name}"`, error);
       if (!isComicFormat(format)) return failed('damaged');
       return failed(error instanceof ArchiveError ? error.code : 'unreadable');
     }
-    return { status: 'imported', book: await storeBook(format, bytes, hash, metadata) };
+    const book = await storeBook(file, { format, bytes, size, hash }, details);
+    return { status: 'imported', book };
   } catch (error) {
     console.error(`Could not add "${name}"`, error);
     return failed('not-saved');
@@ -110,57 +146,79 @@ interface BookDetails {
   cover: { bytes: Uint8Array; mimeType: string } | null;
   /** Only known for comics. */
   pageCount: number | null;
+  series: SeriesInfo | null;
 }
 
-/** Comics have an engine of their own. They never reach the one for ebooks. */
+/**
+ * Comics have an engine of their own. They never reach the one for ebooks. If nobody needs the bytes
+ * afterwards, a large comic does not have to be in memory twice.
+ */
 async function readDetails(
   format: BookFormat,
   bytes: Uint8Array,
-  filename: string,
+  filename: string | null,
+  { givesAway }: { givesAway: boolean },
 ): Promise<BookDetails> {
-  if (isComicFormat(format)) return readComicMetadata(bytes, filename);
-  return { ...(await readBookMetadata(bytes, filename)), pageCount: null };
+  const name = filename ?? `book.${format}`;
+  if (isComicFormat(format)) {
+    const comic = await readComicMetadata(bytes, name, { transfer: givesAway });
+    const { title, comicInfo } = comic;
+    return { ...comic, series: detectSeriesInfo({ title, filename, comicInfo }) };
+  }
+  const ebook = await readBookMetadata(bytes, name);
+  const { title, series: epub } = ebook;
+  return { ...ebook, pageCount: null, series: detectSeriesInfo({ title, filename, epub }) };
+}
+
+interface FileContent {
+  format: BookFormat;
+  /** Empty if they were given away. */
+  bytes: Uint8Array;
+  size: number;
+  hash: string;
 }
 
 /** Files first, then the row, so the library never lists a book whose file is missing. */
 async function storeBook(
-  format: BookFormat,
-  bytes: Uint8Array,
-  hash: string,
+  file: BookFile,
+  { format, bytes, size, hash }: FileContent,
   details: BookDetails,
 ): Promise<LibraryBook> {
-  const { database, fileSystem, nativeHooks } = getAdapters();
+  const { database, fileSystem } = getAdapters();
   const id = crypto.randomUUID();
   const { title, author, language, cover, pageCount } = details;
-  const bookPath = `books/${id}.${format}`;
+  const place = placeFor(file, id, format);
   const coverType = Object.entries(COVER_TYPES).find(([, type]) => type === cover?.mimeType);
   const coverPath = cover && coverType ? `covers/${id}.${coverType[0]}` : null;
 
   try {
-    await fileSystem.writeAppFile(bookPath, bytes);
+    await storeFile(file, place, bytes);
     if (cover && coverPath) await fileSystem.writeAppFile(coverPath, cover.bytes);
-    await database.execute(
-      `INSERT INTO books (id, file_hash, file_path, storage_kind, format, title, sort_title,
-         author, language, cover_path, page_count, file_size, added_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        hash,
-        bookPath,
-        nativeHooks.isNativeAndroid() ? 'internal' : 'opfs',
-        format,
-        title,
-        normalizeSortTitle(title, language),
-        author,
-        language,
-        coverPath,
-        pageCount,
-        bytes.length,
-        Date.now(),
-      ],
-    );
+    await database.transaction(async () => {
+      await database.execute(
+        `INSERT INTO books (id, file_hash, file_path, storage_kind, format, title, sort_title,
+           author, language, cover_path, page_count, file_size, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          hash,
+          place.path,
+          place.storageKind,
+          format,
+          title,
+          normalizeSortTitle(title, language),
+          author,
+          language,
+          coverPath,
+          pageCount,
+          size,
+          Date.now(),
+        ],
+      );
+      await groupBook({ id, format, language }, details.series);
+    });
   } catch (error) {
-    await deleteFiles([bookPath, coverPath]);
+    await deleteFiles([ownPath(place), coverPath]);
     throw error;
   }
 
@@ -169,16 +227,97 @@ async function storeBook(
   return book;
 }
 
-/** All books, the most recently added first. */
-export async function listBooks(): Promise<LibraryBook[]> {
-  const rows = await getAdapters().database.query<BookRow>(
-    `${SELECT_BOOKS} ORDER BY books.added_at DESC, books.sort_title`,
-  );
-  return rows.map(toLibraryBook);
+interface Place {
+  path: string;
+  storageKind: StorageKind;
 }
 
-export function getBookById(id: string): Promise<LibraryBook | null> {
-  return findBook('id', id);
+/** Covers and copies of books. */
+const appStorage = (): StorageKind =>
+  getAdapters().nativeHooks.isNativeAndroid() ? 'internal' : 'opfs';
+
+/** Null for a file that belongs to the reader. Kanso must never delete those. */
+const ownPath = ({ path, storageKind }: Place) => (isOwnFile(storageKind) ? path : null);
+
+/** Browsers may ask for access to a folder again at any time, so only Android can rely on it. */
+const isUsedOnDevice = ({ externalPath }: BookFile) =>
+  externalPath !== undefined && getAdapters().nativeHooks.isNativeAndroid();
+
+function placeFor(file: BookFile, id: string, format: BookFormat): Place {
+  const { externalPath } = file;
+  if (externalPath !== undefined && file.staysAccessible && isUsedOnDevice(file)) {
+    return { path: externalPath, storageKind: storageKindOf(externalPath) };
+  }
+  return { path: `books/${id}.${format}`, storageKind: appStorage() };
+}
+
+async function storeFile(file: BookFile, place: Place, bytes: Uint8Array): Promise<void> {
+  if (!isOwnFile(place.storageKind)) return;
+  const { fileSystem } = getAdapters();
+  if (file.externalPath !== undefined && isUsedOnDevice(file)) {
+    await fileSystem.copyIntoAppFiles(file.externalPath, place.path);
+  } else {
+    await fileSystem.writeAppFile(place.path, bytes);
+  }
+}
+
+async function canBeRead(book: LibraryBook): Promise<boolean> {
+  const stat = getAdapters().fileSystem.statFile(book.filePath, book.storageKind);
+  return (await stat.catch(() => null)) !== null;
+}
+
+/** The reader moved the file of a book, and now shows where it is. */
+async function reconnect(
+  book: LibraryBook,
+  file: BookFile,
+  bytes: Uint8Array,
+): Promise<LibraryBook> {
+  const place = placeFor(file, book.id, book.format);
+  await storeFile(file, place, bytes);
+  await getAdapters().database.execute(
+    'UPDATE books SET file_path = ?, storage_kind = ? WHERE id = ?',
+    [place.path, place.storageKind, book.id],
+  );
+  // Reading its text may have failed while the file was gone.
+  if (!book.ftsIndexed) bookIndexer.start({ first: [book.id] });
+  return { ...book, filePath: place.path, storageKind: place.storageKind };
+}
+
+/**
+ * Looks for the series of all books that belong to none, for example because they were added before
+ * Kanso could do that. Has to read every one of these files. Leaves alone what the reader has
+ * decided. Resolves to the number of books that are in a series now.
+ */
+export async function autoGroupUngroupedBooks(
+  onProgress?: (done: number, total: number) => void,
+): Promise<number> {
+  const standalone = new Set(await loadStandaloneBooks());
+  const isWaiting = ({ id, seriesId }: LibraryBook) => seriesId === null && !standalone.has(id);
+  const books = (await listBooks()).filter(isWaiting);
+  for (const [index, { id }] of books.entries()) {
+    onProgress?.(index, books.length);
+    await inOrder(async () => {
+      // It may have been deleted, or found together with another volume.
+      const book = await getBookById(id);
+      if (!book || !isWaiting(book)) return;
+      const series = await detectSeriesOf(book);
+      await getAdapters().database.transaction(() => groupBook(book, series));
+    });
+  }
+  const after = await listBooks();
+  const grouped = new Set(after.filter(({ seriesId }) => seriesId !== null).map(({ id }) => id));
+  return books.filter(({ id }) => grouped.has(id)).length;
+}
+
+async function detectSeriesOf(book: LibraryBook): Promise<SeriesInfo | null> {
+  const filename = isOwnFile(book.storageKind) ? null : deviceFilename(book.filePath);
+  try {
+    const bytes = await loadBookBytes(book);
+    return (await readDetails(book.format, bytes, filename, { givesAway: true })).series;
+  } catch (error) {
+    console.info(`Could not read "${book.title}" again`, error);
+    return detectSeriesInfo({ title: book.title, filename });
+  }
 }
 
 /** Remembers how the reader wants to see this one book. `auto` follows the book itself. */
@@ -189,7 +328,10 @@ export async function saveWritingMode(id: string, writingMode: WritingMode): Pro
   ]);
 }
 
-/** Removes a book with its reading position, its text in the search, and its files. */
+/**
+ * Removes a book with its reading position, its text in the search, and its files. A file that Kanso
+ * only reads in place belongs to the reader and is never touched.
+ */
 export async function deleteBook(id: string): Promise<void> {
   const book = await getBookById(id);
   if (!book) return;
@@ -198,12 +340,24 @@ export async function deleteBook(id: string): Promise<void> {
     database.transaction(async () => {
       await deleteText(id);
       await database.execute('DELETE FROM books WHERE id = ?', [id]);
+      await removeSeriesIfEmpty(book.seriesId);
+      await setStandalone(id, false);
     }),
   );
   // The files go last. If deleting one fails, that wastes some space but breaks nothing.
-  await deleteFiles([book.filePath, book.coverPath]);
+  await deleteFiles([
+    ownPath({ path: book.filePath, storageKind: book.storageKind }),
+    book.coverPath,
+  ]);
 }
 
+export type { FileProblem } from '@/adapters/filesystem/types';
+
+/** Why a file of the device cannot be opened any more. Null if the file itself is the problem. */
+export const findFileProblem = (error: unknown): FileProblem | null =>
+  error instanceof FileUnavailableError ? error.reason : null;
+
+/** Rejects with an error that `findFileProblem()` understands if the file is gone. */
 export function loadBookBytes(book: Book): Promise<Uint8Array> {
   return getAdapters().fileSystem.readFileBytes(book.filePath, book.storageKind);
 }
@@ -211,7 +365,7 @@ export function loadBookBytes(book: Book): Promise<Uint8Array> {
 /** The caller owns the URL and must pass it to `URL.revokeObjectURL()` when done. */
 export async function loadCoverObjectUrl(book: Book): Promise<string | null> {
   if (!book.coverPath) return null;
-  const bytes = await getAdapters().fileSystem.readFileBytes(book.coverPath, book.storageKind);
+  const bytes = await getAdapters().fileSystem.readFileBytes(book.coverPath, appStorage());
   const extension = book.coverPath.slice(book.coverPath.lastIndexOf('.') + 1);
   // Without the right type, browsers refuse to show SVG images.
   const type = COVER_TYPES[extension] ?? '';
@@ -226,67 +380,4 @@ async function deleteFiles(paths: readonly (string | null)[]): Promise<void> {
       .deleteAppFile(path)
       .catch((error: unknown) => console.error(`Could not delete ${path}`, error));
   }
-}
-
-const SELECT_BOOKS = `SELECT books.*, progress.percent AS percent
-  FROM books LEFT JOIN progress ON progress.book_id = books.id`;
-
-interface BookRow {
-  id: string;
-  file_hash: string;
-  file_path: string;
-  storage_kind: StorageKind;
-  format: BookFormat;
-  title: string;
-  sort_title: string;
-  author: string;
-  language: string;
-  writing_mode: WritingMode;
-  cover_path: string | null;
-  page_count: number | null;
-  file_size: number;
-  series_id: string | null;
-  series_index: number | null;
-  jellyfin_server_id: string | null;
-  jellyfin_item_id: string | null;
-  read_status: ReadStatus;
-  fts_indexed: number;
-  added_at: number;
-  last_opened_at: number | null;
-  percent: number | null;
-}
-
-async function findBook(column: 'id' | 'file_hash', value: string): Promise<LibraryBook | null> {
-  const [row] = await getAdapters().database.query<BookRow>(
-    `${SELECT_BOOKS} WHERE books.${column} = ?`,
-    [value],
-  );
-  return row ? toLibraryBook(row) : null;
-}
-
-function toLibraryBook(row: BookRow): LibraryBook {
-  return {
-    id: row.id,
-    fileHash: row.file_hash,
-    filePath: row.file_path,
-    storageKind: row.storage_kind,
-    format: row.format,
-    title: row.title,
-    sortTitle: row.sort_title,
-    author: row.author,
-    language: row.language,
-    writingMode: row.writing_mode,
-    coverPath: row.cover_path,
-    pageCount: row.page_count,
-    fileSize: row.file_size,
-    seriesId: row.series_id,
-    seriesIndex: row.series_index,
-    jellyfinServerId: row.jellyfin_server_id,
-    jellyfinItemId: row.jellyfin_item_id,
-    readStatus: row.read_status,
-    ftsIndexed: row.fts_indexed === 1,
-    addedAt: row.added_at,
-    lastOpenedAt: row.last_opened_at,
-    percent: row.percent ?? 0,
-  };
 }

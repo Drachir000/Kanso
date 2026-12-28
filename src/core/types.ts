@@ -6,6 +6,7 @@ import {
 } from './comic-settings';
 import type { CustomFont } from './fonts';
 import type { HighlightColor } from './highlight-colors';
+import { DEFAULT_LIBRARY_FILTERS, type LibraryFilters } from './library-filter';
 import { DEFAULT_CUSTOM_THEME, type ThemeColors, type ThemeId } from './themes';
 import { DEFAULT_PRESETS, type PresetKey, type TypographyPreset } from './typography';
 
@@ -192,6 +193,8 @@ export interface AppSettings extends Record<PresetKey, TypographyPreset> {
   furigana: FuriganaMode;
   [COMIC_PRESET_KEY]: ComicPreset;
   comicReadingModes: ComicReadingModes;
+  /** How the list of books is filtered and sorted. */
+  libraryFilters: LibraryFilters;
 }
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
@@ -206,4 +209,5 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   furigana: 'show',
   'preset:comic': DEFAULT_COMIC_PRESET,
   comicReadingModes: {},
+  libraryFilters: DEFAULT_LIBRARY_FILTERS,
 };

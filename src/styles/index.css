@@ -21,6 +21,10 @@
 @utility pb-safe-* {
   padding-bottom: max(env(safe-area-inset-bottom), --spacing(--value(integer)));
 }
+/** Room for the main navigation at the bottom of a phone, and a bit more. */
+@utility pb-above-nav {
+  padding-bottom: calc(env(safe-area-inset-bottom) + --spacing(20));
+}
 @utility px-safe-* {
   padding-left: max(env(safe-area-inset-left), --spacing(--value(integer)));
   padding-right: max(env(safe-area-inset-right), --spacing(--value(integer)));

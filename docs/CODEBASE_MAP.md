@@ -42,6 +42,10 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/epub-package.ts`                        | Chapters and titles of an EPUB, without rendering                                                        |
 | `src/core/search-text.ts`                         | Search terms, matches, sentences, excerpts                                                               |
 | `src/core/spoiler-guard.ts`                       | What may be shown at a place in the story                                                                |
+| `src/core/series-parser.ts`                       | Which series a book belongs to: EPUB metadata, `ComicInfo.xml`, title and file name                      |
+| `src/core/library-filter.ts`                      | Filters and orders of the library; names of languages                                                    |
+| `src/core/device-path.ts`                         | Files of the device: extensions, storage kind, sorting                                                   |
+| `src/core/queue.ts`                               | `createQueue()`: runs async work one after another                                                       |
 | `src/core/image-size.ts`                          | Width and height of an image from its first bytes                                                        |
 | `src/core/comic-settings.ts`                      | Reading modes and `preset:comic`: defaults, schemas, which mode fits a comic                             |
 | `src/core/comic-layout.ts`                        | Where every page lies: pairs, wide pages, position, steps, percent                                       |
@@ -71,24 +75,33 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/engines/epub/`                               | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
 | `src/services/app-startup.ts`                     | Startup sequence and failure reasons                                                                     |
 | `src/services/settings-service.ts`                | Reads and writes `app_settings`, validated with Zod                                                      |
-| `src/services/library-service.ts`                 | Import, list, delete; book and cover files                                                               |
+| `src/services/library-service.ts`                 | Import, reconnect, delete; book and cover files                                                          |
+| `src/services/book-query.ts`                      | `listBooks()`, `getBookById()`                                                                           |
+| `src/services/series-service.ts`                  | Grouping and every correction of a series                                                                |
+| `src/services/shelf-service.ts`                   | Shelves                                                                                                  |
+| `src/services/folder-service.ts`                  | Access to folders, watched folders, scans                                                                |
+| `src/services/library-records.ts`                 | What has to be remembered: old names of series, books kept apart, files seen by scans                    |
+| `src/services/stored-values.ts`                   | One validated JSON value per key of `app_settings`                                                       |
 | `src/services/annotation-service.ts`              | Bookmarks, highlights, notes; copying and Markdown export                                                |
 | `src/services/index-service.ts`                   | `bookIndexer`: fills the search index in the background; `deleteText()`                                  |
 | `src/services/search-service.ts`                  | Search and first mentions. See [modules/search-and-series.md](modules/search-and-series.md)              |
 | `src/services/glossary-service.ts`                | Glossary of a series                                                                                     |
 | `src/services/progress-service.ts`                | Reading position; `ProgressSaver` saves it in time                                                       |
 | `src/services/font-service.ts`                    | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
-| `src/services/system-service.ts`                  | System bars, Android's toolbar for selected text, last chance to save                                    |
+| `src/services/system-service.ts`                  | System bars, selected text, app shown and hidden, launched files                                         |
 | `src/services/media-service.ts`                   | `exportImage()`: saves the exact bytes of an image                                                       |
 | `src/store/settings-store.ts`                     | Current settings; `change()` saves at once, `adjust()` after a slider rests                              |
-| `src/store/library-store.ts`                      | Books, import, grid or list                                                                              |
+| `src/store/library-store.ts`                      | Books, series, shelves, filters, import, opening a file                                                  |
+| `src/store/library-actions.ts`                    | Changes to series and shelves, with messages                                                             |
+| `src/store/explorer-store.ts`                     | The open folder, selection, watched folders, scans                                                       |
+| `src/store/launch.ts`                             | `watchDevice()`: files from other apps, scans at the start and on return                                 |
 | `src/store/reader-store.ts`                       | The open ebook: engine, saver, controls, position, mode, styles, fonts                                   |
 | `src/store/comic-store.ts`                        | The open comic: preloader, saver, controls, position, mode                                               |
 | `src/store/annotation-store.ts`                   | Bookmarks, highlights and selected text of the open book; undo                                           |
 | `src/store/search-store.ts`                       | Term, results and progress of the search in the open book                                                |
 | `src/store/glossary-store.ts`                     | Cards of a series; undo                                                                                  |
-| `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast, places to return to     |
-| `src/pages/`                                      | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
+| `src/store/ui-store.ts`                           | Pages, sections and panels in the history; image, toast, places to return to                             |
+| `src/pages/`                                      | `LibraryPage`, `ExplorerPage`, `ReaderPage`, `SettingsPage`                                              |
 | `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
 | `src/styles/reader-themes.css`                    | Colours until the saved theme is known                                                                   |
 | `src/styles/index.css`                            | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`)                             |
@@ -96,9 +109,30 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 `ReaderPage` looks the book up and shows `ComicReader` or `EbookReader`. They share `ReaderHud`, `use-reader-page.ts` and
 `ReaderMessages`, but no store. `reader-store` refuses comics. The format in the database comes from the content, so a ZIP named `.cbr` is stored as `cbz`.
 
-A book lives in `books/<id>.<ext>` and `covers/<id>.<ext>`. Import writes the files first and the row
-last, delete does the opposite, so a listed book always has its file. The same goes for imported fonts:
+A book that was copied lives in `books/<id>.<ext>`, every cover in `covers/<id>.<ext>`. Import writes the files first
+and the row last, delete does the opposite, so a listed book always has its file. The same goes for imported fonts:
 `fonts/<id>.<ext>`, listed in the setting `customFonts`.
+
+## Navigation
+
+Addresses: `#/`, `#/series[/<id>]`, `#/shelves[/<id>]`, `#/explorer`, `#/settings`, `#/read/<id>`. `BottomNav` shows the sections
+Library, Explorer and Settings, and disappears in the reader.
+
+- `openPage()` adds a step to the history. `openSection()` does not pile them up: from every section, Back leads to the
+  library, and from there out of the app. The history state holds `depth`, the number of steps back to the first page.
+- The folders above the open one are in the history state (`trail`), not in the address.
+- Dialogs are panels like all others. `isDialog()` lists those that bring their own `<Toast>`.
+
+## Library
+
+```text
+picker, explorer, "Open with", scan -> library-store / explorer-store -> importBookFiles()   one file at a time
+  -> detectSeriesInfo() -> book row and series in one transaction -> bookIndexer.start()
+```
+
+- Series, shelves and what is remembered about them: [modules/search-and-series.md](modules/search-and-series.md).
+- Files, access and "Open with" on Android: [modules/android-native.md](modules/android-native.md).
+- `library-store.activity` is what the app is busy with, in words. Only one at a time. `launch.ts` waits for it.
 
 ## Settings
 
@@ -157,9 +191,10 @@ Details are in [modules/search-and-series.md](modules/search-and-series.md). Wha
 | Path                                                               | Purpose                                                           |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt`  | Custom plugin `KansoNative`                                       |
+| `android/app/src/main/java/app/kanso/reader/DeviceFiles.kt`        | Lists, reads and copies files of the device                       |
 | `android/app/src/main/java/app/kanso/reader/KansoWebView.kt`       | Hides Android's toolbar for selected text inside books            |
 | `android/app/src/main/res/layout/capacitor_bridge_layout_main.xml` | Puts that WebView in the place of Capacitor's                     |
-| `android/app/src/main/java/app/kanso/reader/MainActivity.java`     | Registers the plugin                                              |
+| `android/app/src/main/java/app/kanso/reader/MainActivity.java`     | Registers the plugin; forgets an old "Open with" after a restart  |
 | `src/adapters/native/kanso-native.ts`                              | TypeScript side of the plugin, `orFallback()`                     |
 | `src/adapters/native/android-back-button.ts`                       | Android Back: history first, then leaves the app                  |
 | `android/app/src/main/res/xml/network_security_config.xml`         | Allows HTTP to loopback only                                      |
@@ -167,21 +202,22 @@ Details are in [modules/search-and-series.md](modules/search-and-series.md). Wha
 
 `capacitor.settings.gradle` and `capacitor.build.gradle` are generated by `cap sync` but committed.
 
-Implemented in Kotlin so far: `hasAllFilesAccess`, `getBrightness`, `getInitialIntentFile`,
-`exportImageToGallery`, `setSelectionToolbar`. Calls to
-other SPEC §5 methods reject with `UNIMPLEMENTED`, and `orFallback()` turns that into a fallback.
+Not implemented in Kotlin yet: volume keys, setting the brightness, `invokeProcessText`. Calls to them reject with
+`UNIMPLEMENTED`, and `orFallback()` turns that into a fallback.
 `exportImageLossless` deliberately does not fall back, so a failed save is never reported as saved.
 
 ## File storage
 
-|                             | Web                                           | Android                                        |
-| --------------------------- | --------------------------------------------- | ---------------------------------------------- |
-| `storageKind` for app files | `opfs`                                        | `internal`                                     |
-| Location                    | OPFS `app-files/`, or IndexedDB `kanso-files` | app data folder, `app-files/`                  |
-| Reading                     | direct                                        | through the WebView's local server, not base64 |
+|                              | Web                                           | Android                                        |
+| ---------------------------- | --------------------------------------------- | ---------------------------------------------- |
+| `storageKind` for app files  | `opfs`                                        | `internal`                                     |
+| Location                     | OPFS `app-files/`, or IndexedDB `kanso-files` | app data folder, `app-files/`                  |
+| Explorer and watched folders | copied                                        | read in place: `external`, or `saf_uri`        |
+| "Import book", "Open with"   | copied                                        | copied; `file://` addresses are read in place  |
+| Reading                      | direct                                        | through the WebView's local server, not base64 |
 
-Pickers use `<input type="file">` everywhere. Android pickers do not filter by type, because Android
-knows no MIME type for most comic formats. Picked books are read one at a time, through `read()`.
+`isOwnFile(storageKind)` tells whether Kanso may delete a file. A file of the user is never changed or deleted, and there is no
+method that could. If it is gone, the reader says so, and importing it from its new place connects it with the book again.
 
 ## Tooling and tests
 
@@ -198,7 +234,7 @@ knows no MIME type for most comic formats. Picked books are read one at a time, 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer, comic import, comic viewer, annotations and search on the production build, where workers, WASM, fonts and code loaded on
+settings, image viewer, comic import, comic viewer, annotations, search, series, shelves and explorer on the production build, where workers, WASM, fonts and code loaded on
 demand can break).
 
 ## Invariants
@@ -218,6 +254,9 @@ demand can break).
 - Theme colours are defined in `core/themes.ts` only. The app uses `var(--kanso-…)`, chapters get values.
 - The engine styles `<ruby>` of the publisher, but never adds any.
 - Object URLs are revoked by whoever created them.
+- What the reader has decided about a series is never undone by an import, a scan or "Find series".
+- Files outside of the app's own folder are only ever read.
+- Scans never run while a book is open.
 - A tap on selected text, a highlight or a floating panel never turns the page or shows the controls.
 - Highlights are drawn from the app's document. Chapters never get `allow-scripts`.
 - Exported images are the bytes from the book. Nothing on that way may decode and encode them again.

@@ -1,19 +1,49 @@
-import { registerPlugin } from '@capacitor/core';
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { DirectoryEntry } from '@/adapters/filesystem/types';
+import type { LaunchFile } from './types';
 
 /**
  * TypeScript side of `KansoNativePlugin.kt` (SPEC.md §5). Methods without a native
  * implementation yet reject with the code `UNIMPLEMENTED`.
+ *
+ * A `path` of the device is either a real one or a `content://` address. Methods that use one reject
+ * with the code `NOT_FOUND` or `NO_ACCESS`.
  */
 export interface KansoNativePlugin {
   hasAllFilesAccess(): Promise<{ granted: boolean }>;
   requestAllFilesAccess(): Promise<{ granted: boolean }>;
+  /** Not sorted. Only has folders and files that may be books. */
+  listDirectory(options: { path: string }): Promise<{ entries: DirectoryEntry[] }>;
+  getDefaultStorageRoots(): Promise<{
+    roots: { label: string; path: string; isPicked: boolean }[];
+  }>;
+  /** `file` is null if it is gone, and `size` is -1 if nobody knows it. */
+  statFile(options: { path: string }): Promise<{
+    file: { size: number; modifiedAt: number } | null;
+  }>;
+  /** At most 4 MB in base64. Fewer bytes than asked for mean that the file ends there. */
+  readFileChunk(options: {
+    path: string;
+    offset: number;
+    length: number;
+  }): Promise<{ data: string }>;
+  /** `destination` is relative to the private files of the app. */
+  copyToAppFiles(options: { path: string; destination: string }): Promise<void>;
+  /** Access to these files ends when the app is closed. Empty if the user cancels. */
+  pickFiles(): Promise<{ files: { path: string; name: string }[] }>;
+  /** Access to the folder stays. Null if the user cancels. */
+  pickDirectory(): Promise<{ folder: { label: string; path: string } | null }>;
+  releaseDirectory(options: { path: string }): Promise<void>;
   /** `value` is 0..1, or -1 when the window follows the system brightness. */
   getBrightness(): Promise<{ value: number }>;
   setBrightness(options: { value: number }): Promise<void>;
-  /** `file` is null unless the app was launched through "Open with". */
-  getInitialIntentFile(): Promise<{
-    file: { path: string; name: string; storageKind: 'external' | 'saf_uri' } | null;
-  }>;
+  /** `file` is null unless the app was launched through "Open with". Only answers once. */
+  getInitialIntentFile(): Promise<{ file: LaunchFile | null }>;
+  /** Files that are opened with the app while it is running. */
+  addListener(
+    event: 'launchIntentFile',
+    listener: (file: LaunchFile) => void,
+  ): Promise<PluginListenerHandle>;
   /**
    * Copies a file from the app's cache folder into the gallery. `cachePath` is relative to that
    * folder. The image itself would be too large for a message to the native side.
@@ -41,6 +71,9 @@ export async function orFallback<T>(call: Promise<T>, fallback: T): Promise<T> {
 }
 
 function isUnsupported(error: unknown): boolean {
-  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  const code = errorCode(error);
   return code === 'UNIMPLEMENTED' || code === 'UNAVAILABLE';
 }
+
+export const errorCode = (error: unknown): unknown =>
+  error instanceof Error && 'code' in error ? error.code : undefined;

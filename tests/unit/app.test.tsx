@@ -6,7 +6,9 @@ import { App } from '@/App';
 import { DatabaseOpenError } from '@/adapters/database/types';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type * as AppStartup from '@/services/app-startup';
+import type * as FolderService from '@/services/folder-service';
 import type * as LibraryService from '@/services/library-service';
+import type * as SystemService from '@/services/system-service';
 import { useSettingsStore } from '@/store/settings-store';
 import { useUiStore } from '@/store/ui-store';
 
@@ -24,9 +26,21 @@ const system = vi.hoisted(() => ({
   onAppHidden: vi.fn<(listener: () => void) => Promise<() => void>>(() =>
     Promise.resolve(() => undefined),
   ),
+  onAppShown: vi.fn<(listener: () => void) => Promise<() => void>>(() =>
+    Promise.resolve(() => undefined),
+  ),
+  onLaunchFile: vi.fn<typeof SystemService.onLaunchFile>(() => Promise.resolve(() => undefined)),
 }));
 vi.mock('@/services/system-service', () => system);
+vi.mock('@/services/folder-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof FolderService>()),
+  listWatchedFolders: () => Promise.resolve([]),
+  scanAllWatchedFolders: () =>
+    Promise.resolve({ results: [], unavailable: [], isStopped: false, isCapped: false }),
+}));
 const saveSetting = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
+vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting }));
 
 beforeEach(() => {

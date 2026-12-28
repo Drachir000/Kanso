@@ -4,12 +4,14 @@ import { runMigrations } from '@/adapters/database/migrations';
 import { MemoryDatabase } from '@/adapters/database/web-db';
 import {
   deleteBook,
+  findFileProblem,
   getBookById,
   importBookFiles,
   listBooks,
   loadBookBytes,
   loadCoverObjectUrl,
   saveWritingMode,
+  toBookFile,
   type BookFile,
   type ImportResult,
   type LibraryBook,
@@ -334,5 +336,129 @@ describe('library', () => {
     await deleteBook(imported(result).id);
     expect(await listBooks()).toEqual([]);
     expect(logged).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('files of the device', () => {
+  const PATH = '/storage/emulated/0/Manga #3/100% Lantern.cbz';
+  const onDevice = (path = PATH) => toBookFile({ name: path.split('/').at(-1) ?? '', path });
+  /** Another app hands over a file that Kanso may only read for a moment. */
+  const lent = (path: string): BookFile => ({ ...onDevice(path), staysAccessible: false });
+
+  beforeEach(() => {
+    adapters.nativeHooks.isNativeAndroid = () => true;
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    adapters.fileSystem.putOnDevice(PATH, createCbz());
+  });
+
+  it('stay where they are, and only the cover is stored', async () => {
+    const write = vi.spyOn(adapters.fileSystem, 'writeAppFile');
+    const book = imported((await importBookFiles([onDevice()]))[0]);
+    expect(book).toMatchObject({
+      filePath: PATH,
+      storageKind: 'external',
+      fileSize: createCbz().length,
+      coverPath: `covers/${book.id}.png`,
+      pageCount: 4,
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(book.coverPath, comicPage(1));
+    expect(await loadBookBytes(book)).toEqual(createCbz());
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cover');
+    expect(await loadCoverObjectUrl(book)).toBe('blob:cover');
+  });
+
+  it('are NEVER deleted together with their book', async () => {
+    adapters.fileSystem.putOnDevice('content://documents/a', small().bytes);
+    const results = await importBookFiles([onDevice(), onDevice('content://documents/a')]);
+    const remove = vi.spyOn(adapters.fileSystem, 'deleteAppFile');
+    for (const book of results.map(imported)) {
+      expect(['external', 'saf_uri']).toContain(book.storageKind);
+      await deleteBook(book.id);
+      expect(remove).toHaveBeenLastCalledWith(book.coverPath);
+    }
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(await countRows(db, 'books')).toBe(0);
+    expect(adapters.fileSystem.files.size).toBe(0);
+    expect([...adapters.fileSystem.device.keys()]).toEqual([PATH, 'content://documents/a']);
+  });
+
+  it('leave nothing behind and stay untouched if the book cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(db, 'execute').mockRejectedValue(new Error('disk full'));
+    const remove = vi.spyOn(adapters.fileSystem, 'deleteAppFile');
+    expect(await importBookFiles([onDevice()])).toMatchObject([{ reason: 'not-saved' }]);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalledWith(PATH);
+    expect(adapters.fileSystem.device.has(PATH)).toBe(true);
+  });
+
+  it('are copied without passing through the app if access to them ends soon', async () => {
+    const uri = 'content://downloads/17';
+    adapters.fileSystem.putOnDevice(uri, small().bytes);
+    const copy = vi.spyOn(adapters.fileSystem, 'copyIntoAppFiles');
+    const book = imported((await importBookFiles([lent(uri)]))[0]);
+    expect(book).toMatchObject({ filePath: `books/${book.id}.epub`, storageKind: 'internal' });
+    expect(copy).toHaveBeenCalledExactlyOnceWith(uri, book.filePath);
+
+    adapters.fileSystem.device.delete(uri);
+    expect(await loadBookBytes(book)).toEqual(small().bytes);
+    await deleteBook(book.id);
+    expect(adapters.fileSystem.files.size).toBe(0);
+  });
+
+  it('are opened again without reading them', async () => {
+    const book = imported((await importBookFiles([onDevice()]))[0]);
+    adapters.fileSystem.reads.length = 0;
+    expect(await importBookFiles([onDevice()])).toEqual([{ status: 'duplicate', book }]);
+    expect(adapters.fileSystem.reads).toEqual([]);
+  });
+
+  it('explain why they cannot be opened', async () => {
+    const book = imported((await importBookFiles([onDevice()]))[0]);
+    const problem = () => loadBookBytes(book).then(() => 'none', findFileProblem);
+    expect(await problem()).toBe('none');
+    adapters.fileSystem.locked.add('/storage/emulated/0');
+    expect(await problem()).toBe('no-access');
+    adapters.fileSystem.locked.clear();
+    adapters.fileSystem.device.clear();
+    expect(await problem()).toBe('missing');
+    expect(findFileProblem(new Error('damaged'))).toBeNull();
+  });
+
+  it('belong to the same book as before if they were moved', async () => {
+    const book = imported((await importBookFiles([onDevice()]))[0]);
+    await db.execute('INSERT INTO progress (book_id, percent, updated_at) VALUES (?, 40, 1)', [
+      book.id,
+    ]);
+    // As long as the file is there, a copy of it changes nothing.
+    const moved = '/storage/emulated/0/Books/moved.cbz';
+    adapters.fileSystem.putOnDevice(moved, createCbz());
+    expect(await importBookFiles([onDevice(moved)])).toMatchObject([{ status: 'duplicate' }]);
+
+    adapters.fileSystem.device.delete(PATH);
+    const same = { ...book, percent: 40, filePath: moved };
+    expect(await importBookFiles([onDevice(moved)])).toEqual([
+      { status: 'reconnected', book: same },
+    ]);
+    expect(await getBookById(book.id)).toEqual(same);
+
+    // Kanso may also have lost access. Then a file from the picker becomes a copy of its own.
+    adapters.fileSystem.locked.add('/storage/emulated/0');
+    adapters.fileSystem.putOnDevice('content://picked/1', createCbz());
+    const [result] = await importBookFiles([lent('content://picked/1')]);
+    expect(result).toMatchObject({
+      status: 'reconnected',
+      book: { id: book.id, filePath: `books/${book.id}.cbz`, storageKind: 'internal' },
+    });
+    expect(await loadBookBytes(await getBookById(book.id).then((b) => b ?? book))).toEqual(
+      createCbz(),
+    );
+  });
+
+  it('are copied in a browser', async () => {
+    adapters.nativeHooks.isNativeAndroid = () => false;
+    const book = imported((await importBookFiles([onDevice()]))[0]);
+    expect(book).toMatchObject({ filePath: `books/${book.id}.cbz`, storageKind: 'opfs' });
+    expect(adapters.fileSystem.files.get(book.filePath)).toEqual(createCbz());
   });
 });

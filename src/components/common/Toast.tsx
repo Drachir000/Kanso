@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useLibraryStore } from '@/store/library-store';
-import { useUiStore } from '@/store/ui-store';
+import { sectionOf, useUiStore } from '@/store/ui-store';
 
 const VISIBLE_MS = 6000;
 const BUBBLE =
@@ -12,7 +12,8 @@ export function Toast() {
   const dismiss = useUiStore((state) => state.dismissToast);
   // The button to return from a jump is at the bottom, too.
   const isRaised = useUiStore((state) => state.returnStack.length > 0);
-  const isImporting = useLibraryStore((state) => state.isImporting);
+  const isAboveNav = useUiStore((state) => sectionOf(state.route) !== null);
+  const activity = useLibraryStore((state) => state.activity);
 
   useEffect(() => {
     if (!toast) return;
@@ -24,11 +25,11 @@ export function Toast() {
     // The container always exists, because screen readers only announce changes inside of it.
     <div
       role="status"
-      className={`pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-safe-4 ${isRaised ? 'pb-safe-20' : 'pb-safe-6'}`}
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-safe-4 ${isAboveNav ? 'pb-above-nav md:pb-safe-6' : isRaised ? 'pb-safe-20' : 'pb-safe-6'}`}
     >
-      {isImporting ? (
-        // Most imports finish before this fades in.
-        <p className={`${BUBBLE} animate-[fade-in_150ms_400ms_both]`}>Adding books…</p>
+      {activity !== null ? (
+        // Most of them finish before this fades in.
+        <p className={`${BUBBLE} animate-[fade-in_150ms_400ms_both]`}>{activity}</p>
       ) : (
         toast && (
           <div

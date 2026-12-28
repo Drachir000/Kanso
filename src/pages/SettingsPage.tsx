@@ -1,23 +1,12 @@
-import { ArrowLeft } from 'lucide-react';
-import { IconButton } from '@/components/common/IconButton';
 import { SafeAreaFrame } from '@/components/common/SafeAreaFrame';
 import { ThemePicker } from '@/components/common/ThemePicker';
 import { useSettingsStore } from '@/store/settings-store';
-import { useUiStore } from '@/store/ui-store';
 
 export function SettingsPage({ savesData }: { savesData: boolean }) {
-  const goBack = useUiStore((state) => state.goBack);
   const unsaved = useSettingsStore((state) => state.unsaved);
 
   return (
-    <SafeAreaFrame
-      header={
-        <>
-          <IconButton icon={ArrowLeft} label="Back" onClick={goBack} />
-          <h1 className="font-serif text-2xl">Settings</h1>
-        </>
-      }
-    >
+    <SafeAreaFrame header={<h1 className="font-serif text-2xl">Settings</h1>}>
       <div className="mt-4 max-w-xl">
         <ThemePicker />
         {(unsaved === 'theme' || unsaved === 'customTheme') && (

@@ -363,6 +363,51 @@ The glossary belongs to a series, but the app cannot group books yet. The first 
 the book unless the reader changes that. The book gets no volume number, because guessing one could reveal later
 volumes.
 
+## 044: Books in the explorer are read in place, and never deleted
+
+On Android, a file from the explorer or a watched folder is not copied. A collection of manga can easily have 100 GB,
+which nobody wants to have twice. Removing the book deletes the row, the cover and the text in the search index, but not the file.
+This does not depend on a check somewhere: `FileSystemAdapter` has no method that deletes or changes a file of the reader.
+
+The price: files can be moved or deleted at any time. The reader then says so, and position, notes and series stay.
+Importing the same content from its new place connects both again, by its hash.
+
+In a browser, all books are copied. Access to a folder of the computer can end with every restart, and a library that asks for
+permission before every book would be of little use.
+
+## 045: Files from other apps are copied, unless they have a real path
+
+The right to read a `content://` address from "Open with" ends when the activity does. Without a copy, "Continue Reading" would
+fail after the next restart. Kotlin copies from stream to stream, so the size does not matter. The same applies to files
+from "Import book". A `file://` address that can be read stays readable, so that one is not copied.
+
+## 046: Novel and manga of the same name are two series
+
+They share the name but not the volumes, so in one list there would be two volumes 1, and the first mention of a name could come from
+the wrong one. A series takes the kind of book that it consists of. If the reader merges both, it takes both from then on.
+
+Names with a plain number at the end (`Dune 2`, `Fahrenheit 451`) are only grouped once there is a second one with another number. A
+missing series is easier to correct than a wrong one, and a series of one volume is of no use to anybody.
+
+## 047: Decisions of the reader are remembered next to the schema
+
+`auto_detected = 0` protects the name of a series, but does not say what it was called before, or that a book was taken out on
+purpose. New tables would need a change of the locked schema. So there are records in `app_settings`, like the reading modes of
+comics (decision 032). They are read and written by `library-records.ts` only, and entries of deleted books and
+series are removed with them.
+
+## 048: Series of EPUB 3 are read past foliate-js
+
+`epub.js` contains `a ?? b ? x : y`, which JavaScript reads as `(a ?? b) ? x : y`. So as soon as a book has an EPUB 3
+collection, it returns the name from Calibre, which is usually empty. `readSeriesMetadata()` reads the package itself, like
+`readDeclaredWritingMode()` does. A patch would have to be checked with every update.
+
+## 049: Sections do not pile up in the history
+
+Whoever changes between Library, Explorer and Settings ten times does not want to press Back ten times. From a section, Back
+always leads to the library. The history state holds the number of steps to the first page, since browsers do not tell. Folders,
+series and books are real steps.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the

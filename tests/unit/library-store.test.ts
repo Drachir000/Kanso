@@ -16,6 +16,8 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   deleteBook: mocks.deleteBook,
   listBooks: () => Promise.resolve([]),
 }));
+vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
+vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: mocks.saveSetting }));
 
 const comic = { id: 'c', format: 'cbz', title: 'Tide' } as LibraryService.LibraryBook;

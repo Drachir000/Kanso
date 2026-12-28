@@ -3,16 +3,15 @@ import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { writeInChunks } from '@/adapters/chunked-write';
 import { copyToClipboard } from './clipboard';
-import { KansoNative, orFallback } from './kanso-native';
+import { errorCode, KansoNative, orFallback } from './kanso-native';
 import { onPageHidden } from './page-hidden';
-import { ExportUnavailableError, type NativeHooksAdapter } from './types';
+import { ExportUnavailableError, type LaunchFile, type NativeHooksAdapter } from './types';
 
 const SYSTEM_BRIGHTNESS = -1;
 /** Older versions of Android would need a permission for the whole storage. */
 const PERMISSION_DENIED = 'OS-PLUG-FILE-0007';
 
-const isPermissionProblem = (error: unknown) =>
-  error instanceof Error && 'code' in error && error.code === PERMISSION_DENIED;
+const isPermissionProblem = (error: unknown) => errorCode(error) === PERMISSION_DENIED;
 
 /** Bridges `KansoNativePlugin.kt` and Capacitor's system bar control. */
 export class AndroidNativeHooks implements NativeHooksAdapter {
@@ -95,8 +94,13 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
       .launched;
   }
 
-  async getLaunchIntentFile(): ReturnType<NativeHooksAdapter['getLaunchIntentFile']> {
+  async getLaunchIntentFile(): Promise<LaunchFile | null> {
     return (await orFallback(KansoNative.getInitialIntentFile(), { file: null })).file;
+  }
+
+  async onLaunchIntentFile(listener: (file: LaunchFile) => void): Promise<() => void> {
+    const handle = await KansoNative.addListener('launchIntentFile', listener);
+    return () => void handle.remove();
   }
 
   async onAppHidden(listener: () => void): Promise<() => void> {
@@ -108,5 +112,12 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
       stopPageEvents();
       void appState.remove();
     };
+  }
+
+  async onAppShown(listener: () => void): Promise<() => void> {
+    const appState = await App.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) listener();
+    });
+    return () => void appState.remove();
   }
 }

@@ -1,10 +1,25 @@
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
 import { BOOK_ACCEPT, FONT_ACCEPT, pickFile, pickFiles } from './file-input';
-import type { DirectoryEntry, FileSystemAdapter, PickedBookFile, PickedFile } from './types';
+import { KeyValueStore } from './indexed-db';
+import {
+  FileUnavailableError,
+  type DirectoryEntry,
+  type FileSystemAdapter,
+  type PickedBookFile,
+  type PickedFile,
+  type StorageRoot,
+} from './types';
+import { isFolderPath, WebFolders } from './web-folders';
+
+interface FileStat {
+  size: number;
+  modifiedAt: number;
+}
 
 interface AppFileStore {
   read(path: string): Promise<Uint8Array | null>;
+  stat(path: string): Promise<FileStat | null>;
   write(path: string, data: Uint8Array): Promise<void>;
   delete(path: string): Promise<void>;
 }
@@ -17,14 +32,13 @@ const isNotFound = (error: unknown) =>
 
 class OpfsFileStore implements AppFileStore {
   async read(path: string): Promise<Uint8Array | null> {
-    try {
-      const { folder, name } = await this.locate(path, false);
-      const file = await (await folder.getFileHandle(name)).getFile();
-      return new Uint8Array(await file.arrayBuffer());
-    } catch (error) {
-      if (isNotFound(error)) return null;
-      throw error;
-    }
+    const file = await this.open(path);
+    return file && new Uint8Array(await file.arrayBuffer());
+  }
+
+  async stat(path: string): Promise<FileStat | null> {
+    const file = await this.open(path);
+    return file && { size: file.size, modifiedAt: file.lastModified };
   }
 
   async write(path: string, data: Uint8Array): Promise<void> {
@@ -49,6 +63,16 @@ class OpfsFileStore implements AppFileStore {
     }
   }
 
+  private async open(path: string): Promise<File | null> {
+    try {
+      const { folder, name } = await this.locate(path, false);
+      return await (await folder.getFileHandle(name)).getFile();
+    } catch (error) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
+  }
+
   private async locate(path: string, create: boolean) {
     const segments = path.split('/');
     const name = segments.pop() ?? '';
@@ -60,56 +84,28 @@ class OpfsFileStore implements AppFileStore {
   }
 }
 
-const IDB_NAME = 'kanso-files';
-const IDB_STORE = 'files';
-
-const settled = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
-  });
-
-/** Resolves once the data is stored. A successful request alone can still be rolled back. */
-const committed = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error('IndexedDB transaction was aborted'));
-  });
-
 /** For browsers without writable OPFS files. */
 class IndexedDbFileStore implements AppFileStore {
-  private connection: Promise<IDBDatabase> | null = null;
+  private readonly files = new KeyValueStore('kanso-files', 'files');
 
   async read(path: string): Promise<Uint8Array | null> {
-    const transaction = await this.begin('readonly');
-    const value = await settled<unknown>(transaction.objectStore(IDB_STORE).get(path));
+    const value = await this.files.get(path);
     // Not `instanceof Uint8Array`: the value may have been created in another JavaScript realm.
     if (!ArrayBuffer.isView(value)) return null;
     return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
 
-  async write(path: string, data: Uint8Array): Promise<void> {
-    const transaction = await this.begin('readwrite');
-    transaction.objectStore(IDB_STORE).put(data, path);
-    await committed(transaction);
+  async stat(path: string): Promise<FileStat | null> {
+    const bytes = await this.read(path);
+    return bytes && { size: bytes.length, modifiedAt: 0 };
   }
 
-  async delete(path: string): Promise<void> {
-    const transaction = await this.begin('readwrite');
-    transaction.objectStore(IDB_STORE).delete(path);
-    await committed(transaction);
+  write(path: string, data: Uint8Array): Promise<void> {
+    return this.files.set(path, data);
   }
 
-  private async begin(mode: IDBTransactionMode): Promise<IDBTransaction> {
-    this.connection ??= this.open();
-    return (await this.connection).transaction(IDB_STORE, mode);
-  }
-
-  private open(): Promise<IDBDatabase> {
-    const request = indexedDB.open(IDB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(IDB_STORE);
-    return settled(request);
+  delete(path: string): Promise<void> {
+    return this.files.delete(path);
   }
 }
 
@@ -130,14 +126,25 @@ async function selectFileStore(): Promise<AppFileStore> {
 
 export class WebFileSystem implements FileSystemAdapter {
   private files: Promise<AppFileStore> | null = null;
+  private readonly folders = new WebFolders();
 
   async readFileBytes(path: string, storageKind: StorageKind): Promise<Uint8Array> {
-    if (storageKind !== 'opfs') {
-      throw new Error(`Storage kind "${storageKind}" is not available in the browser`);
+    if (isFolderPath(path)) {
+      return new Uint8Array(await (await this.folders.getFile(path)).arrayBuffer());
     }
+    checkKind(storageKind);
     const data = await (await this.store()).read(normalizeAppPath(path));
-    if (!data) throw new Error(`File not found: ${path}`);
+    if (!data) throw new FileUnavailableError('missing', path);
     return data;
+  }
+
+  async statFile(path: string, storageKind: StorageKind): Promise<FileStat | null> {
+    if (isFolderPath(path)) {
+      const { size, lastModified } = await this.folders.getFile(path);
+      return { size, modifiedAt: lastModified };
+    }
+    checkKind(storageKind);
+    return (await this.store()).stat(normalizeAppPath(path));
   }
 
   async writeAppFile(relativePath: string, data: Uint8Array): Promise<string> {
@@ -146,8 +153,16 @@ export class WebFileSystem implements FileSystemAdapter {
     return path;
   }
 
+  async copyIntoAppFiles(path: string, relativePath: string): Promise<string> {
+    return this.writeAppFile(relativePath, await this.readFileBytes(path, 'external'));
+  }
+
   async deleteAppFile(relativePath: string): Promise<void> {
     await (await this.store()).delete(normalizeAppPath(relativePath));
+  }
+
+  listDirectory(path: string): Promise<DirectoryEntry[]> {
+    return this.folders.listDirectory(path);
   }
 
   pickBookFiles(): Promise<PickedBookFile[]> {
@@ -158,10 +173,16 @@ export class WebFileSystem implements FileSystemAdapter {
     return pickFile({ accept: FONT_ACCEPT });
   }
 
-  // Browsers cannot browse the device, so these report "nothing there".
+  canPickDirectory(): boolean {
+    return this.folders.isSupported;
+  }
 
-  listDirectory(): Promise<DirectoryEntry[]> {
-    return Promise.resolve([]);
+  pickDirectory(): Promise<StorageRoot | null> {
+    return this.folders.pick();
+  }
+
+  releaseDirectory(path: string): Promise<void> {
+    return this.folders.release(path);
   }
 
   hasAllFilesAccess(): Promise<boolean> {
@@ -172,12 +193,19 @@ export class WebFileSystem implements FileSystemAdapter {
     return Promise.resolve(false);
   }
 
-  getDefaultStorageRoots(): Promise<{ label: string; path: string }[]> {
-    return Promise.resolve([]);
+  /** Only what the user has opened. Browsers show no other part of the computer. */
+  async getDefaultStorageRoots(): Promise<(StorageRoot & { isPicked: boolean })[]> {
+    if (!this.folders.isSupported) return [];
+    return (await this.folders.list()).map((folder) => ({ ...folder, isPicked: true }));
   }
 
   private store(): Promise<AppFileStore> {
     this.files ??= selectFileStore();
     return this.files;
   }
+}
+
+function checkKind(storageKind: StorageKind): void {
+  if (storageKind === 'opfs') return;
+  throw new Error(`Storage kind "${storageKind}" is not available in the browser`);
 }

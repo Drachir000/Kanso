@@ -45,7 +45,7 @@
 - Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open. On the web, `PRAGMA locking_mode = EXCLUSIVE;` must come first, which limits Kanso to one open tab.
 - **Single-Statement Rule**: Every `db.execute(sql, params)` call MUST contain strictly ONE SQL statement (required by `@capgo/capacitor-fast-sql`).
 - Every schema change increments `schema_migrations.version` and runs inside a transaction.
-- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`, `preset:comic`), `comicReadingModes` (book id → reading mode, only for comics where the user chose one), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`.
+- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`, `preset:comic`), `comicReadingModes` (book id → reading mode, only for comics where the user chose one), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`, `libraryFilters` (format, status, language and order of the list of books). Three more keys are records of the library rather than settings, and are read by `src/services/library-records.ts` only: `seriesAliases` (former names of renamed and merged series → series id), `standaloneBooks` (ids of books that the user took out of a series), and one `seenFiles:<watched folder id>` per watched folder (path → size and date of every file that a scan has already looked at).
 
 ```sql
 -- Migration tracking
@@ -293,16 +293,27 @@ export interface DirectoryEntry {
   extension?: string;
 }
 
+export interface StorageRoot { label: string; path: string }
+
+// Rejection of everything below that touches files of the user. `reason` is 'missing' or 'no-access'.
+export class FileUnavailableError extends Error { readonly reason: 'missing' | 'no-access' }
+
+// There is deliberately no method that changes or deletes a file of the user.
 export interface FileSystemAdapter {
   readFileBytes(path: string, storageKind: 'internal' | 'external' | 'saf_uri' | 'opfs'): Promise<Uint8Array>;
+  statFile(path: string, storageKind: StorageKind): Promise<{ size: number; modifiedAt: number } | null>; // null: the file is gone
   writeAppFile(relativePath: string, data: Uint8Array): Promise<string>;
+  copyIntoAppFiles(path: string, relativePath: string): Promise<string>; // Android: stream to stream in Kotlin
   deleteAppFile(relativePath: string): Promise<void>;
-  listDirectory(path: string): Promise<DirectoryEntry[]>;
+  listDirectory(path: string): Promise<DirectoryEntry[]>; // folders and supported files, folders first
   pickBookFiles(): Promise<Array<{ name: string; read(): Promise<Uint8Array>; externalPath?: string }>>; // read one at a time
   pickFontFile(): Promise<{ name: string; bytes: Uint8Array } | null>;
+  canPickDirectory(): boolean; // false in browsers without showDirectoryPicker()
+  pickDirectory(): Promise<StorageRoot | null>; // Android: SAF tree with a persisted grant; web: showDirectoryPicker()
+  releaseDirectory(path: string): Promise<void>;
   hasAllFilesAccess(): Promise<boolean>;
-  requestAllFilesAccess(): Promise<boolean>;
-  getDefaultStorageRoots(): Promise<Array<{ label: string; path: string }>>;
+  requestAllFilesAccess(): Promise<boolean>; // resolves when the user returns from the system settings
+  getDefaultStorageRoots(): Promise<Array<StorageRoot & { isPicked?: boolean }>>;
 }
 
 export interface NativeHooksAdapter {
@@ -317,8 +328,10 @@ export interface NativeHooksAdapter {
   getScreenBrightness(): Promise<number>; // 0.0..1.0 or -1 for system default
   setScreenBrightness(value: number): Promise<void>;
   invokeNativeTranslate(text: string): Promise<boolean>; // false if unavailable -> fallback to in-app sheet
-  getLaunchIntentFile(): Promise<{ path: string; name: string; storageKind: 'external' | 'saf_uri' } | null>;
+  getLaunchIntentFile(): Promise<{ path: string; name: string; storageKind: 'external' | 'saf_uri' } | null>; // answers once
+  onLaunchIntentFile(listener: (file: LaunchFile) => void): Promise<() => void>; // files that arrive while the app is running
   onAppHidden(listener: () => void): Promise<() => void>; // last chance to save: visibilitychange/pagehide + Android appStateChange
+  onAppShown(listener: () => void): Promise<() => void>;
 }
 ```
 
@@ -326,16 +339,20 @@ export interface NativeHooksAdapter {
 
 ## 5. Custom Kotlin Plugin Contract (`KansoNativePlugin.kt`)
 
-Plugin name: `KansoNative` (`package app.kanso.reader`):
-1. `hasAllFilesAccess()` / `requestAllFilesAccess()` — checks `Environment.isExternalStorageManager()` and opens `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`.
-2. `listDirectory({ path })` — enumerates directories & supported ebook/comic files (`.epub`, `.cbz`, `.cbr`, `.cb7`, `.mobi`, `.azw3`, `.fb2`).
-3. `readFileBase64({ path, uri })` / streaming chunk reader `readFileChunk({ path, offset, length })` — reads large archives (500MB+ colored manga) in 4MB chunks without triggering Android Binder `TransactionTooLargeException`.
+Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes a `path` of the device, that is a real path or a `content://` address. Such methods reject with the code `NOT_FOUND` or `NO_ACCESS` if the file is out of reach:
+1. `hasAllFilesAccess()` / `requestAllFilesAccess()` → `{ granted }` — checks `Environment.isExternalStorageManager()` and opens `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`. Answers when the user returns.
+2. `listDirectory({ path })` → `{ entries }` — enumerates directories & supported ebook/comic files (`.epub`, `.cbz`, `.cbr`, `.cb7`, `.mobi`, `.azw3`, `.fb2`), also in a picked SAF folder. `getDefaultStorageRoots()` → `{ roots }`: internal storage, SD cards, usual folders and picked folders.
+3. `readFileChunk({ path, offset, length })` → base64, at most 4 MB — reads large archives (500MB+ colored manga) without triggering Android Binder `TransactionTooLargeException`. Only used when the WebView's local server cannot stream the file.
 4. `exportImageToGallery({ cachePath, filename, mimeType })` → `{ savedPath }` — copies a file from the app's cache folder unmodified via `MediaStore.Images.Media` into `Pictures/Kanso/` (`RELATIVE_PATH`, `IS_PENDING`), zero re-encoding. The caller writes the cache file first and deletes it afterwards. Requires Android 10; older versions reject with `UNAVAILABLE`.
 5. `setVolumeKeyInterception({ enabled })` + `volumeKeyPressed` Capacitor event (`{ direction: 'up' | 'down' }`) — wired via `MainActivity.dispatchKeyEvent()`.
 6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread.
 7. `invokeProcessText({ text })` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly.
-8. `getInitialIntentFile()` — returns URI/file path if app was launched via Android `"Open With"`.
+8. `getInitialIntentFile()` + `launchIntentFile` Capacitor event — the file of an Android `"Open With"`. Every file is handed over exactly once: as the event if somebody listens, otherwise through the method. Relaunches from the recent apps are ignored.
 9. `setSelectionToolbar({ enabled })` — hides or shows Android's own floating toolbar for selected text. Hidden while a book is open, where Kanso has its own actions, and shown for text fields. Implemented in `KansoWebView`, because only the web view can change that toolbar.
+10. `statFile({ path })` → `{ file: { size, modifiedAt } | null }`; `copyToAppFiles({ path, destination })` — copies a file into the app's private storage, stream to stream.
+11. `pickFiles()` — the system's file picker for any number of books. `pickDirectory()` — `ACTION_OPEN_DOCUMENT_TREE` with a persisted read permission. `releaseDirectory({ path })` gives that up.
+
+`AndroidManifest.xml` declares `MANAGE_EXTERNAL_STORAGE` and three `ACTION_VIEW` filters: the MIME types of §2, `application/octet-stream` for `content://`, and file name suffixes.
 
 ---
 

@@ -23,6 +23,8 @@ export interface SyntheticEpubOptions {
   filler?: string;
   /** Markup of every paragraph, chapter by chapter. Replaces the numbered paragraphs. */
   chapterTexts?: readonly (readonly string[])[];
+  /** Raw markup for the `<metadata>` of the package, such as `epub3Series()`. */
+  packageMetadata?: string;
   /** Raw markup for the `<head>` of every chapter, e.g. a script that must never run. */
   chapterHead?: string;
   /** Raw markup placed right after the heading of the first chapter, e.g. links. */
@@ -131,6 +133,16 @@ export const ILLUSTRATED_BOOK = {
   firstChapterExtra: `<div><img src="../images/${PLATE.name}" alt="" style="width: 160px"/></div>`,
 } as const satisfies SyntheticEpubOptions;
 
+/** The way of EPUB 3 to name a series. An empty type leaves it out. */
+export const epub3Series = (name: string, position: number | string, type = 'series') =>
+  `<meta property="belongs-to-collection" id="series">${name}</meta>` +
+  (type && `<meta refines="#series" property="collection-type">${type}</meta>`) +
+  `<meta refines="#series" property="group-position">${position}</meta>`;
+
+/** The way of Calibre, which older books use, too. */
+export const calibreSeries = (name: string, index: number | string) =>
+  `<meta name="calibre:series" content="${name}"/><meta name="calibre:series_index" content="${index}"/>`;
+
 const xhtml = (title: string, head: string, body: string) => `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
@@ -163,6 +175,7 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
     images = {},
     fixedPages = false,
     filler = FILLER,
+    packageMetadata = '',
     chapterHead = '',
     firstChapterExtra = '',
   } = options;
@@ -236,6 +249,7 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
 ${version === 3 ? '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>' : ''}
 ${fixedPages ? '<meta property="rendition:layout">pre-paginated</meta>' : ''}
 ${version === 2 && cover ? '<meta name="cover" content="cover"/>' : ''}
+${packageMetadata}
 </metadata>
 <manifest>${manifest.join('\n')}</manifest>
 <spine${version === 2 ? ' toc="ncx"' : ''}${direction ? ` page-progression-direction="${direction}"` : ''}>

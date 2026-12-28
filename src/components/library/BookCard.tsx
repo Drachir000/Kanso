@@ -7,7 +7,13 @@ import { useUiStore } from '@/store/ui-store';
 import { BookCover } from './BookCover';
 
 /** One book. Opens on tap; the menu button, a right click or a long press show its actions. */
-export function BookCard({ book, view }: { book: LibraryBook; view: LibraryView }) {
+export function BookCard(props: {
+  book: LibraryBook;
+  view: LibraryView;
+  /** Which volume it is, in the list of a series. */
+  number?: number | null;
+}) {
+  const { book, view, number = null } = props;
   const openPage = useUiStore((state) => state.openPage);
   const openPanel = useUiStore((state) => state.openPanel);
   const showActions = () => openPanel({ kind: 'book-actions', bookId: book.id });
@@ -22,6 +28,9 @@ export function BookCard({ book, view }: { book: LibraryBook; view: LibraryView 
       }}
       className={`relative select-none ${isGrid ? '' : 'flex items-center gap-4 py-2'}`}
     >
+      {number !== null && (
+        <span className="w-8 shrink-0 text-center text-muted tabular-nums">{number}</span>
+      )}
       <div className={isGrid ? '' : 'w-11 shrink-0'}>
         <BookCover book={book} />
       </div>

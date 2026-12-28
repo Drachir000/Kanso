@@ -5,6 +5,7 @@ import {
   type ReadingPreferences,
   type TextLayout,
 } from '@/core/reading-mode';
+import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ImageFile } from '@/core/image-file';
 import type { JumpTarget } from '@/core/navigation-history';
 import {
@@ -128,6 +129,8 @@ vi.mock('@/services/annotation-service', async (importOriginal) => ({
   ...(await importOriginal<typeof AnnotationService>()),
   ...annotations,
 }));
+vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
+vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: services.saveSetting }));
 vi.mock('@/services/font-service', () => ({
   FontLoader: vi.fn(() => ({ load: services.loadFonts, close: services.closeFonts })),
@@ -238,7 +241,20 @@ describe('opening a book', () => {
     services.getBookById.mockRejectedValue(new Error('broken'));
     open();
     await vi.waitFor(() => expect(phase()).toBe('unreadable'));
-    expect(useReaderStore.getState().problem).toBe('broken');
+    expect(useReaderStore.getState()).toMatchObject({ problem: 'broken', fileProblem: null });
+  });
+
+  it.each(['missing', 'no-access'] as const)('says when the file is %s', async (reason) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    services.loadBookBytes.mockRejectedValue(new FileUnavailableError(reason, '/sdcard/a.epub'));
+    const close = open();
+    await vi.waitFor(() => expect(phase()).toBe('unreadable'));
+    expect(useReaderStore.getState().fileProblem).toBe(reason);
+    // The place in the book is kept for when the file is back.
+    expect(services.markOpened).not.toHaveBeenCalled();
+    close();
+    expect(services.schedule).not.toHaveBeenCalled();
+    expect(useReaderStore.getState().fileProblem).toBeNull();
   });
 
   it('closing the first of two quick opens does not affect the second', async () => {

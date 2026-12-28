@@ -74,8 +74,22 @@ export class WebNativeHooks implements NativeHooksAdapter {
     return Promise.resolve(null);
   }
 
+  onLaunchIntentFile(): Promise<() => void> {
+    return Promise.resolve(() => undefined);
+  }
+
   onAppHidden(listener: () => void): Promise<() => void> {
     return Promise.resolve(onPageHidden(listener));
+  }
+
+  onAppShown(listener: () => void): Promise<() => void> {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') listener();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return Promise.resolve(() =>
+      document.removeEventListener('visibilitychange', onVisibilityChange),
+    );
   }
 }
 

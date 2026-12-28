@@ -3,7 +3,7 @@
  *
  * The local server of Capacitor does not say how long a file is. Without that, `arrayBuffer()` has
  * to guess and copies everything whenever its buffer is full, which takes several times the memory
- * of a large comic. A wrong `size` only costs that advantage.
+ * of a large comic. A wrong `size` only costs that advantage, and so does 0 if nobody knows it.
  */
 export async function readWithSize(
   response: Response,

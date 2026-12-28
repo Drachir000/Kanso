@@ -15,7 +15,8 @@ import { SettingsSheet } from './SettingsSheet';
 import { useImmersiveMode, useOwnSelectionMenu, useReaderKeys } from './use-reader-page';
 
 export function EbookReader({ bookId }: { bookId: string }) {
-  const { phase, problem, book, position, pageBookmarkId, hudVisible } = useReaderStore();
+  const { phase, problem, fileProblem, book, position, pageBookmarkId, hudVisible } =
+    useReaderStore();
   const { setHudVisible, handleKey, seek, bookmarkPage, returnFromJump, stayHere, lookUp } =
     useReaderStore.getState();
   const panel = useUiStore((state) => state.panel);
@@ -86,7 +87,12 @@ export function EbookReader({ bookId }: { bookId: string }) {
           {panel?.kind === 'bookmark' && <BookmarkLabel key={panel.id} id={panel.id} />}
         </>
       )}
-      {failed && <ReaderProblem missing={phase === 'missing'} problem={problem} />}
+      {failed && (
+        <ReaderProblem
+          kind={phase === 'missing' ? 'unknown-book' : (fileProblem ?? 'unreadable')}
+          detail={problem}
+        />
+      )}
     </>
   );
 }

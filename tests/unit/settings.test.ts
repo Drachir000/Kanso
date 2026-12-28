@@ -36,6 +36,7 @@ describe('settings service', () => {
       furigana: 'show',
       'preset:comic': DEFAULT_COMIC_PRESET,
       comicReadingModes: {},
+      libraryFilters: { format: 'all', status: 'all', language: null, sort: 'added_at' },
     });
   });
 

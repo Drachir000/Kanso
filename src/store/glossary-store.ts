@@ -10,8 +10,9 @@ import {
   type GlossaryCard,
   type NewGlossaryEntry,
 } from '@/services/glossary-service';
+import { createQueue } from '@/core/queue';
 import { normalizeQuery } from '@/core/search-text';
-import { attempt, createQueue, notify } from './attempt';
+import { attempt, notify } from './attempt';
 import { useSearchStore } from './search-store';
 
 interface GlossaryState {

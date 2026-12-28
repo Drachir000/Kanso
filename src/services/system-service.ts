@@ -1,5 +1,8 @@
 import { getAdapters } from '@/adapters';
+import type { LaunchFile } from '@/adapters/native/types';
 import type { ResolvedTheme } from '@/core/themes';
+
+export type { LaunchFile } from '@/adapters/native/types';
 
 /**
  * Hides or shows Android's system bars. Does nothing in a browser, where it would switch the
@@ -24,4 +27,22 @@ export async function applySystemBarsTheme(theme: ResolvedTheme): Promise<void> 
 /** Reports the last chance to save something. Resolves to a function that stops listening. */
 export function onAppHidden(listener: () => void): Promise<() => void> {
   return getAdapters().nativeHooks.onAppHidden(listener);
+}
+
+/** Reports that the app is on the screen again. Resolves to a function that stops listening. */
+export function onAppShown(listener: () => void): Promise<() => void> {
+  return getAdapters().nativeHooks.onAppShown(listener);
+}
+
+/**
+ * Reports every file that another app asks Kanso to open, starting with the one that it was
+ * started with. Resolves to a function that stops listening.
+ */
+export async function onLaunchFile(listener: (file: LaunchFile) => void): Promise<() => void> {
+  const { nativeHooks } = getAdapters();
+  // In this order, or a file could arrive in between and get lost.
+  const stop = await nativeHooks.onLaunchIntentFile(listener);
+  const first = await nativeHooks.getLaunchIntentFile();
+  if (first) listener(first);
+  return stop;
 }

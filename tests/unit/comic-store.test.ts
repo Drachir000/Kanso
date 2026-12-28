@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ComicInfo } from '@/core/comic-info';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type { DisplayImage } from '@/engines/comic/image-decoder';
@@ -43,6 +44,8 @@ vi.mock('@/services/annotation-service', async (importOriginal) => ({
   ...(await importOriginal<typeof AnnotationService>()),
   ...annotations,
 }));
+vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
+vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: mocks.saveSetting }));
 vi.mock('@/services/progress-service', () => ({
   getProgress: mocks.getProgress,
@@ -162,8 +165,21 @@ describe('opening a comic', () => {
     mocks.openArchive.mockRejectedValue(new Error('A part of the archive is missing'));
     store().openComic(book);
     await vi.waitFor(() => expect(store().phase).toBe('unreadable'));
-    expect(store().problem).toBe('A part of the archive is missing');
+    expect(store()).toMatchObject({
+      problem: 'A part of the archive is missing',
+      fileProblem: null,
+    });
     expect(mocks.markOpened).not.toHaveBeenCalled();
+  });
+
+  it('says when the file of a comic was moved, and keeps the place in it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.loadBookBytes.mockRejectedValue(new FileUnavailableError('missing', '/sdcard/a.cbz'));
+    const close = store().openComic(book);
+    await vi.waitFor(() => expect(store().phase).toBe('unreadable'));
+    expect(store().fileProblem).toBe('missing');
+    close();
+    expect(mocks.schedule).not.toHaveBeenCalled();
   });
 
   it('closes an archive that was still opening when the reader left', async () => {

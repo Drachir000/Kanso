@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
+  allBooks,
   chapterFrame,
   dragMouse,
   epubFile,
@@ -217,7 +218,7 @@ test('marks a book as finished at its last page', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await readerPosition(page)).percent).toBe('100%');
   await page.goBack();
-  await expect(page.getByText('Finished')).toBeVisible();
+  await expect(allBooks(page).getByText('Finished')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Continue Reading' })).toHaveCount(0);
 });
 

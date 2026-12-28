@@ -19,14 +19,32 @@ stopped.
 - [x] Manga and comic viewer: right to left, left to right, vertical pages and webtoons
 - [x] Bookmarks, highlights and notes
 - [x] Full-text search, spoiler-free "First mention" lookup and series glossary
-- [ ] Series grouping, shelves and device file browser
+- [x] Series, shelves, filters, device file browser with watched folders, and "Open with" on Android
 - [ ] On-demand kanji hints, offline dictionary, vocabulary export, translation
 - [ ] Jellyfin client
 - [ ] Volume-key page turns, reading stats, backup and restore
 
+## Library
+
+- **Series**: volumes find together when you add them. Kanso looks at the metadata of the book, then at `ComicInfo.xml`, then at the
+  title and the file name (`Vol. 3`, `v03`, `#12`, `第3巻`, `Band 4`). A novel and the manga of the same name stay apart.
+- **Correct a series**: open it to rename, merge or reorder it, or to add books. "Series" in the actions of a book (`⋮`) sets its
+  series and number, or takes it out. Kanso never undoes what you decided, and new volumes still find a renamed series.
+- **Find series**: at the end of the Series tab. Looks through books that you added with an older version.
+- **Shelves**: collections of your own. A book can be on several of them.
+- **Filters**: by title, author, format, language and reading status, with four sort orders. They are remembered.
+- **Explorer**: browse the folders of your device, tap a file to read it, or select several to add them. Switch on _Watch
+  Folder_, and new books in it are added when you open Kanso.
+  - On Android, choose between access to all files and a single folder. Books are read from where they are, and take up no extra
+    space. If you move such a file, add it again from its new place: your progress and notes are kept.
+  - In Chrome and Edge, you can open folders of the computer. Other browsers only offer to pick files.
+- **Open with** (Android): tap a book in Files or in your downloads and choose Kanso. It opens right away.
+- **Removing a book** never deletes your own file, only the copy that Kanso made.
+
 ## Reading
 
 - **Add books**: "Import book" in the library takes one or more `.epub` files. Kanso keeps its own copy.
+  The Explorer reads books right from their folder on Android, without a copy.
   MOBI, AZW3 and FB2 files are accepted too, but are untested so far. Copy-protected books (DRM) are not supported.
 - **Add comics**: the same button takes `.cbz`, `.cbr` and `.cb7` files. Kanso looks at the content, so a wrong
   file ending does not matter. Title and author come from `ComicInfo.xml` if the comic has one. Archives with a password
@@ -58,8 +76,8 @@ stopped.
 - **Search**: tap the magnifying glass, or select text and tap it there. Works in EPUB books, offline. Kanso prepares books for
   that in the background after the import.
 - **First mention**: select a name and tap the clock to see where it came up first, in this book and in earlier volumes
-  of its series. Nothing from after your current place is shown. Kanso cannot set volume numbers yet, so for now
-  this covers the open book.
+  of its series. Nothing from after your current place is shown. Volumes without a number are left out, because
+  nobody can tell whether they come earlier. You can set the number in the actions of the book.
 - **Series glossary**: pin a name from there, with a description of your own. All volumes of a series share it.
 - **Jump and return**: after a jump, _Return to …_ at the bottom leads back to exactly where you were, even into another
   book. `×` means that you stay. Until then, a look into another volume does not change your place in it.

@@ -13,6 +13,7 @@ const { plugin, systemBars, app, filesystem } = vi.hoisted(() => ({
     exportImageToGallery: vi.fn(),
     invokeProcessText: vi.fn(),
     setSelectionToolbar: vi.fn(),
+    addListener: vi.fn(),
   },
   systemBars: { hide: vi.fn(), show: vi.fn(), setStyle: vi.fn() },
   app: { addListener: vi.fn() },
@@ -46,6 +47,45 @@ describe('AndroidNativeHooks', () => {
     expect(await hooks.getScreenBrightness()).toBe(-1);
     expect(await hooks.getLaunchIntentFile()).toBeNull();
     await expect(hooks.setScreenBrightness(0.5)).resolves.toBeUndefined();
+  });
+
+  it('hands over the file that the app was opened with', async () => {
+    const file = { path: 'content://downloads/17', name: 'Slime 3.cbz', storageKind: 'saf_uri' };
+    plugin.getInitialIntentFile.mockResolvedValueOnce({ file }).mockResolvedValue({ file: null });
+    expect(await hooks.getLaunchIntentFile()).toEqual(file);
+    expect(await hooks.getLaunchIntentFile()).toBeNull();
+  });
+
+  it('reports files that are opened while the app is running, until nobody listens', async () => {
+    const remove = vi.fn(() => Promise.resolve());
+    plugin.addListener.mockResolvedValue({ remove });
+    const listener = vi.fn();
+    const stop = await hooks.onLaunchIntentFile(listener);
+    const [event, report] = plugin.addListener.mock.calls[0] as [string, (file: unknown) => void];
+    expect(event).toBe('launchIntentFile');
+    const file = { path: '/storage/emulated/0/a.epub', name: 'a.epub', storageKind: 'external' };
+    report(file);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(file);
+    stop();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells when the app is on the screen again', async () => {
+    const remove = vi.fn(() => Promise.resolve());
+    app.addListener.mockResolvedValue({ remove });
+    const listener = vi.fn();
+    const stop = await hooks.onAppShown(listener);
+    const [event, report] = app.addListener.mock.lastCall as [
+      string,
+      (state: { isActive: boolean }) => void,
+    ];
+    expect(event).toBe('appStateChange');
+    report({ isActive: false });
+    expect(listener).not.toHaveBeenCalled();
+    report({ isActive: true });
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('reports real failures instead of hiding them', async () => {

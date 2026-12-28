@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ImportFailure, ImportResult, LibraryBook } from '@/services/library-service';
 import { describeImport } from '@/store/import-message';
 
-const ok = (status: 'imported' | 'duplicate', title = 'Emma'): ImportResult => ({
+const ok = (status: 'imported' | 'duplicate' | 'reconnected', title = 'Emma'): ImportResult => ({
   status,
   book: { title } as LibraryBook,
 });
@@ -31,6 +31,8 @@ describe('describeImport', () => {
       'Added 1 book. 1 was already in your library. Couldn’t add a.epub, b.txt.',
     ],
     [[ok('duplicate'), ok('duplicate')], '2 were already in your library.'],
+    [[ok('reconnected')], 'Found “Emma” again. You can go on where you left off.'],
+    [[ok('imported'), ok('reconnected')], 'Added 1 book. Found 1 book again.'],
   ])('%#: %s', (results, message) => {
     expect(describeImport(results)).toBe(message);
   });

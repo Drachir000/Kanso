@@ -207,6 +207,8 @@ describe('readComicMetadata', () => {
       language: 'ja',
       pageCount: 4,
       cover: { bytes: comicPage(1), filename: 'cover.png', mimeType: 'image/png' },
+      // Decides about the series of the comic.
+      comicInfo: expect.objectContaining({ series: 'Lantern & Tide', seriesIndex: 2 }) as unknown,
     });
     expect(workers()[0]?.isTerminated).toBe(true);
   });

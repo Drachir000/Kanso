@@ -9,7 +9,12 @@ import { stepTowards } from '@/core/reading-mode';
 import type { AppSettings, Bookmark } from '@/core/types';
 import { ComicArchive } from '@/engines/comic/comic-archive';
 import { ComicPreloader, type LivePages } from '@/engines/comic/preloader';
-import { loadBookBytes, type LibraryBook } from '@/services/library-service';
+import {
+  findFileProblem,
+  loadBookBytes,
+  type FileProblem,
+  type LibraryBook,
+} from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
@@ -29,6 +34,8 @@ interface ComicData {
   phase: 'opening' | 'reading' | 'unreadable';
   /** Technical reason why a comic is unreadable. */
   problem: string | null;
+  /** Set if the problem is that the file is gone, or that there is no access to it. */
+  fileProblem: FileProblem | null;
   book: LibraryBook | null;
   info: ComicInfo | null;
   /** Null for pages whose size is not known yet. */
@@ -69,6 +76,7 @@ interface ComicState extends ComicData {
 const CLOSED: ComicData = {
   phase: 'opening',
   problem: null,
+  fileProblem: null,
   book: null,
   info: null,
   sizes: [],
@@ -169,7 +177,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
         if (isClosed()) return;
         console.error('Could not open the comic', error);
         const problem = error instanceof Error ? error.message : String(error);
-        set({ phase: 'unreadable', problem });
+        set({ phase: 'unreadable', problem, fileProblem: findFileProblem(error) });
       });
 
       return () => {

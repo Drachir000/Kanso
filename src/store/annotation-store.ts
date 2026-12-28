@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { compareBookmarks, compareHighlights } from '@/core/annotation-export';
 import type { HighlightColor } from '@/core/highlight-colors';
+import { createQueue } from '@/core/queue';
 import type { Book, Bookmark, Highlight } from '@/core/types';
 import type { TextSelection } from '@/engines/epub/foliate-wrapper';
 import {
@@ -18,7 +19,7 @@ import {
   updateBookmarkLabel,
   updateHighlight,
 } from '@/services/annotation-service';
-import { attempt, createQueue, notify } from './attempt';
+import { attempt, notify } from './attempt';
 import { useUiStore } from './ui-store';
 
 interface AnnotationData {

@@ -1,7 +1,8 @@
 import { getAdapters } from '@/adapters';
-import { normalizeSortTitle } from '@/core/book-text';
 import { normalizeText } from '@/core/chapter-text';
 import type { GlossaryEntry } from '@/core/types';
+import { getBookById } from './book-query';
+import { cleanSeriesName, findOrCreateSeries } from './series-service';
 
 /** An entry together with what its source is called now. */
 export interface GlossaryCard extends GlossaryEntry {
@@ -117,35 +118,16 @@ export async function createSeriesAndPin({
   entry: NewGlossaryEntry;
 }): Promise<GlossaryEntry> {
   const { database } = getAdapters();
-  const name = normalizeText(seriesName);
-  if (name === '') throw new TypeError('A series needs a name');
+  const name = cleanSeriesName(seriesName);
   cleanTerm(entry.term);
   return database.transaction(async () => {
-    const [book] = await database.query<{ series_id: string | null }>(
-      'SELECT series_id FROM books WHERE id = ?',
-      [bookId],
-    );
-    let seriesId = book?.series_id ?? (await findSeries(name));
-    if (seriesId === null) {
-      seriesId = crypto.randomUUID();
-      const now = Date.now();
-      await database.execute(
-        `INSERT INTO series (id, name, sort_name, auto_detected, created_at, updated_at)
-         VALUES (?, ?, ?, 0, ?, ?)`,
-        [seriesId, name, normalizeSortTitle(name), now, now],
-      );
-    }
+    const book = await getBookById(bookId);
+    if (!book) throw new Error('This book is not in the library');
+    if (book.seriesId !== null) return pinToGlossary({ ...entry, seriesId: book.seriesId });
+    const seriesId = await findOrCreateSeries(name, book, { autoDetected: false });
     await database.execute('UPDATE books SET series_id = ? WHERE id = ?', [seriesId, bookId]);
     return pinToGlossary({ ...entry, seriesId });
   });
-}
-
-async function findSeries(name: string): Promise<string | null> {
-  const all = await getAdapters().database.query<{ id: string; name: string }>(
-    'SELECT id, name FROM series ORDER BY created_at',
-  );
-  const wanted = name.toLowerCase();
-  return all.find((series) => normalizeText(series.name).toLowerCase() === wanted)?.id ?? null;
 }
 
 function cleanTerm(term: string): string {

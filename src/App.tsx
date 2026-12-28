@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { BottomNav } from '@/components/common/BottomNav';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { StartupError, StartupLoading } from '@/components/common/StartupScreen';
 import { highlightVariables, themeVariables } from '@/components/common/theme-variables';
@@ -7,14 +8,16 @@ import { ImageLightbox } from '@/components/lightbox/ImageLightbox';
 import { bookPanelTab } from '@/components/panels/BookPanel';
 import { lookupPanelTab } from '@/components/panels/LookupPanel';
 import { resolveTheme } from '@/core/themes';
+import { ExplorerPage } from '@/pages/ExplorerPage';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { describeStartupFailure, startApp, type StartupFailure } from '@/services/app-startup';
 import { applySystemBarsTheme, onAppHidden } from '@/services/system-service';
+import { watchDevice } from '@/store/launch';
 import { useLibraryStore } from '@/store/library-store';
 import { useSettingsStore } from '@/store/settings-store';
-import { useUiStore } from '@/store/ui-store';
+import { isDialog, useUiStore } from '@/store/ui-store';
 
 type Startup =
   | { phase: 'loading' }
@@ -34,17 +37,20 @@ function AppContent() {
   const lightbox = useUiStore((state) => state.lightbox);
   // Messages have to be inside of the dialog that covers the page.
   const showsOwnToast = useUiStore(
-    ({ panel }) => bookPanelTab(panel) !== null || lookupPanelTab(panel) !== null,
+    ({ panel }) =>
+      isDialog(panel) || bookPanelTab(panel) !== null || lookupPanelTab(panel) !== null,
   );
   const closePanel = useUiStore((state) => state.closePanel);
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');
+  useDeviceEvents(startup.phase === 'ready');
 
   if (startup.phase === 'loading') return <StartupLoading />;
   if (startup.phase === 'failed') return <StartupError failure={startup.failure} />;
   return (
     <>
       <CurrentPage savesData={startup.savesData} />
+      <BottomNav />
       {lightbox && <ImageLightbox image={lightbox} onClose={closePanel} />}
       {!lightbox && !showsOwnToast && <Toast />}
     </>
@@ -55,7 +61,8 @@ function CurrentPage({ savesData }: { savesData: boolean }) {
   const route = useUiStore((state) => state.route);
   if (route.page === 'reader') return <ReaderPage key={route.bookId} bookId={route.bookId} />;
   if (route.page === 'settings') return <SettingsPage savesData={savesData} />;
-  return <LibraryPage savesData={savesData} />;
+  if (route.page === 'explorer') return <ExplorerPage trail={route.trail} />;
+  return <LibraryPage route={route} savesData={savesData} />;
 }
 
 function useStartup(): Startup {
@@ -114,4 +121,9 @@ function useSavingOnExit(isKnown: boolean): void {
     const listening = onAppHidden(() => void useSettingsStore.getState().flush());
     return () => void listening.then((stop) => stop());
   }, [isKnown]);
+}
+
+/** Files that other apps hand over, and new books in watched folders. */
+function useDeviceEvents(isKnown: boolean): void {
+  useEffect(() => (isKnown ? watchDevice() : undefined), [isKnown]);
 }

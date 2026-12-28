@@ -2,6 +2,13 @@ export class ExportUnavailableError extends Error {
   override readonly name = 'ExportUnavailableError';
 }
 
+/** A file that another app asked Kanso to open. */
+export interface LaunchFile {
+  path: string;
+  name: string;
+  storageKind: 'external' | 'saf_uri';
+}
+
 /** Contract from SPEC.md §4. */
 export interface NativeHooksAdapter {
   isNativeAndroid(): boolean;
@@ -37,14 +44,18 @@ export interface NativeHooksAdapter {
   setScreenBrightness(value: number): Promise<void>;
   /** False when unavailable, so the caller can fall back to the in-app sheet. */
   invokeNativeTranslate(text: string): Promise<boolean>;
-  getLaunchIntentFile(): Promise<{
-    path: string;
-    name: string;
-    storageKind: 'external' | 'saf_uri';
-  } | null>;
+  /** The file that the app was opened with. Only reported once. */
+  getLaunchIntentFile(): Promise<LaunchFile | null>;
+  /**
+   * Reports files that other apps open while this one is running. Each file is reported either here
+   * or by `getLaunchIntentFile()`, never by both. Resolves to a function that stops listening.
+   */
+  onLaunchIntentFile(listener: (file: LaunchFile) => void): Promise<() => void>;
   /**
    * Reports that the app leaves the screen and may be closed without further notice. May report
    * the same moment more than once. Resolves to a function that stops listening.
    */
   onAppHidden(listener: () => void): Promise<() => void>;
+  /** Reports that the app is on the screen again. Resolves to a function that stops listening. */
+  onAppShown(listener: () => void): Promise<() => void>;
 }

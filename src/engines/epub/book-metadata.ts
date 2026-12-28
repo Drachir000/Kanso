@@ -1,5 +1,6 @@
 import type { FoliateBook } from 'foliate-js/view.js';
 import { joinContributors, pickLanguage, pickText, titleFromFilename } from '@/core/book-text';
+import type { EpubCollection, EpubSeriesMetadata } from '@/core/series-parser';
 import type { WritingMode } from '@/core/types';
 
 export interface BookCover {
@@ -14,6 +15,8 @@ export interface ExtractedBookMetadata {
   /** What the book declares about itself. `auto` when it says nothing. */
   writingMode: WritingMode;
   cover: BookCover | null;
+  /** Null for formats that cannot name a series. */
+  series: EpubSeriesMetadata | null;
 }
 
 /** Parses an ebook without rendering it. Rejects when the file is damaged or not an ebook. */
@@ -45,6 +48,44 @@ export async function extractMetadata(
     language: pickLanguage(language),
     writingMode: readDeclaredWritingMode(book),
     cover: await readCover(book),
+    series: readSeriesMetadata(book),
+  };
+}
+
+/**
+ * The series that the package of the book names. foliate-js reads it too, but loses the name of a
+ * series that is written the way of EPUB 3.
+ */
+export function readSeriesMetadata(book: FoliateBook): EpubSeriesMetadata | null {
+  const metas = [...(book.resources?.opf.querySelectorAll('metadata meta') ?? [])];
+  if (metas.length === 0) return null;
+  const property = (meta: Element) => meta.getAttribute('property')?.trim();
+  const text = (meta: Element | undefined) => meta?.textContent.trim() ?? '';
+  const content = (name: string) =>
+    metas.find((meta) => meta.getAttribute('name') === name)?.getAttribute('content') ?? '';
+
+  const collections = metas
+    // One that refines another only describes in which collection that one is.
+    .filter((meta) => property(meta) === 'belongs-to-collection' && !meta.hasAttribute('refines'))
+    .map((meta): EpubCollection => {
+      const refinement = (name: string) =>
+        text(
+          metas.find(
+            (other) =>
+              property(other) === name &&
+              other.getAttribute('refines')?.trim() === `#${meta.getAttribute('id') ?? ''}`,
+          ),
+        );
+      return {
+        name: text(meta),
+        type: refinement('collection-type'),
+        position: refinement('group-position'),
+      };
+    });
+  const calibre = content('calibre:series');
+  return {
+    collections,
+    calibre: calibre === '' ? null : { name: calibre, index: content('calibre:series_index') },
   };
 }
 

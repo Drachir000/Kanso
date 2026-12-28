@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageFile } from '@/core/image-file';
-import { useUiStore } from '@/store/ui-store';
+import type { ReturnSpot } from '@/core/navigation-history';
+import { useUiStore, type Route } from '@/store/ui-store';
 
 const IMAGE: ImageFile = { bytes: new Uint8Array(3), filename: 'a.png', mimeType: 'image/png' };
 const ui = () => useUiStore.getState();
@@ -231,5 +232,126 @@ describe('a place in another book', () => {
     expect(ui().arrival).not.toBeNull();
     ui().finishArrival('earlier');
     expect(ui().arrival).toBeNull();
+  });
+});
+
+describe('the main navigation', () => {
+  const route = () => ui().route;
+  const books = { page: 'reader', bookId: 'b' } as const;
+  const folders = ['Books', 'Manga', 'Tide'].map((label) => ({ label, path: `/${label}` }));
+  const trail = (length: number) => folders.slice(0, length);
+
+  /** The app was opened with the library, or with another address. */
+  const startAt = (hash: string, start: Route = { page: 'library' }) => {
+    window.history.replaceState(null, '', hash);
+    useUiStore.setState({ route: start });
+  };
+
+  it('always leads back to the library with one step', async () => {
+    startAt('#/');
+    ui().openSection({ page: 'settings' });
+    expect(route()).toEqual({ page: 'settings' });
+    const { length } = window.history;
+    ui().openSection({ page: 'explorer', trail: [] });
+    ui().openSection({ page: 'settings' });
+    ui().openSection({ page: 'explorer', trail: [] });
+    expect(window.history.length).toBe(length);
+    expect(window.location.hash).toBe('#/explorer');
+    await travel(() => window.history.back());
+    expect(route()).toEqual({ page: 'library' });
+    expect(window.history.state).toBeNull();
+  });
+
+  it('puts the library below a section that was opened directly', async () => {
+    startAt('#/settings', { page: 'settings' });
+    ui().openSection({ page: 'explorer', trail: [] });
+    await travel(() => window.history.back());
+    expect(route()).toEqual({ page: 'library' });
+  });
+
+  it('changes between the lists of the library without a trace', async () => {
+    startAt('#/');
+    const { length } = window.history;
+    ui().openSection({ page: 'series' });
+    ui().openSection({ page: 'shelves' });
+    ui().openSection({ page: 'series' });
+    expect(route()).toEqual({ page: 'series' });
+    expect(window.history.length).toBe(length);
+
+    // A series is a step of its own, and leads back to the list it was opened from.
+    ui().openPage({ page: 'series', seriesId: 's' });
+    expect(window.location.hash).toBe('#/series/s');
+    await travel(() => ui().goBack());
+    expect(route()).toEqual({ page: 'series' });
+
+    // So does another section. Choosing the library there shows all books again.
+    ui().openSection({ page: 'settings' });
+    await travel(() => ui().openSection({ page: 'library' }));
+    expect(route()).toEqual({ page: 'series' });
+    ui().openSection({ page: 'library' });
+    expect(route()).toEqual({ page: 'library' });
+  });
+
+  it('leaves everything that was opened inside of a section', async () => {
+    startAt('#/');
+    ui().openSection({ page: 'explorer', trail: [] });
+    for (const depth of [1, 2, 3]) ui().openPage({ page: 'explorer', trail: trail(depth) });
+    await travel(() => ui().openSection({ page: 'settings' }));
+    expect(route()).toEqual({ page: 'settings' });
+    await travel(() => window.history.back());
+    expect(route()).toEqual({ page: 'library' });
+  });
+
+  it('goes back through folders one by one, or right to one of them', async () => {
+    startAt('#/');
+    ui().openSection({ page: 'explorer', trail: [] });
+    for (const depth of [1, 2, 3]) ui().openPage({ page: 'explorer', trail: trail(depth) });
+    await travel(() => window.history.back());
+    expect(route()).toEqual({ page: 'explorer', trail: trail(2) });
+    await travel(() => ui().openCrumb(1));
+    expect(route()).toEqual({ page: 'explorer', trail: trail(1) });
+    // A folder that is watched opens without those above it.
+    await travel(() => ui().openCrumb(0));
+    ui().openPage({ page: 'explorer', trail: trail(3) });
+    await travel(() => ui().openCrumb(2));
+    expect(route()).toEqual({ page: 'explorer', trail: trail(2) });
+  });
+
+  it('closes what covers the page first', async () => {
+    startAt('#/');
+    ui().openPage({ page: 'series', seriesId: 's' });
+    ui().openPanel({ kind: 'merge-series', seriesId: 's' });
+    ui().goBack();
+    expect(ui().panel).toBeNull();
+    await vi.waitFor(() => expect(route()).toEqual({ page: 'library' }));
+
+    ui().openPage({ page: 'series', seriesId: 's' });
+    ui().openPanel({ kind: 'rename-series', seriesId: 's' });
+    ui().closePanel();
+    ui().goBack();
+    await vi.waitFor(() => expect(route()).toEqual({ page: 'library' }));
+    expect(window.history.state).toBeNull();
+  });
+
+  it('finds its way without a history', () => {
+    startAt('#/series/s', { page: 'series', seriesId: 's' });
+    ui().goBack();
+    expect(route()).toEqual({ page: 'series' });
+    ui().goBack();
+    expect(route()).toEqual({ page: 'library' });
+  });
+
+  it('opens a book on top of the page, and in the place of another book', async () => {
+    startAt('#/');
+    ui().openSection({ page: 'explorer', trail: [] });
+    ui().openBookAt('b', null);
+    expect(ui()).toMatchObject({ route: books, arrival: null });
+    const { length } = window.history;
+    ui().pushReturnSpot({ bookId: 'b' } as ReturnSpot);
+    ui().openBookAt('c', null);
+    expect(ui()).toMatchObject({ route: { page: 'reader', bookId: 'c' }, returnStack: [] });
+    expect(window.history.length).toBe(length);
+    await travel(() => ui().goBack());
+    expect(route()).toEqual({ page: 'explorer', trail: [] });
   });
 });

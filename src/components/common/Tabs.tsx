@@ -8,6 +8,8 @@ export function Tabs<T extends string>(props: {
   onChange: (value: T) => void;
   /** For lists that reach from edge to edge. */
   isFlush?: boolean;
+  /** The tabs are a part of the page and scroll with it. Otherwise the panel scrolls by itself. */
+  isPage?: boolean;
   /** The panel that belongs to `value`. */
   children: ReactNode;
 }) {
@@ -32,7 +34,7 @@ export function Tabs<T extends string>(props: {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className={props.isPage ? 'flex grow flex-col' : 'flex h-full min-h-0 flex-col'}>
       <div
         ref={list}
         role="tablist"
@@ -63,7 +65,11 @@ export function Tabs<T extends string>(props: {
         id={`${id}-panel`}
         aria-labelledby={`${id}-${value}`}
         // `relative` keeps visually hidden inputs beside their labels when this scrolls.
-        className={`relative min-h-0 grow overflow-y-auto overscroll-contain pb-safe-4 ${props.isFlush ? 'pt-2' : 'px-safe-4 pt-4'}`}
+        className={
+          props.isPage
+            ? 'flex grow flex-col pt-4'
+            : `relative min-h-0 grow overflow-y-auto overscroll-contain pb-safe-4 ${props.isFlush ? 'pt-2' : 'px-safe-4 pt-4'}`
+        }
       >
         {props.children}
       </div>

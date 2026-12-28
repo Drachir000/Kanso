@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { getAdapters } from '@/adapters';
 import { comicPresetSchema, comicReadingModesSchema } from '@/core/comic-settings';
 import { customFontsSchema } from '@/core/fonts';
+import { libraryFiltersSchema } from '@/core/library-filter';
 import { customThemeSchema, THEME_IDS } from '@/core/themes';
 import {
   DEFAULT_APP_SETTINGS,
@@ -11,11 +12,10 @@ import {
   type AppSettings,
 } from '@/core/types';
 import { presetSchema } from '@/core/typography';
+import { parseStored, saveValue, type Schema } from './stored-values';
 
 /** One schema per setting. The key is also the `app_settings.key` value in the database. */
-const SETTING_SCHEMAS: {
-  [K in keyof AppSettings]: z.ZodType<AppSettings[K], z.ZodTypeDef, unknown>;
-} = {
+const SETTING_SCHEMAS: { [K in keyof AppSettings]: Schema<AppSettings[K]> } = {
   theme: z.enum(THEME_IDS),
   customTheme: customThemeSchema,
   customFonts: customFontsSchema,
@@ -27,12 +27,16 @@ const SETTING_SCHEMAS: {
   furigana: z.enum(FURIGANA_MODES),
   'preset:comic': comicPresetSchema,
   comicReadingModes: comicReadingModesSchema,
+  libraryFilters: libraryFiltersSchema,
 };
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
 export async function loadSettings(): Promise<AppSettings> {
+  // The table also holds what the library remembers, which can be a lot.
+  const keys = Object.keys(SETTING_SCHEMAS);
   const rows = await getAdapters().database.query<{ key: string; value_json: string }>(
-    'SELECT key, value_json FROM app_settings',
+    `SELECT key, value_json FROM app_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
+    keys,
   );
   const stored = new Map(rows.map((row) => [row.key, row.value_json]));
   return {
@@ -47,6 +51,7 @@ export async function loadSettings(): Promise<AppSettings> {
     furigana: readSetting(stored, 'furigana'),
     'preset:comic': readSetting(stored, 'preset:comic'),
     comicReadingModes: readSetting(stored, 'comicReadingModes'),
+    libraryFilters: readSetting(stored, 'libraryFilters'),
   };
 }
 
@@ -54,28 +59,10 @@ export async function saveSetting<K extends keyof AppSettings>(
   key: K,
   value: AppSettings[K],
 ): Promise<void> {
-  await getAdapters().database.execute(
-    `INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-    [key, JSON.stringify(value), Date.now()],
-  );
+  await saveValue(key, value);
 }
 
-function readSetting<K extends keyof AppSettings>(
+const readSetting = <K extends keyof AppSettings>(
   stored: ReadonlyMap<string, string>,
   key: K,
-): AppSettings[K] {
-  const json = stored.get(key);
-  if (json === undefined) return DEFAULT_APP_SETTINGS[key];
-
-  const parsed = SETTING_SCHEMAS[key].safeParse(parseJson(json));
-  return parsed.success ? parsed.data : DEFAULT_APP_SETTINGS[key];
-}
-
-function parseJson(json: string): unknown {
-  try {
-    return JSON.parse(json);
-  } catch {
-    return undefined;
-  }
-}
+): AppSettings[K] => parseStored(stored.get(key), SETTING_SCHEMAS[key], DEFAULT_APP_SETTINGS[key]);

@@ -1,14 +1,21 @@
 import { create } from 'zustand';
-import { DEFAULT_APP_SETTINGS, type AppSettings, type LibraryView } from '@/core/types';
+import type { LibraryFilters } from '@/core/library-filter';
+import { DEFAULT_APP_SETTINGS, type AppSettings, type LibraryView, type Shelf } from '@/core/types';
+import { bookIndexer } from '@/services/index-service';
 import {
+  autoGroupUngroupedBooks,
   deleteBook,
   importBookFiles,
   listBooks,
   pickBookFiles,
+  type BookFile,
+  type ImportResult,
   type LibraryBook,
 } from '@/services/library-service';
-import { bookIndexer } from '@/services/index-service';
+import { listSeries, type SeriesSummary } from '@/services/series-service';
 import { saveSetting } from '@/services/settings-service';
+import { listShelves } from '@/services/shelf-service';
+import { attempt, notify } from './attempt';
 import { describeImport } from './import-message';
 import { useSettingsStore } from './settings-store';
 import { useUiStore } from './ui-store';
@@ -16,72 +23,138 @@ import { useUiStore } from './ui-store';
 interface LibraryState {
   /** Newest first. Null until loaded for the first time. */
   books: LibraryBook[] | null;
+  series: readonly SeriesSummary[];
+  shelves: readonly Shelf[];
   view: LibraryView;
-  isImporting: boolean;
+  filters: LibraryFilters;
+  /** What the reader looks for in titles and names of authors. Not saved. */
+  query: string;
+  /** Something that takes a while, in words. */
+  activity: string | null;
   hydrate: (settings: AppSettings) => void;
   refresh: () => Promise<void>;
   /** Must be called from a user gesture, because it opens the file picker. */
   importBooks: () => Promise<void>;
+  /** Adds files that are already known, and tells what happened. */
+  addFiles: (files: readonly BookFile[]) => Promise<void>;
+  /** Opens a file as a book. Adds it to the library if it is not there yet. */
+  openFile: (file: BookFile) => Promise<void>;
   removeBook: (book: LibraryBook) => Promise<void>;
+  /** Looks for the series of books that were added before Kanso could do that. */
+  findSeries: () => Promise<void>;
   setView: (view: LibraryView) => Promise<void>;
+  setFilters: (changes: Partial<LibraryFilters>) => Promise<void>;
+  setQuery: (query: string) => void;
 }
 
-const notify = (message: string) => useUiStore.getState().showToast(message);
-
-export const useLibraryStore = create<LibraryState>()((set, get) => ({
-  books: null,
-  view: DEFAULT_APP_SETTINGS.libraryView,
-  isImporting: false,
-
-  hydrate: ({ libraryView }) => set({ view: libraryView }),
-
-  refresh: async () => {
+export const useLibraryStore = create<LibraryState>()((set, get) => {
+  /** Only one at a time, since each of them is something the reader has asked for and waits for. */
+  const during = async (activity: string, action: () => Promise<void>): Promise<void> => {
+    if (get().activity !== null) return;
+    set({ activity });
     try {
-      set({ books: await listBooks() });
-    } catch (error) {
-      console.error('Could not load the library', error);
-      notify('Couldn’t load your library. Try reopening Kanso.');
-    }
-  },
-
-  importBooks: async () => {
-    if (get().isImporting) return;
-    try {
-      const files = await pickBookFiles();
-      if (files.length === 0) return;
-      set({ isImporting: true });
-      const results = await importBookFiles(files);
-      await get().refresh();
-      notify(describeImport(results));
-      // Only now, so that nobody has to wait for it.
-      bookIndexer.start();
-    } catch (error) {
-      console.error('Could not read the picked files', error);
-      notify('Couldn’t read the selected files. Try again.');
+      await action();
     } finally {
-      set({ isImporting: false });
+      set({ activity: null });
     }
-  },
+  };
 
-  removeBook: async (book) => {
-    try {
-      await deleteBook(book.id);
-      await useSettingsStore.getState().setComicMode(book.id, null);
-      notify(`Removed “${book.title}”.`);
-    } catch (error) {
-      console.error('Could not remove the book', error);
-      notify(`Couldn’t remove “${book.title}”. Try again.`);
-    }
+  const add = async (files: readonly BookFile[]): Promise<ImportResult[]> => {
+    const results = await importBookFiles(files);
     await get().refresh();
-  },
+    // Only now, so that nobody has to wait for it.
+    bookIndexer.start();
+    return results;
+  };
 
-  setView: async (view) => {
-    set({ view });
-    try {
-      await saveSetting('libraryView', view);
-    } catch (error) {
-      // The view still changes for now, which is all the user asked for at this moment.
-      console.error('Could not save the library view', error);
-    }
-  },
-}));
+  return {
+    books: null,
+    series: [],
+    shelves: [],
+    view: DEFAULT_APP_SETTINGS.libraryView,
+    filters: DEFAULT_APP_SETTINGS.libraryFilters,
+    query: '',
+    activity: null,
+
+    hydrate: ({ libraryView, libraryFilters }) =>
+      set({ view: libraryView, filters: libraryFilters }),
+
+    refresh: async () => {
+      try {
+        const books = await listBooks();
+        const [series, shelves] = [await listSeries(books), await listShelves()];
+        set({ books, series, shelves });
+      } catch (error) {
+        console.error('Could not load the library', error);
+        notify('Couldn’t load your library. Try reopening Kanso.');
+      }
+    },
+
+    importBooks: async () => {
+      if (get().activity !== null) return;
+      try {
+        const files = await pickBookFiles();
+        if (files.length > 0) await get().addFiles(files);
+      } catch (error) {
+        console.error('Could not read the picked files', error);
+        notify('Couldn’t read the selected files. Try again.');
+      }
+    },
+
+    addFiles: (files) =>
+      during('Adding books…', async () => {
+        notify(describeImport(await add(files)));
+      }),
+
+    openFile: (file) =>
+      during(`Opening “${file.name}”…`, async () => {
+        const [result] = await add([file]);
+        if (!result) return;
+        if (result.status === 'failed') notify(describeImport([result]));
+        else useUiStore.getState().openBookAt(result.book.id, null);
+      }),
+
+    removeBook: async (book) => {
+      const isRemoved = await attempt(async () => {
+        await deleteBook(book.id);
+        await useSettingsStore.getState().setComicMode(book.id, null);
+      }, `Couldn’t remove “${book.title}”. Try again.`);
+      if (isRemoved) notify(`Removed “${book.title}”.`);
+      await get().refresh();
+    },
+
+    findSeries: () =>
+      during('Looking for series…', async () => {
+        await attempt(async () => {
+          const count = await autoGroupUngroupedBooks((done, total) =>
+            set({ activity: `Looking for series… ${done + 1} of ${total}` }),
+          );
+          const books = count === 1 ? 'one book' : `${count} books`;
+          notify(count === 0 ? 'Found no other series.' : `Found the series of ${books}.`);
+        }, 'Couldn’t look for series. Try again.');
+        await get().refresh();
+      }),
+
+    setView: async (view) => {
+      set({ view });
+      try {
+        await saveSetting('libraryView', view);
+      } catch (error) {
+        // The view still changes for now, which is all the user asked for at this moment.
+        console.error('Could not save the library view', error);
+      }
+    },
+
+    setFilters: async (changes) => {
+      const filters = { ...get().filters, ...changes };
+      set({ filters });
+      try {
+        await saveSetting('libraryFilters', filters);
+      } catch (error) {
+        console.error('Could not save the filters', error);
+      }
+    },
+
+    setQuery: (query) => set({ query }),
+  };
+});

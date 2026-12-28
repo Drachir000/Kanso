@@ -15,7 +15,8 @@ import { ComicSettingsSheet } from './SettingsSheet';
 import { useImmersiveMode, useReaderKeys } from './use-reader-page';
 
 export function ComicReader({ book }: { book: LibraryBook }) {
-  const { phase, problem, hudVisible, setHudVisible, handleKey, openComic } = useComicStore();
+  const { phase, hudVisible, setHudVisible, handleKey, openComic } = useComicStore();
+  const { problem, fileProblem } = useComicStore();
   const { bookmarkPage, returnFromJump } = useComicStore.getState();
   const visible = useComicStore((state) => state.visible);
   const isBookmarked = useAnnotationStore(
@@ -70,7 +71,7 @@ export function ComicReader({ book }: { book: LibraryBook }) {
           {panel?.kind === 'bookmark' && <BookmarkLabel key={panel.id} id={panel.id} />}
         </>
       )}
-      {failed && <ReaderProblem missing={false} problem={problem} />}
+      {failed && <ReaderProblem kind={fileProblem ?? 'unreadable'} detail={problem} />}
     </>
   );
 }

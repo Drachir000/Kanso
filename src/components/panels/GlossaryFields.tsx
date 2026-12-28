@@ -1,9 +1,7 @@
+import { FIELD } from '@/components/common/styles';
 import { useDraft } from '@/components/common/use-draft';
 import type { GlossaryCard } from '@/services/glossary-service';
 import { useGlossaryStore } from '@/store/glossary-store';
-
-export const FIELD =
-  'block w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-base text-ink placeholder:text-muted';
 
 /** Edits an entry. There is no button to save, since closing does that. */
 export function GlossaryFields({ card, onDone }: { card: GlossaryCard; onDone: () => void }) {

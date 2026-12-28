@@ -17,9 +17,11 @@ import { FoliateWrapper, type RelocateEvent, type TocItem } from '@/engines/epub
 import { buildBookStyles } from '@/engines/epub/style-injector';
 import { FontLoader } from '@/services/font-service';
 import {
+  findFileProblem,
   getBookById,
   loadBookBytes,
   saveWritingMode,
+  type FileProblem,
   type LibraryBook,
 } from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
@@ -40,6 +42,8 @@ interface ReaderData {
   phase: 'opening' | 'reading' | 'missing' | 'unreadable';
   /** Technical reason why a book is unreadable. */
   problem: string | null;
+  /** Set if the problem is that the file is gone, or that there is no access to it. */
+  fileProblem: FileProblem | null;
   book: LibraryBook | null;
   toc: TocItem[];
   position: RelocateEvent | null;
@@ -87,6 +91,7 @@ interface ReaderState extends ReaderData {
 const CLOSED: ReaderData = {
   phase: 'opening',
   problem: null,
+  fileProblem: null,
   book: null,
   toc: [],
   position: null,
@@ -318,7 +323,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (isClosed()) return;
         console.error('Could not open the book', error);
         const problem = error instanceof Error ? error.message : String(error);
-        set({ phase: 'unreadable', problem });
+        set({ phase: 'unreadable', problem, fileProblem: findFileProblem(error) });
       });
 
       return () => {

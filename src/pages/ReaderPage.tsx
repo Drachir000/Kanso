@@ -19,8 +19,8 @@ export function ReaderPage({ bookId }: { bookId: string }) {
   return (
     <div ref={page} className="fixed inset-0 overflow-hidden bg-bg text-ink">
       {lookup.status === 'searching' && <OpeningMessage />}
-      {lookup.status === 'missing' && <ReaderProblem missing problem={null} />}
-      {lookup.status === 'failed' && <ReaderProblem missing={false} problem={lookup.problem} />}
+      {lookup.status === 'missing' && <ReaderProblem kind="unknown-book" detail={null} />}
+      {lookup.status === 'failed' && <ReaderProblem kind="unreadable" detail={lookup.problem} />}
       {lookup.status === 'found' &&
         (isComicFormat(lookup.book.format) ? (
           <ComicReader book={lookup.book} />

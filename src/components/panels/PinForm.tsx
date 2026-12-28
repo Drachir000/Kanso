@@ -1,9 +1,9 @@
 import { useId, useState, type SubmitEvent } from 'react';
+import { FIELD } from '@/components/common/styles';
 import { matchedSentence } from '@/core/search-text';
 import type { Mention } from '@/services/search-service';
 import { useGlossaryStore } from '@/store/glossary-store';
 import { useSearchStore } from '@/store/search-store';
-import { FIELD } from './GlossaryFields';
 
 /** Adds a term to the glossary. Without a series there is none, so this also offers to create one. */
 export function PinForm(props: { term: string; mention: Mention; onDone: () => void }) {

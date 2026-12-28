@@ -1,11 +1,29 @@
 import { vi } from 'vitest';
 import type { DatabaseAdapter } from '../../src/adapters/database/types';
-import type { FileSystemAdapter, PickedFile } from '../../src/adapters/filesystem/types';
+import {
+  FileUnavailableError,
+  type DirectoryEntry,
+  type FileSystemAdapter,
+  type PickedFile,
+} from '../../src/adapters/filesystem/types';
 import type { NativeHooksAdapter } from '../../src/adapters/native/types';
+import { isBookFilename, sortEntries } from '../../src/core/device-path';
+import type { StorageKind } from '../../src/core/types';
 
-/** App files kept in a map. Device access is not available. */
+interface DeviceFile {
+  bytes: Uint8Array;
+  modifiedAt: number;
+}
+
+/** App files and files of the device, both kept in maps. */
 export class MemoryFileSystem implements Partial<FileSystemAdapter> {
   readonly files = new Map<string, Uint8Array>();
+  /** Files of the reader by their full path. Nothing in here ever deletes one. */
+  readonly device = new Map<string, DeviceFile>();
+  /** Folders and files that Kanso is not allowed to read at the moment. */
+  readonly locked = new Set<string>();
+  /** The files whose content was loaded. */
+  readonly reads: string[] = [];
   /** What the reader picks next. Null cancels. */
   nextFont: PickedFile | null = null;
 
@@ -13,12 +31,55 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
     return Promise.resolve(this.nextFont);
   }
 
-  readFileBytes(path: string): Promise<Uint8Array> {
-    const bytes = this.files.get(path);
+  async readFileBytes(path: string, storageKind: StorageKind): Promise<Uint8Array> {
+    const bytes = this.find(path, storageKind);
+    if (!bytes) throw new FileUnavailableError('missing', path);
+    this.reads.push(path);
     // A copy, because whoever reads a file may give its bytes away.
-    return bytes
-      ? Promise.resolve(bytes.slice())
-      : Promise.reject(new Error(`File not found: ${path}`));
+    return Promise.resolve(bytes.slice());
+  }
+
+  async statFile(path: string, storageKind: StorageKind) {
+    const bytes = this.find(path, storageKind);
+    const modifiedAt = this.device.get(path)?.modifiedAt ?? 0;
+    return Promise.resolve(bytes ? { size: bytes.length, modifiedAt } : null);
+  }
+
+  async copyIntoAppFiles(path: string, relativePath: string): Promise<string> {
+    const bytes = this.find(path, 'external');
+    if (!bytes) throw new FileUnavailableError('missing', path);
+    return this.writeAppFile(relativePath, bytes);
+  }
+
+  /** Paths of folders are never stored, so an empty folder looks like one that does not exist. */
+  async listDirectory(path: string): Promise<DirectoryEntry[]> {
+    this.checkAccess(path);
+    const entries = new Map<string, DirectoryEntry>();
+    for (const [filePath, { bytes, modifiedAt }] of this.device) {
+      if (!filePath.startsWith(`${path}/`)) continue;
+      const [name = '', ...below] = filePath.slice(path.length + 1).split('/');
+      const isDirectory = below.length > 0;
+      if (!isDirectory && !isBookFilename(name)) continue;
+      const size = isDirectory ? 0 : bytes.length;
+      entries.set(name, { name, path: `${path}/${name}`, isDirectory, size, modifiedAt });
+    }
+    if (entries.size === 0) throw new FileUnavailableError('missing', path);
+    return Promise.resolve(sortEntries([...entries.values()]));
+  }
+
+  putOnDevice(path: string, bytes: Uint8Array, modifiedAt = 1): void {
+    this.device.set(path, { bytes, modifiedAt });
+  }
+
+  private find(path: string, storageKind: StorageKind): Uint8Array | undefined {
+    if (storageKind === 'internal' || storageKind === 'opfs') return this.files.get(path);
+    this.checkAccess(path);
+    return this.device.get(path)?.bytes;
+  }
+
+  private checkAccess(path: string): void {
+    const isLocked = [...this.locked].some((at) => path === at || path.startsWith(`${at}/`));
+    if (isLocked) throw new FileUnavailableError('no-access', path);
   }
 
   writeAppFile(path: string, data: Uint8Array): Promise<string> {

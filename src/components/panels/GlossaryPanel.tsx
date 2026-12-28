@@ -4,14 +4,17 @@ import { IconButton } from '@/components/common/IconButton';
 import type { JumpTarget } from '@/core/navigation-history';
 import type { GlossaryCard } from '@/services/glossary-service';
 import { useGlossaryStore } from '@/store/glossary-store';
-import { useSearchStore } from '@/store/search-store';
 import { GlossaryFields } from './GlossaryFields';
 
 type Jump = (bookId: string, target: JumpTarget) => void;
 
 /** Names and terms that the reader has pinned. All volumes of a series share them. */
-export function GlossaryPanel({ onJump }: { onJump: Jump }) {
-  const seriesId = useSearchStore((state) => state.book?.seriesId ?? null);
+export function GlossaryPanel(props: {
+  /** Null for a book that belongs to no series. */
+  seriesId: string | null;
+  onJump: Jump;
+}) {
+  const { seriesId, onJump } = props;
   const { cards, load } = useGlossaryStore();
   const loadedId = useGlossaryStore((state) => state.seriesId);
   const [editedId, setEditedId] = useState<string | null>(null);
