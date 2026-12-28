@@ -1,11 +1,10 @@
-import { Inflate, inflateSync } from 'fflate';
+import { Inflate } from 'fflate';
 import { MAX_IMAGE_HEAD_BYTES, needsMoreOfImage } from '@/core/image-size';
 import { readPackedData, readZipDirectory, type ZipEntry } from '@/core/zip-directory';
 import { ArchiveError } from '@/workers/archive-messages';
 import { ArchiveContents, classifyEntry, type ArchiveReader } from './archive-reader';
+import { canUnpack, STORED, unpack } from './unpack';
 
-const STORED = 0;
-const DEFLATE = 8;
 /** Usually enough to find the size of an image. */
 const HEAD_CHUNK = 1024;
 
@@ -20,7 +19,7 @@ export function readZip(archive: Uint8Array): ArchiveReader | null {
     const kind = classifyEntry(path, size);
     if (kind === 'ignored') continue;
     if (entry.isEncrypted) throw new ArchiveError('encrypted', `"${path}" is encrypted`);
-    if (entry.method !== STORED && entry.method !== DEFLATE) return null;
+    if (!canUnpack(entry)) return null;
 
     const packed = readPackedData(archive, entry);
     if (!packed) throw new ArchiveError('damaged', `"${path}" is missing`);
@@ -44,9 +43,6 @@ export function readZip(archive: Uint8Array): ArchiveReader | null {
     },
   };
 }
-
-const unpack = (packed: Uint8Array, { method, size }: ZipEntry): Uint8Array =>
-  method === STORED ? packed.slice() : inflateSync(packed, { out: new Uint8Array(size) });
 
 /** Unpacks no more than necessary, so that opening a large archive does not take seconds. */
 function unpackHead(packed: Uint8Array, { method, size }: ZipEntry): Uint8Array {

@@ -5,12 +5,14 @@ import {
   pageLabel,
   popReturnSpot,
   pushReturnSpot,
+  storyPlaceLabel,
   type ReturnSpot,
   type ReturnStack,
 } from '@/core/navigation-history';
 
 const ebookSpot = (chapter: number, extra: Partial<ReturnSpot> = {}): ReturnSpot => ({
   bookId: 'novel',
+  bookTitle: 'A Novel',
   format: 'epub',
   locationCfi: `epubcfi(/6/${chapter * 2}!/4/2/1:0)`,
   scrollFraction: chapter / 100,
@@ -20,6 +22,7 @@ const ebookSpot = (chapter: number, extra: Partial<ReturnSpot> = {}): ReturnSpot
 
 const comicSpot = (pageIndex: number, scrollFraction = 0): ReturnSpot => ({
   bookId: 'manga',
+  bookTitle: 'A Manga',
   format: 'cbz',
   pageIndex,
   scrollFraction,
@@ -71,6 +74,17 @@ describe('return spots', () => {
 });
 
 describe('labels', () => {
+  it('name a place in a series', () => {
+    const place = { seriesIndex: 2, chapterIndex: 5, chapterTitle: 'Chapter 4: The Village' };
+    expect(storyPlaceLabel(place)).toBe('Vol. 2, Ch. 4');
+    expect(storyPlaceLabel({ ...place, seriesIndex: 4.5 })).toBe('Vol. 4.5, Ch. 4');
+    expect(storyPlaceLabel({ ...place, seriesIndex: null })).toBe('Ch. 4');
+    expect(storyPlaceLabel({ ...place, seriesIndex: 0, chapterTitle: 'Prologue' })).toBe(
+      'Vol. 0, Prologue',
+    );
+    expect(storyPlaceLabel({ ...place, chapterTitle: ' ' })).toBe('Vol. 2, Section 6');
+  });
+
   it.each([
     ['Chapter 3', 'Ch. 3'],
     ['Chapter 12: The Storm', 'Ch. 12'],

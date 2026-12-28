@@ -45,6 +45,7 @@ afterEach(async () => {
 const at = (percent: number, chapterIndex = 2): ProgressUpdate => ({
   locationCfi: `epubcfi(/6/${chapterIndex * 2 + 2}!/4/2/1:${percent})`,
   chapterIndex,
+  charOffset: percent * 10,
   scrollFraction: 0.25,
   percent,
 });
@@ -68,7 +69,7 @@ describe('saveProgress', () => {
       bookId: 'b',
       locationCfi: 'epubcfi(/6/8!/4/2/1:42.5)',
       chapterIndex: 3,
-      charOffset: 0,
+      charOffset: 425,
       pageIndex: 0,
       scrollFraction: 0.25,
       percent: 42.5,

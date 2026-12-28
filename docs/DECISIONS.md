@@ -324,12 +324,50 @@ possible from any file manager.
 There is no "Cancel". Tapping the page, Back, Escape, turning the page and leaving the app all save what was typed,
 because losing a note is worse than keeping an unwanted change. Deleting can be undone from the message that follows.
 
+## 039: The search index is written without a transaction
+
+All code shares one database connection. Whatever is saved while a transaction is open becomes a part of it, and is lost
+if the app is closed before the end. Indexing a long book takes seconds, in which the reader turns pages. That would put
+decision 010 at risk.
+
+So each batch is two statements that are complete on their own. The price is that a batch can become a part of
+somebody else's transaction, and disappear with it. That is why `fts_indexed` is only set if the number of indexed
+paragraphs is right. Otherwise the book starts again. Deleting does use a transaction, since it is short.
+
+Measured in Chromium: 12,400 paragraphs took 5.2 seconds, and no frame took longer than 17 ms.
+
+## 040: One piece of code counts characters, in the index and on the page
+
+The guard against spoilers compares a place on the page with places in the index. Two implementations would sooner or
+later differ by a few characters, and give away a sentence. `ChapterTextBuilder` only sees tags and text, so the worker
+can feed it from the file, and the reader from the DOM. A worker has no DOM parser, and a CFI cannot be compared
+in SQL.
+
+## 041: A look into another volume is not reading
+
+Whoever looks up a name in volume 1 while reading volume 2 must not lose their place in volume 1, or find it at the top of
+"Continue reading". So nothing is saved there until "Stay here". The other volume replaces this one in the
+history. Otherwise Back would lead through both books.
+
+## 042: Contents pages are left out of the search index
+
+They are usually at the start of a book, before every cursor, and list the titles of all later chapters. "The Death of …"
+would be the first mention. Only paragraphs that mostly consist of links are dropped, so text on the same page stays.
+
+## 043: Names match whole words, and pinning may create a series
+
+A trigram index finds `Al` neither at all nor sensibly: it is a part of `also` and `half`. For first mentions, a match has
+to start where a word starts, and short terms have to be complete. Japanese has no such borders, so there every match counts.
+
+The glossary belongs to a series, but the app cannot group books yet. The first entry therefore creates a series, named after
+the book unless the reader changes that. The book gets no volume number, because guessing one could reveal later
+volumes.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the
   book is being read. Blocking them needs a content security policy for the chapter documents.
 
-- **Search**: see "known traps" in [modules/database.md](modules/database.md).
 - **Jellyfin on the local network**: apps targeting Android 17 must declare and request
   `ACCESS_LOCAL_NETWORK` at runtime. Plain HTTP servers also need an exception in
   `network_security_config.xml`.

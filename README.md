@@ -18,7 +18,7 @@ stopped.
 - [x] Comics in the library (CBZ, CBR, CB7), with cover, title and author
 - [x] Manga and comic viewer: right to left, left to right, vertical pages and webtoons
 - [x] Bookmarks, highlights and notes
-- [ ] Full-text search and spoiler-free "First Mention" lookup
+- [x] Full-text search, spoiler-free "First mention" lookup and series glossary
 - [ ] Series grouping, shelves and device file browser
 - [ ] On-demand kanji hints, offline dictionary, vocabulary export, translation
 - [ ] Jellyfin client
@@ -55,7 +55,14 @@ stopped.
 - **Bookmarks and notebook**: next to the table of contents. The notebook lists all highlights and notes of the book,
   filters them by colour, and exports them as a Markdown file: a download in the browser, `Documents/Kanso` on Android
   (11 or newer).
-- **Jump and return**: after a jump, _Return to …_ at the bottom leads back to exactly where you were. `×` hides it.
+- **Search**: tap the magnifying glass, or select text and tap it there. Works in EPUB books, offline. Kanso prepares books for
+  that in the background after the import.
+- **First mention**: select a name and tap the clock to see where it came up first, in this book and in earlier volumes
+  of its series. Nothing from after your current place is shown. Kanso cannot set volume numbers yet, so for now
+  this covers the open book.
+- **Series glossary**: pin a name from there, with a description of your own. All volumes of a series share it.
+- **Jump and return**: after a jump, _Return to …_ at the bottom leads back to exactly where you were, even into another
+  book. `×` means that you stay. Until then, a look into another volume does not change your place in it.
 - **Manga and comics** have settings of their own, behind the same button:
   - _Reading Mode_: Manga (RTL), Comic (LTR), Vertical Pages or Webtoon. "Auto" follows `ComicInfo.xml`, and otherwise your
     default. You can choose another one for a single comic.

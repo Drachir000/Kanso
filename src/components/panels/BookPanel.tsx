@@ -1,13 +1,11 @@
-import type { ReactNode } from 'react';
-import { Modal } from '@/components/common/Modal';
 import { Tabs } from '@/components/common/Tabs';
-import { Toast } from '@/components/common/Toast';
 import type { Bookmark } from '@/core/types';
 import type { LibraryBook } from '@/services/library-service';
 import { useComicStore } from '@/store/comic-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useUiStore, type Panel } from '@/store/ui-store';
 import { BookmarksPanel } from './BookmarksPanel';
+import { Drawer } from './Drawer';
 import { NotebookPanel } from './NotebookPanel';
 import { TocPanel } from './TocPanel';
 
@@ -77,16 +75,5 @@ export function ComicBookmarksPanel() {
         <BookmarksPanel onJump={onJump} />
       </div>
     </Drawer>
-  );
-}
-
-function Drawer({ title, children }: { title: string; children: ReactNode }) {
-  const closePanel = useUiStore((state) => state.closePanel);
-  return (
-    <Modal label={title} placement="right" onClose={closePanel}>
-      <div className="h-full pt-safe-2">{children}</div>
-      {/* The one of the app is covered by this dialog. */}
-      <Toast />
-    </Modal>
   );
 }

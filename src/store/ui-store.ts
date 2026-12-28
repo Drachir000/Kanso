@@ -4,6 +4,7 @@ import type { Box } from '@/core/menu-placement';
 import {
   popReturnSpot,
   pushReturnSpot,
+  type JumpTarget,
   type ReturnSpot,
   type ReturnStack,
 } from '@/core/navigation-history';
@@ -15,6 +16,9 @@ export type Panel =
   | { kind: 'toc' }
   | { kind: 'bookmarks' }
   | { kind: 'notebook' }
+  | { kind: 'search' }
+  | { kind: 'first-mention' }
+  | { kind: 'glossary' }
   | { kind: 'reader-settings' }
   | { kind: 'book-actions'; bookId: string }
   | { kind: 'lightbox' }
@@ -84,7 +88,13 @@ interface UiState {
   toast: Toast | null;
   /** Where the reader was before each jump. */
   returnStack: ReturnStack;
+  /** Where a book has to be opened, if a jump leads to another one. */
+  arrival: { bookId: string; target: JumpTarget } | null;
   openPage: (route: Route) => void;
+  /** Shows a place in another book instead of this one. Back still leads to where it did before. */
+  openBookAt: (bookId: string, target: JumpTarget) => void;
+  /** The book is open, so opening it again must not lead to the same place. */
+  finishArrival: (bookId: string) => void;
   /** Returns to where the user came from, or to the library after a direct visit. */
   goBack: () => void;
   /** Does nothing if something covers the page. Only floating panels give way. */
@@ -115,6 +125,9 @@ function readLocation(lightbox: ImageFile | null) {
   return { route, panel: lightbox && panel, lightbox };
 }
 
+/** Jumps are over as soon as the reader goes to another page, or to another book on their own. */
+const AT_REST = { returnStack: [], arrival: null } as const;
+
 /**
  * What has to wait until a panel has left the history, which takes the browser a moment. Null while
  * none is being closed. A new entry before that would be the one that gets removed.
@@ -131,12 +144,28 @@ export const useUiStore = create<UiState>()((set, get) => ({
   ...readLocation(null),
   toast: null,
   returnStack: [],
+  arrival: null,
 
   openPage: (route) => {
     const state: HistoryState = { openedInApp: true };
     window.history.pushState(state, '', toHash(route));
     // Feedback about the previous page would only cover the new one.
-    set({ route, panel: null, lightbox: null, toast: null });
+    set({ route, panel: null, lightbox: null, toast: null, ...AT_REST });
+  },
+
+  openBookAt: (bookId, target) => {
+    get().closePanel();
+    whenClosed(() => {
+      const { openedInApp } = readHistoryState();
+      const route: Route = { page: 'reader', bookId };
+      const state: HistoryState = openedInApp ? { openedInApp } : {};
+      window.history.replaceState(state, '', toHash(route));
+      set({ route, panel: null, lightbox: null, toast: null, arrival: { bookId, target } });
+    });
+  },
+
+  finishArrival: (bookId) => {
+    if (get().arrival?.bookId === bookId) set({ arrival: null });
   },
 
   goBack: () => {
@@ -152,7 +181,7 @@ export const useUiStore = create<UiState>()((set, get) => ({
     }
     const route: Route = { page: 'library' };
     window.history.replaceState(null, '', toHash(route));
-    set({ route, panel: null, lightbox: null });
+    set({ route, panel: null, lightbox: null, ...AT_REST });
   },
 
   openPanel: (panel) =>
@@ -231,7 +260,10 @@ export function closeOnEscape(event: KeyboardEvent): void {
 }
 
 window.addEventListener('popstate', () => {
-  useUiStore.setState(({ lightbox }) => readLocation(lightbox));
+  useUiStore.setState(({ lightbox, route: before }) => {
+    const location = readLocation(lightbox);
+    return { ...location, ...(toHash(location.route) !== toHash(before) && AT_REST) };
+  });
   const waiting = afterClosing ?? [];
   afterClosing = null;
   for (const step of waiting) step();

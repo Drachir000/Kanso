@@ -15,6 +15,7 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | `book-metadata.ts`    | Title, author, language and cover, without rendering                |
 | `style-injector.ts`   | Places styles and margins; `@font-face` rules for every chapter     |
 | `annotations.ts`      | `AnnotationLayer`: draws highlights and finds the one at a point    |
+| `chapter-offsets.ts`  | Positions in characters, the same as in the search index            |
 | `text-selection.ts`   | Reports selected text once the reader pauses                        |
 | `text-range.ts`       | Text and boxes of a range, without readings                         |
 | `visible-area.ts`     | Boxes in a chapter as coordinates of the app; what is visible       |
@@ -35,7 +36,7 @@ ReaderPage -> EpubViewport (host element, safe areas)
      -> library-service   row and file
      -> progress-service  saved CFI
      -> font-service      FontLoader: `@font-face` rules, as long as the book is open
-     -> FoliateWrapper.open(bytes, filename, cfi)
+     -> FoliateWrapper.open(bytes, filename, cfi or passage)
            onRelocate -> store.position -> ProgressSaver (400 ms) -> `progress`, `books`
            onLayout   -> store.layout (flow, direction, detected writing mode) -> preset -> setStyles()
            onTap      -> core/tap-zones -> back | controls | forward
@@ -272,7 +273,12 @@ the page or show the controls. If the selection menu or the highlight editor is 
 
 `reader-store.jumpTo()` is the only way to jump from the contents, bookmarks and notebook. It pushes the place before
 the jump to `ui-store.returnStack`, unless the reader did not move. `returnFromJump()` leads back. The rules are in
-`core/navigation-history.ts`. A spot contains the id of its book, so it could also belong to another one.
+`core/navigation-history.ts`. A spot contains the id of its book, because `jumpToBook()` may lead to another one. See
+[search-and-series.md](search-and-series.md#jumps).
+
+`goTo()` and `open()` also accept a `Passage` in characters. `showPassage()` passes a function to `renderer.goTo()`, which
+finds the range once the chapter is there. `AnnotationLayer.setFound()` then draws a frame around it, on the same layer as
+the highlights. It disappears as soon as the passage is no longer on the screen.
 
 ## Taps, swipes and keys
 

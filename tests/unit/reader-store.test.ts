@@ -6,6 +6,7 @@ import {
   type TextLayout,
 } from '@/core/reading-mode';
 import type { ImageFile } from '@/core/image-file';
+import type { JumpTarget } from '@/core/navigation-history';
 import {
   DEFAULT_APP_SETTINGS,
   type Bookmark,
@@ -25,6 +26,7 @@ import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { useAnnotationStore } from '@/store/annotation-store';
 import { useReaderStore } from '@/store/reader-store';
+import { useSearchStore } from '@/store/search-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useUiStore } from '@/store/ui-store';
 
@@ -35,7 +37,7 @@ class FakeEngine {
   tap!: (point: { clientX: number; clientY: number }) => void;
   link!: (href: string) => void;
   activateImage!: (loading: Promise<ImageFile>) => void;
-  open = vi.fn<(bytes: Uint8Array, name: string, cfi?: string) => Promise<void>>();
+  open = vi.fn<(bytes: Uint8Array, name: string, place?: JumpTarget) => Promise<void>>();
   next = vi.fn(() => Promise.resolve());
   prev = vi.fn(() => Promise.resolve());
   destroy = vi.fn();
@@ -54,7 +56,7 @@ class FakeEngine {
   visibleCfi = '';
   isLocationVisible = (cfi: string) => cfi === this.visibleCfi;
   getExcerpt = () => 'How the page begins';
-  goTo = vi.fn<(target: string) => Promise<void>>(() => Promise.resolve());
+  goTo = vi.fn<(target: JumpTarget) => Promise<void>>(() => Promise.resolve());
   getToc = () => [];
   constructor() {
     FakeEngine.latest = this;
@@ -140,6 +142,7 @@ const position = (reason: RelocateEvent['reason'], percent: number): RelocateEve
   reason,
   cfi: `cfi-${percent}`,
   chapterIndex: 2,
+  charOffset: percent * 10,
   chapterTitle: 'Chapter 3',
   tocItemId: 3,
   chapterFraction: 0.5,
@@ -147,10 +150,10 @@ const position = (reason: RelocateEvent['reason'], percent: number): RelocateEve
   percent,
 });
 
-function open(): () => void {
+function open(bookId = 'b'): () => void {
   const host = document.createElement('div');
   host.getBoundingClientRect = () => ({ left: 100, width: 400 }) as DOMRect;
-  return useReaderStore.getState().openBook({ bookId: 'b', host, animatePageTurns: false });
+  return useReaderStore.getState().openBook({ bookId, host, animatePageTurns: false });
 }
 
 const phase = () => useReaderStore.getState().phase;
@@ -191,7 +194,15 @@ describe('opening a book', () => {
 
     FakeEngine.latest.relocate(position('navigation', 45));
     expect(services.schedule.mock.calls).toEqual([
-      [{ locationCfi: 'cfi-45', chapterIndex: 2, scrollFraction: 0.5, percent: 45 }],
+      [
+        {
+          locationCfi: 'cfi-45',
+          chapterIndex: 2,
+          charOffset: 450,
+          scrollFraction: 0.5,
+          percent: 45,
+        },
+      ],
     ]);
 
     close();
@@ -542,6 +553,7 @@ describe('annotations', () => {
     text: 'Rain ran down the window',
     cfiRange: 'epubcfi(/6/4!/4,/4/1:0,/4/1:24)',
     chapterIndex: 1,
+    charOffset: 120,
     chapterTitle: 'Chapter 2',
     rect: { left: 20, top: 300, right: 300, bottom: 340 },
     canHighlight: true,
@@ -722,7 +734,8 @@ describe('annotations', () => {
   describe('and jumps', () => {
     const jumpWorks = (engine: FakeEngine) =>
       engine.goTo.mockImplementation((target) => {
-        engine.relocate(position('navigation', Number(target.slice(4))));
+        const percent = typeof target === 'string' ? Number(target.slice(4)) : 0;
+        engine.relocate(position('navigation', percent));
         return Promise.resolve();
       });
 
@@ -752,13 +765,116 @@ describe('annotations', () => {
       expect(ui().returnStack).toEqual([]);
     });
 
-    it('are forgotten when the book is closed', async () => {
+    it('look up what is selected, and otherwise what is on the page', async () => {
       const engine = await start();
-      jumpWorks(engine);
       engine.relocate(position('open', 10));
-      await reader().jumpTo('cfi-60');
+      reader().lookUp('search');
+      expect(ui().panel).toEqual({ kind: 'search' });
+      const onPage = { chapterIndex: 2, chapterTitle: 'Chapter 3', charOffset: 100 };
+      expect(useSearchStore.getState()).toMatchObject({ term: '', askedFrom: onPage });
+      await closing(() => ui().closePanel());
+
+      engine.select({ ...selection, text: ' “Veldora,' });
+      reader().lookUp('first-mention');
+      expect(ui().panel).toEqual({ kind: 'first-mention' });
+      expect(useSearchStore.getState()).toMatchObject({
+        term: 'Veldora',
+        // Without the quotation mark.
+        askedFrom: { chapterIndex: 1, chapterTitle: 'Chapter 2', charOffset: 121 },
+      });
+      await closing(() => ui().closePanel());
+    });
+  });
+
+  describe('and a look into another book', () => {
+    const mention = { chapterIndex: 0, charOffset: 30, length: 7 };
+    const bookOf = (id: string) => ({
+      id,
+      title: `Book ${id}`,
+      filePath: `books/${id}.epub`,
+      format: 'epub',
+      seriesId: null,
+      seriesIndex: null,
+      writingMode: 'auto',
+    });
+    /** What the page does when the address changes. */
+    const follow = async () => {
       close();
+      const { route } = ui();
+      if (route.page !== 'reader') throw new Error('No book');
+      close = open(route.bookId);
+      await vi.waitFor(() => expect(phase()).toBe('reading'));
+      return FakeEngine.latest;
+    };
+
+    beforeEach(() => {
+      services.getBookById.mockImplementation((id: string) => Promise.resolve(bookOf(id)));
+      useUiStore.setState({ route: { page: 'reader', bookId: 'b' } });
+    });
+
+    const jumpAway = async () => {
+      const engine = await start();
+      engine.relocate(position('navigation', 43));
+      vi.clearAllMocks();
+      await reader().jumpToBook('earlier', mention);
+      expect(ui().route).toEqual({ page: 'reader', bookId: 'earlier' });
+      return follow();
+    };
+
+    it('leads to the exact place, and back again', async () => {
+      const earlier = await jumpAway();
+      expect(earlier.open.mock.calls[0]?.[2]).toEqual(mention);
+      expect(ui().arrival).toBeNull();
+      expect(ui().returnStack).toMatchObject([
+        { bookId: 'b', bookTitle: 'Book b', locationCfi: 'cfi-43', label: 'Ch. 3' },
+      ]);
+      await reader().returnFromJump();
+      expect(ui()).toMatchObject({ route: { page: 'reader', bookId: 'b' }, returnStack: [] });
+      const back = await follow();
+      expect(back.open.mock.calls[0]?.[2]).toBe('cfi-43');
+      // Now it is about the book that is being read, as before.
+      back.relocate(position('navigation', 44));
+      expect(services.schedule).toHaveBeenCalledTimes(1);
+      expect(services.markOpened.mock.calls).toEqual([['b']]);
+    });
+
+    it('does not change how far that book was read', async () => {
+      const earlier = await jumpAway();
+      earlier.relocate(position('open', 1));
+      earlier.relocate(position('navigation', 2));
+      await reader().jumpTo('cfi-3');
+      earlier.relocate(position('navigation', 5));
+      expect(services.schedule).not.toHaveBeenCalled();
+      expect(services.markOpened).not.toHaveBeenCalled();
+    });
+
+    it('is not over before the reader says so', async () => {
+      const earlier = await jumpAway();
+      earlier.relocate(position('open', 1));
+      reader().stayHere();
       expect(ui().returnStack).toEqual([]);
+      expect(services.markOpened.mock.calls).toEqual([['earlier']]);
+      expect(services.schedule.mock.calls).toMatchObject([[{ locationCfi: 'cfi-1' }]]);
+      earlier.relocate(position('navigation', 2));
+      expect(services.schedule).toHaveBeenCalledTimes(2);
+    });
+
+    it('survives that React opens every book twice during development', async () => {
+      const engine = await start();
+      engine.relocate(position('navigation', 43));
+      await reader().jumpToBook('earlier', mention);
+      close();
+      open('earlier')();
+      const earlier = await follow();
+      expect(earlier.open.mock.calls[0]?.[2]).toEqual(mention);
+      expect(ui().returnStack).toHaveLength(1);
+    });
+
+    it('is no jump to another book if it is the open one', async () => {
+      const engine = await start();
+      await reader().jumpToBook('b', mention);
+      expect(engine.goTo.mock.calls).toEqual([[mention]]);
+      expect(ui().arrival).toBeNull();
     });
   });
 });

@@ -176,7 +176,6 @@ export const useComicStore = create<ComicState>()((set, get) => {
         closed = true;
         ownPreloader?.destroy();
         closeAnnotations();
-        useUiStore.getState().clearReturnSpots();
         if (saver === ownSaver) {
           saver = null;
           preloader = null;
@@ -219,6 +218,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
       if (book && !isVisible) {
         useUiStore.getState().pushReturnSpot({
           bookId: book.id,
+          bookTitle: book.title,
           format: book.format,
           pageIndex: position.pageIndex,
           scrollFraction: position.fraction,

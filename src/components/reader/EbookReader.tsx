@@ -1,6 +1,7 @@
-import { ALargeSmall, Bookmark, TableOfContents } from 'lucide-react';
+import { ALargeSmall, Bookmark, Search, TableOfContents } from 'lucide-react';
 import { IconButton } from '@/components/common/IconButton';
 import { BookPanel, bookPanelTab } from '@/components/panels/BookPanel';
+import { LookupPanel, lookupPanelTab } from '@/components/panels/LookupPanel';
 import { formatPercent } from '@/core/reading-progress';
 import { useReaderStore } from '@/store/reader-store';
 import { isFloating, useUiStore } from '@/store/ui-store';
@@ -15,12 +16,13 @@ import { useImmersiveMode, useOwnSelectionMenu, useReaderKeys } from './use-read
 
 export function EbookReader({ bookId }: { bookId: string }) {
   const { phase, problem, book, position, pageBookmarkId, hudVisible } = useReaderStore();
-  const { setHudVisible, handleKey, seek, bookmarkPage, returnFromJump } =
+  const { setHudVisible, handleKey, seek, bookmarkPage, returnFromJump, stayHere, lookUp } =
     useReaderStore.getState();
   const panel = useUiStore((state) => state.panel);
   const openPanel = useUiStore((state) => state.openPanel);
   const failed = phase === 'missing' || phase === 'unreadable';
   const tab = bookPanelTab(panel);
+  const lookupTab = lookupPanelTab(panel);
   const isReading = !hudVisible && !failed && (!panel || isFloating(panel));
   useImmersiveMode(panel?.kind === 'lightbox' || isReading);
   useReaderKeys(handleKey);
@@ -40,8 +42,10 @@ export function EbookReader({ bookId }: { bookId: string }) {
             visible={hudVisible}
             onShow={() => setHudVisible(true)}
             onReturn={() => void returnFromJump()}
+            onStay={stayHere}
             actions={
               <>
+                <IconButton icon={Search} label="Search" onClick={() => lookUp('search')} />
                 <IconButton
                   icon={Bookmark}
                   label={pageBookmarkId ? 'Edit bookmark' : 'Add bookmark'}
@@ -75,6 +79,7 @@ export function EbookReader({ bookId }: { bookId: string }) {
             )}
           </ReaderHud>
           {book && tab && <BookPanel book={book} tab={tab} />}
+          {lookupTab && <LookupPanel tab={lookupTab} />}
           {panel?.kind === 'reader-settings' && <SettingsSheet />}
           {panel?.kind === 'selection' && <SelectionMenu />}
           {panel?.kind === 'highlight' && <HighlightEditor key={panel.id} {...panel} />}

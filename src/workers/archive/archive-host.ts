@@ -6,6 +6,7 @@ import {
 } from '@/core/archive-headers';
 import { parseComicInfoXml } from '@/core/comic-info';
 import { detectArchiveType, detectImageFormat, type ArchiveType } from '@/core/magic-bytes';
+import { decodeXml } from '@/core/markup-tokens';
 import { comparePaths } from '@/core/natural-sort';
 import {
   ArchiveError,
@@ -100,12 +101,4 @@ export class ArchiveHost {
       return { bytes, mimeType: format.mimeType, format: format.extension };
     });
   }
-}
-
-/** XML is UTF-8, unless a mark at its start says otherwise. The decoder removes the mark. */
-function decodeXml(bytes: Uint8Array): string {
-  const [first, second] = bytes;
-  if (first === 0xff && second === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (first === 0xfe && second === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  return new TextDecoder().decode(bytes);
 }

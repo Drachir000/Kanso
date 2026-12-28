@@ -5,10 +5,15 @@ import { useUiStore } from '@/store/ui-store';
  * Leads back to where the reader was before a jump. While reading, it is in the line below the
  * text. `ReaderHud` lifts it above its bar.
  */
-export function PeekReturnPill(props: { isLifted: boolean; onReturn: () => void }) {
+export function PeekReturnPill(props: {
+  isLifted: boolean;
+  onReturn: () => void;
+  onStay: () => void;
+}) {
   const spot = useUiStore((state) => state.returnStack.at(-1));
-  const clearReturnSpots = useUiStore((state) => state.clearReturnSpots);
+  const route = useUiStore((state) => state.route);
   if (!spot) return null;
+  const isOtherBook = route.page === 'reader' && route.bookId !== spot.bookId;
 
   return (
     <div
@@ -23,13 +28,21 @@ export function PeekReturnPill(props: { isLifted: boolean; onReturn: () => void 
           className="flex h-full min-w-0 cursor-pointer items-center gap-2 rounded-l-full pr-2 pl-3.5"
         >
           <ArrowLeft aria-hidden size={16} className="shrink-0" />
-          <span className="truncate">Return to {spot.label}</span>
+          {/* A long title must not push the chapter out of sight. */}
+          <span className="flex min-w-0 whitespace-pre">
+            <span className="shrink-0">Return to </span>
+            {isOtherBook && <span className="truncate">{spot.bookTitle}</span>}
+            <span className={isOtherBook ? 'shrink-0' : 'truncate'}>
+              {isOtherBook && ' · '}
+              {spot.label}
+            </span>
+          </span>
         </button>
         <button
           type="button"
           aria-label="Stay here"
           title="Stay here"
-          onClick={clearReturnSpots}
+          onClick={props.onStay}
           className="grid h-full w-11 shrink-0 cursor-pointer place-items-center rounded-r-full text-muted"
         >
           <X aria-hidden size={16} />

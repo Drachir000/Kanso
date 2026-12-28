@@ -109,6 +109,10 @@ Kanso/
 │   │   ├── archive-path.ts          # Entry name decoding & path normalization
 │   │   ├── series-parser.ts         # 3-tier series extraction & normalization heuristics
 │   │   ├── spoiler-guard.ts         # Spoiler-free First-Mention boundary filter & ranking
+│   │   ├── search-text.ts           # Query normalization, matches, sentences & excerpts
+│   │   ├── chapter-text.ts          # Paragraphs & character offsets, for indexer and reader
+│   │   ├── markup-tokens.ts         # Tolerant XML/XHTML tokenizer
+│   │   ├── epub-package.ts          # Spine, titles & contents of an EPUB
 │   │   ├── japanese-text.ts         # Katakana->Hiragana, kanji detection, sentence extraction
 │   │   ├── book-format.ts           # Book & comic format detection, content before extension
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
@@ -156,7 +160,9 @@ Kanso/
 │   │   ├── archive-messages.ts      # Typed message contract & ArchiveError codes
 │   │   ├── archive/                 # ArchiveHost and one reader per library
 │   │   ├── kuromoji.worker.ts       # kuromoji-es morphological tokenizer
-│   │   └── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
+│   │   ├── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
+│   │   ├── indexer-messages.ts      # Typed message contract
+│   │   └── indexer/                 # IndexerHost and the reader of a chapter
 │   ├── engines/                     # LAYER 3: Rendering Engines
 │   │   ├── pinch.ts                 # Two-finger spread, shared by both readers
 │   │   ├── epub/
@@ -172,7 +178,8 @@ Kanso/
 │   │   │   ├── text-selection.ts    # Reports selected text (mouse, touch handles)
 │   │   │   ├── text-range.ts        # Text & line boxes of a range, without readings
 │   │   │   ├── visible-area.ts      # Chapter boxes -> app coordinates, clipping
-│   │   │   └── annotations.ts       # SVG highlight rendering, hit test
+│   │   │   ├── chapter-offsets.ts   # Character offsets of a chapter on the page
+│   │   │   └── annotations.ts       # SVG highlight rendering, hit test, found passage
 │   │   └── comic/
 │   │       ├── comic-archive.ts     # One open comic: page manifest, raw pages, cover
 │   │       ├── archive-client.ts    # Worker lifecycle, matches answers to requests
@@ -189,7 +196,10 @@ Kanso/
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export
-│   │   ├── search-service.ts        # FTS5 trigram indexing, book search, First-Mention
+│   │   ├── index-service.ts         # Background queue, FTS5 writes & delete sync
+│   │   ├── indexer-client.ts        # Lifecycle of the indexer worker
+│   │   ├── search-service.ts        # Book search, First-Mention
+│   │   ├── glossary-service.ts      # Pinned glossary of a series
 │   │   ├── japanese-service.ts      # Kanji hint coordinator + JMdict/KANJIDIC2 queries
 │   │   ├── dictionary-service.ts    # Dictionary pack manager (SQLite packs)
 │   │   ├── translation-service.ts   # Tier 1 ACTION_PROCESS_TEXT + Tier 2 DeepL/LibreTranslate
@@ -200,6 +210,8 @@ Kanso/
 │   │   ├── reader-store.ts          # The open ebook
 │   │   ├── comic-store.ts           # The open comic
 │   │   ├── annotation-store.ts      # Bookmarks, highlights & selection of the open book
+│   │   ├── search-store.ts          # Term, results & indexing progress
+│   │   ├── glossary-store.ts        # Glossary cards with undo
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -218,7 +230,8 @@ Kanso/
 │       │                            # PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
-│                                    # SearchPanel, FirstMentionPanel, DictSheet, VocabPanel
+│                                    # LookupPanel (drawer with SearchPanel, FirstMentionPanel,
+│                                    # GlossaryPanel), DictSheet, VocabPanel
 ├── android/                         # Capacitor 9 Android project (generated in Slice 01)
 │   └── app/src/main/
 │       ├── AndroidManifest.xml      # Intent filters (.epub/.cbz/.cbr/.cb7), permissions

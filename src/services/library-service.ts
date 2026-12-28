@@ -6,6 +6,7 @@ import { ArchiveError } from '@/engines/comic/comic-archive';
 import { readComicMetadata } from '@/engines/comic/comic-metadata';
 import { readBookMetadata } from '@/engines/epub/book-metadata';
 import { sha256 } from './file-hash';
+import { bookIndexer, deleteText } from './index-service';
 
 /** A book together with how far it has been read. */
 export interface LibraryBook extends Book {
@@ -188,12 +189,18 @@ export async function saveWritingMode(id: string, writingMode: WritingMode): Pro
   ]);
 }
 
-/** Removes a book with its reading position and files. */
+/** Removes a book with its reading position, its text in the search, and its files. */
 export async function deleteBook(id: string): Promise<void> {
   const book = await getBookById(id);
   if (!book) return;
-  // The row goes first. If deleting a file fails, that wastes some space but breaks nothing.
-  await getAdapters().database.execute('DELETE FROM books WHERE id = ?', [id]);
+  const { database } = getAdapters();
+  await bookIndexer.pauseFor(id, () =>
+    database.transaction(async () => {
+      await deleteText(id);
+      await database.execute('DELETE FROM books WHERE id = ?', [id]);
+    }),
+  );
+  // The files go last. If deleting one fails, that wastes some space but breaks nothing.
   await deleteFiles([book.filePath, book.coverPath]);
 }
 

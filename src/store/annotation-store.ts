@@ -18,6 +18,7 @@ import {
   updateBookmarkLabel,
   updateHighlight,
 } from '@/services/annotation-service';
+import { attempt, createQueue, notify } from './attempt';
 import { useUiStore } from './ui-store';
 
 interface AnnotationData {
@@ -58,21 +59,6 @@ interface AnnotationState extends AnnotationData {
 
 const CLOSED: AnnotationData = { bookId: null, bookmarks: [], highlights: [], selection: null };
 
-const notify = (...message: Parameters<ReturnType<typeof useUiStore.getState>['showToast']>) =>
-  useUiStore.getState().showToast(...message);
-
-/** Runs a change and tells the reader if it failed. Resolves to whether it worked. */
-async function attempt(change: () => Promise<unknown>, failure: string): Promise<boolean> {
-  try {
-    await change();
-    return true;
-  } catch (error) {
-    console.error(failure, error);
-    notify(failure);
-    return false;
-  }
-}
-
 /** Bookmarks, highlights and notes of the open book. The database always changes first. */
 export const useAnnotationStore = create<AnnotationState>()((set, get) => {
   /** A second tap on a button must not save the same thing twice. */
@@ -84,16 +70,7 @@ export const useAnnotationStore = create<AnnotationState>()((set, get) => {
     isCreating = false;
   };
 
-  /**
-   * Runs changes in the order they were made. Deleting a note that was just typed has to wait until
-   * that is saved, or undoing it would bring back the old text.
-   */
-  let lastChange: Promise<unknown> = Promise.resolve();
-  const inOrder = (change: () => Promise<void>): Promise<void> => {
-    const result = lastChange.then(change);
-    lastChange = result.catch(() => undefined);
-    return result;
-  };
+  const inOrder = createQueue();
 
   /** Changes what is on the screen, unless another book was opened in the meantime. */
   const update = (bookId: string, change: (state: AnnotationData) => Partial<AnnotationData>) => {

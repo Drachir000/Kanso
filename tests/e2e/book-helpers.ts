@@ -327,3 +327,54 @@ export async function linesOf(page: Page, text: string): Promise<ScreenBox[]> {
   }
   throw new Error(`"${text}" is not on the page`);
 }
+
+/**
+ * Sends one statement to the database of the app, for what has no button yet. It goes through the
+ * worker of the app, since nothing else can open the database at the same time.
+ */
+export async function runSql<T = Record<string, unknown>>(
+  page: Page,
+  type: 'execute' | 'query',
+  statement: string,
+  params: (string | number | null)[] = [],
+): Promise<T[]> {
+  const worker = page.workers().find((candidate) => candidate.url().includes('sqlite.worker'));
+  if (!worker) throw new Error('The database is not open');
+  return worker.evaluate(
+    (command) =>
+      new Promise<T[]>((resolve, reject) => {
+        const postMessage = self.postMessage.bind(self);
+        self.postMessage = (response: { id: number; ok: boolean; value: T[]; error?: Error }) => {
+          if (response.id !== command.id) {
+            postMessage(response);
+            return;
+          }
+          self.postMessage = postMessage;
+          if (response.ok) resolve(response.value);
+          else reject(new Error(response.error?.message));
+        };
+        self.dispatchEvent(new MessageEvent('message', { data: command }));
+      }),
+    // The app counts upwards from 1.
+    { id: -1, type, statement, params },
+  );
+}
+
+/** The frame around the text that the reader has just jumped to, one box for each line. */
+export async function foundPassage(page: Page): Promise<ScreenBox[]> {
+  return inChapters(page, () => {
+    const frame = window.frameElement;
+    const layer = frame?.parentElement?.querySelector(':scope > svg');
+    if (!frame || !layer) return { top: 0, found: [] };
+    const found = [...layer.querySelectorAll('g[data-found] rect')].map((line) => {
+      const { x, y, width, height } = line.getBoundingClientRect();
+      return {
+        x: Math.round(x),
+        y: Math.round(y),
+        width: Math.round(width),
+        height: Math.round(height),
+      };
+    });
+    return { top: frame.getBoundingClientRect().top, found };
+  });
+}

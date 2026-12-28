@@ -7,6 +7,7 @@ import {
   pickBookFiles,
   type LibraryBook,
 } from '@/services/library-service';
+import { bookIndexer } from '@/services/index-service';
 import { saveSetting } from '@/services/settings-service';
 import { describeImport } from './import-message';
 import { useSettingsStore } from './settings-store';
@@ -52,6 +53,8 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       const results = await importBookFiles(files);
       await get().refresh();
       notify(describeImport(results));
+      // Only now, so that nobody has to wait for it.
+      bookIndexer.start();
     } catch (error) {
       console.error('Could not read the picked files', error);
       notify('Couldn’t read the selected files. Try again.');

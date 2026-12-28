@@ -23,6 +23,7 @@ beforeEach(() => {
     lightbox: null,
     toast: null,
     returnStack: [],
+    arrival: null,
   });
 });
 
@@ -161,6 +162,7 @@ describe('messages', () => {
 describe('places to return to', () => {
   const spot = (percent: number) => ({
     bookId: 'b',
+    bookTitle: 'B',
     format: 'epub' as const,
     locationCfi: `cfi-${percent}`,
     scrollFraction: percent / 100,
@@ -175,5 +177,59 @@ describe('places to return to', () => {
     ui().clearReturnSpots();
     expect(ui().returnStack).toEqual([]);
     expect(ui().popReturnSpot()).toBeNull();
+  });
+
+  it('are forgotten on the way to another page', async () => {
+    // Comics and ebooks alike: the books themselves do not have to care.
+    ui().openPage({ page: 'reader', bookId: 'c' });
+    ui().pushReturnSpot(spot(10));
+    await travel(() => ui().goBack());
+    expect(ui().returnStack).toEqual([]);
+
+    ui().pushReturnSpot(spot(10));
+    ui().openPage({ page: 'settings' });
+    expect(ui().returnStack).toEqual([]);
+
+    await travel(() => window.history.back());
+    window.history.replaceState(null, '');
+    ui().pushReturnSpot(spot(10));
+    ui().goBack();
+    expect(ui()).toMatchObject({ route: { page: 'library' }, returnStack: [] });
+  });
+
+  it('survive closing a panel', async () => {
+    ui().pushReturnSpot(spot(10));
+    ui().openPanel({ kind: 'search' });
+    await travel(() => window.history.back());
+    expect(ui().returnStack).toHaveLength(1);
+  });
+});
+
+describe('a place in another book', () => {
+  const target = { chapterIndex: 1, charOffset: 20, length: 7 };
+
+  it('takes the place of the open one, so that Back still leads to the library', async () => {
+    window.history.replaceState(null, '', '#/');
+    ui().openPage({ page: 'reader', bookId: 'b' });
+    const { length } = window.history;
+    ui().openPanel({ kind: 'first-mention' });
+    ui().openBookAt('earlier', target);
+    // The panel has to leave the history first.
+    expect(ui().route).toEqual({ page: 'reader', bookId: 'b' });
+    await vi.waitFor(() => expect(ui().route).toEqual({ page: 'reader', bookId: 'earlier' }));
+    expect(ui()).toMatchObject({ panel: null, arrival: { bookId: 'earlier', target } });
+    expect(window.location.hash).toBe('#/read/earlier');
+    expect(window.history.length).toBe(length + 1);
+
+    await travel(() => ui().goBack());
+    expect(ui()).toMatchObject({ route: { page: 'library' }, arrival: null });
+  });
+
+  it('is only used once', () => {
+    ui().openBookAt('earlier', target);
+    ui().finishArrival('b');
+    expect(ui().arrival).not.toBeNull();
+    ui().finishArrival('earlier');
+    expect(ui().arrival).toBeNull();
   });
 });

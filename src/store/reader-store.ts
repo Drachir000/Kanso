@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import { isComicFormat } from '@/core/book-format';
-import { chapterLabel, isSameSpot, type ReturnSpot } from '@/core/navigation-history';
+import {
+  chapterLabel,
+  isSameSpot,
+  type JumpTarget,
+  type ReturnSpot,
+} from '@/core/navigation-history';
 import { fontStackFor } from '@/core/fonts';
+import { termFromSelection } from '@/core/search-text';
 import { stepTowards, type ReadingLayout, type ReadingPreferences } from '@/core/reading-mode';
 import { resolveTapAction, tapZonesFor } from '@/core/tap-zones';
 import { resolveTheme } from '@/core/themes';
@@ -19,6 +25,7 @@ import {
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
+import { useSearchStore } from './search-store';
 import { useSettingsStore } from './settings-store';
 import { closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
 
@@ -54,13 +61,16 @@ interface ReaderState extends ReaderData {
   /** The next page, or almost a screen further down while scrolling. */
   stepForward: () => void;
   stepBack: () => void;
-  /**
-   * Accepts a CFI or an `href` from the table of contents. Remembers where the reader was, so that
-   * they can return.
-   */
-  jumpTo: (target: string) => Promise<void>;
-  /** Goes back to where the reader was before the last jump. */
+  /** Remembers where the reader was, so that they can return. */
+  jumpTo: (target: JumpTarget) => Promise<void>;
+  /** The same, but the place may be in another book. */
+  jumpToBook: (bookId: string, target: JumpTarget) => Promise<void>;
+  /** Goes back to where the reader was before the last jump, even if that was in another book. */
   returnFromJump: () => Promise<void>;
+  /** Forgets where the reader came from. From now on, they are reading this book. */
+  stayHere: () => void;
+  /** Looks up the selected text, or opens an empty search. */
+  lookUp: (kind: 'search' | 'first-mention') => void;
   /** Adds a bookmark, or opens the one that is already on this page. */
   bookmarkPage: () => Promise<void>;
   /** Jumps to a position in the whole book, 0..1. */
@@ -92,6 +102,8 @@ const OPENABLE_LINK = /^(https?|mailto):/i;
 
 export const useReaderStore = create<ReaderState>()((set, get) => {
   let engine: FoliateWrapper | null = null;
+  /** Set while the reader only takes a look at the open book, coming from another one. */
+  let endPeek: (() => void) | null = null;
 
   const readPreferences = (): ReadingPreferences => {
     const { readingFlow, verticalReadingFlow } = useSettingsStore.getState();
@@ -103,6 +115,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
     if (!book || !position) return null;
     return {
       bookId: book.id,
+      bookTitle: book.title,
       format: book.format,
       locationCfi: position.cfi,
       scrollFraction: position.fraction,
@@ -147,6 +160,31 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       const fonts = new FontLoader();
       engine = reader;
       set(CLOSED);
+
+      // Looking something up in an earlier volume must not change how far that one has been read.
+      const [start] = useUiStore.getState().returnStack;
+      let isPeeking = start !== undefined && start.bookId !== bookId;
+      const savePosition = (position: RelocateEvent) =>
+        saver.schedule({
+          locationCfi: position.cfi,
+          chapterIndex: position.chapterIndex,
+          charOffset: position.charOffset,
+          scrollFraction: position.chapterFraction,
+          percent: position.percent,
+        });
+      const rememberOpening = () =>
+        markOpened(bookId).catch((error: unknown) =>
+          console.error('Could not mark the book as opened', error),
+        );
+      const endOwnPeek = () => {
+        isPeeking = false;
+        endPeek = null;
+        const { position, phase } = get();
+        if (phase !== 'reading') return;
+        if (position) savePosition(position);
+        void rememberOpening();
+      };
+      endPeek = isPeeking ? endOwnPeek : null;
 
       const loadFonts = async () => {
         const { customFonts } = useSettingsStore.getState();
@@ -210,12 +248,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (position.reason !== 'navigation') return;
         // What it belongs to is somewhere else now. The engine itself watches the selection.
         if (useUiStore.getState().panel?.kind !== 'selection') closeFloatingPanel();
-        saver.schedule({
-          locationCfi: position.cfi,
-          chapterIndex: position.chapterIndex,
-          scrollFraction: position.chapterFraction,
-          percent: position.percent,
-        });
+        if (!isPeeking) savePosition(position);
       });
       reader.onTap(({ clientX }) => {
         // The first tap only closes what is in the way. A new bookmark is not.
@@ -254,6 +287,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (OPENABLE_LINK.test(href)) window.open(href, '_blank', 'noopener');
       });
 
+      let closeSearch = () => {};
       const load = async () => {
         const book = await getBookById(bookId);
         if (isClosed()) return;
@@ -262,6 +296,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           return;
         }
         set({ book });
+        closeSearch = useSearchStore.getState().openSearch(book);
         // Comics have a store and an engine of their own. This one must never get to see them.
         if (isComicFormat(book.format)) throw new Error('A comic is no ebook');
         applyPreferences();
@@ -271,12 +306,13 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           loadFonts(),
         ]);
         if (isClosed()) return;
-        await reader.open(bytes, book.filePath, progress?.locationCfi ?? undefined);
+        const { arrival, finishArrival } = useUiStore.getState();
+        const target = arrival?.bookId === bookId ? arrival.target : progress?.locationCfi;
+        await reader.open(bytes, book.filePath, target ?? undefined);
         if (isClosed()) return;
+        finishArrival(bookId);
         set({ phase: 'reading', toc: reader.getToc() });
-        markOpened(bookId).catch((error: unknown) =>
-          console.error('Could not mark the book as opened', error),
-        );
+        if (!isPeeking) void rememberOpening();
       };
       load().catch((error: unknown) => {
         if (isClosed()) return;
@@ -291,7 +327,8 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         stopWatchingAnnotations();
         stopWatchingPanels();
         closeAnnotations();
-        useUiStore.getState().clearReturnSpots();
+        closeSearch();
+        if (endPeek === endOwnPeek) endPeek = null;
         reader.destroy();
         fonts.close();
         if (engine === reader) {
@@ -322,11 +359,45 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       if (hasMoved) useUiStore.getState().pushReturnSpot(from);
     },
 
+    jumpToBook: async (bookId, target) => {
+      if (bookId === get().book?.id) {
+        await get().jumpTo(target);
+        return;
+      }
+      const from = readSpot();
+      const { pushReturnSpot, openBookAt } = useUiStore.getState();
+      if (from) pushReturnSpot(from);
+      openBookAt(bookId, target);
+    },
+
     returnFromJump: async () => {
-      const spot = useUiStore.getState().popReturnSpot();
-      if (!spot?.locationCfi || spot.bookId !== get().book?.id) return;
+      const { popReturnSpot, openBookAt } = useUiStore.getState();
+      const spot = popReturnSpot();
+      if (!spot?.locationCfi) return;
       set({ hudVisible: false });
-      await engine?.goTo(spot.locationCfi);
+      if (spot.bookId === get().book?.id) await engine?.goTo(spot.locationCfi);
+      else openBookAt(spot.bookId, spot.locationCfi);
+    },
+
+    stayHere: () => {
+      useUiStore.getState().clearReturnSpots();
+      endPeek?.();
+    },
+
+    lookUp: (kind) => {
+      const { position } = get();
+      const { selection } = useAnnotationStore.getState();
+      const found = selection && termFromSelection(selection.text);
+      const place = selection ?? position;
+      if (!place) return;
+      useSearchStore.getState().ask(kind, {
+        ...(found && { term: found.term }),
+        from: {
+          chapterIndex: place.chapterIndex,
+          chapterTitle: place.chapterTitle,
+          charOffset: place.charOffset + (found?.offset ?? 0),
+        },
+      });
     },
 
     bookmarkPage: async () => {

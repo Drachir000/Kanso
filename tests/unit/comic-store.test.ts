@@ -333,14 +333,18 @@ describe('bookmarks', () => {
     store().jumpToBookmark(2);
     expect(view.goTo).toHaveBeenLastCalledWith({ pageIndex: 2, fraction: 0 });
     expect(ui().returnStack).toEqual([
-      { bookId: 'c', format: 'cbz', pageIndex: 7, scrollFraction: 0.35, label: 'Page 8' },
+      {
+        bookId: 'c',
+        bookTitle: expect.any(String) as string,
+        format: 'cbz',
+        pageIndex: 7,
+        scrollFraction: 0.35,
+        label: 'Page 8',
+      },
     ]);
     store().returnFromJump();
     expect(view.goTo).toHaveBeenLastCalledWith({ pageIndex: 7, fraction: 0.35 });
     expect(ui().returnStack).toEqual([]);
-
-    store().jumpToBookmark(2);
     close();
-    expect(ui().returnStack).toEqual([]);
   });
 });

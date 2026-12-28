@@ -2,9 +2,22 @@ import { shorten } from './book-text';
 import { formatPercent } from './reading-progress';
 import type { BookFormat } from './types';
 
+/** A piece of text in an ebook, such as one that the search has found. */
+export interface Passage {
+  /** Counted from 0. */
+  chapterIndex: number;
+  /** Characters from the start of the chapter, as described in `chapter-text.ts`. */
+  charOffset: number;
+  length: number;
+}
+
+/** A place in an ebook: a passage, a CFI, or an `href` from the table of contents. */
+export type JumpTarget = string | Passage;
+
 /** Where the reader was before a jump. Belongs to a book, so a jump may also lead to another one. */
 export interface ReturnSpot {
   readonly bookId: string;
+  readonly bookTitle: string;
   readonly format: BookFormat;
   /** Ebooks only. */
   readonly locationCfi?: string;
@@ -55,6 +68,18 @@ export function chapterLabel(chapterTitle: string, percent: number): string {
   const number = NUMBERED_CHAPTER.exec(title)?.[1];
   if (number) return `Ch. ${Number(number)}`;
   return title ? shorten(title, MAX_LABEL_LENGTH) : formatPercent(percent);
+}
+
+/** Such as "Vol. 2, Ch. 4", as far as that is known. */
+export function storyPlaceLabel(place: {
+  seriesIndex: number | null;
+  chapterIndex: number;
+  chapterTitle: string;
+}): string {
+  const { seriesIndex, chapterIndex, chapterTitle } = place;
+  const chapter =
+    chapterTitle.trim() === '' ? `Section ${chapterIndex + 1}` : chapterLabel(chapterTitle, 0);
+  return seriesIndex === null ? chapter : `Vol. ${seriesIndex}, ${chapter}`;
 }
 
 export const pageLabel = (pageIndex: number): string => `Page ${pageIndex + 1}`;

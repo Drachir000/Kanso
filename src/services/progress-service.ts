@@ -12,6 +12,8 @@ interface PositionInBook {
 export interface EbookProgress extends PositionInBook {
   locationCfi: string;
   chapterIndex: number;
+  /** Characters from the start of the chapter to the start of the page. */
+  charOffset: number;
 }
 
 export interface ComicProgress extends PositionInBook {
@@ -70,19 +72,22 @@ export async function saveProgress(bookId: string, update: ProgressUpdate): Prom
   const { database } = getAdapters();
   const now = Date.now();
   const percent = clampPercent(update.percent);
-  const { locationCfi, chapterIndex, pageIndex } = {
+  const { locationCfi, chapterIndex, charOffset, pageIndex } = {
     locationCfi: null,
     chapterIndex: 0,
+    charOffset: 0,
     pageIndex: 0,
     ...update,
   };
   await Promise.all([
     database.execute(
-      `INSERT INTO progress (book_id, location_cfi, chapter_index, page_index, scroll_fraction, percent, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO progress (book_id, location_cfi, chapter_index, char_offset, page_index,
+         scroll_fraction, percent, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (book_id) DO UPDATE SET
          location_cfi = excluded.location_cfi,
          chapter_index = excluded.chapter_index,
+         char_offset = excluded.char_offset,
          page_index = excluded.page_index,
          scroll_fraction = excluded.scroll_fraction,
          percent = excluded.percent,
@@ -91,6 +96,7 @@ export async function saveProgress(bookId: string, update: ProgressUpdate): Prom
         bookId,
         locationCfi,
         chapterIndex,
+        charOffset,
         pageIndex,
         clampFraction(update.scrollFraction),
         percent,

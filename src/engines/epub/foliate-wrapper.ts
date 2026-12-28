@@ -2,6 +2,7 @@ import type { FoliateBook, FoliateRelocateDetail, FoliateTocItem, View } from 'f
 import { shorten } from '@/core/book-text';
 import type { ImageFile } from '@/core/image-file';
 import type { Box } from '@/core/menu-placement';
+import type { JumpTarget, Passage } from '@/core/navigation-history';
 import {
   needsNewPages,
   resolveReadingLayout,
@@ -14,6 +15,7 @@ import { clampFraction, clampPercent } from '@/core/reading-progress';
 import { AnnotationLayer, type HighlightMark } from './annotations';
 import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-metadata';
 import { adaptStyles, manageChapterLoading } from './chapter-loading';
+import { charOffsetOf, findPassage } from './chapter-offsets';
 import { extractImage, illustrationAt } from './image-extractor';
 import { SeamlessScrollController } from './seamless-scroll';
 import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
@@ -48,6 +50,11 @@ export interface RelocateEvent {
   cfi: string;
   /** Position in the reading order of the file, starting at 0. */
   chapterIndex: number;
+  /**
+   * Where the page starts, in characters from the start of the chapter. 0 in books with a fixed
+   * design, whose pages are chapters of their own.
+   */
+  charOffset: number;
   chapterTitle: string;
   /** Entry of the table of contents that the page belongs to. */
   tocItemId: number | null;
@@ -65,6 +72,8 @@ export interface TextSelection {
   text: string;
   cfiRange: string;
   chapterIndex: number;
+  /** Where it starts, in characters from the start of the chapter. */
+  charOffset: number;
   chapterTitle: string;
   /** The box around its visible part, in viewport coordinates of the app. */
   rect: Box;
@@ -192,12 +201,12 @@ export class FoliateWrapper {
   }
 
   /**
-   * Shows the book at `initialCfi`, or at the start, and then reports it with an `open` event.
+   * Shows the book at a place, or at the start, and then reports it with an `open` event.
    * Rejects when the file cannot be read, but not because of `destroy()`. After that call, the
    * promise may stay pending, since the browser stops loading a removed page.
    */
-  open(bytes: Uint8Array, filename: string, initialCfi?: string): Promise<void> {
-    const opened = this.load(bytes, filename, initialCfi).catch((error: unknown) => {
+  open(bytes: Uint8Array, filename: string, place?: JumpTarget): Promise<void> {
+    const opened = this.load(bytes, filename, place).catch((error: unknown) => {
       if (!this.destroyed) throw error;
     });
     this.navigation = opened.catch(() => undefined);
@@ -213,9 +222,16 @@ export class FoliateWrapper {
     return this.turnPage((view) => view.prev());
   }
 
-  /** Accepts a CFI, an `href` from the table of contents, or a chapter index. */
-  goTo(target: string | number): Promise<void> {
+  /**
+   * Accepts a CFI, an `href` from the table of contents, a chapter index, or a passage. The passage
+   * stays marked as long as it is on the screen.
+   */
+  goTo(target: JumpTarget | number): Promise<void> {
     return this.navigate(async (view) => {
+      if (typeof target === 'object') {
+        await this.showPassage(view, target);
+        return;
+      }
       // foliate-js would fail on links to files that the book does not contain.
       const resolved = view.resolveNavigation(target);
       if (resolved && resolved.index >= 0) await view.goTo(target);
@@ -339,7 +355,7 @@ export class FoliateWrapper {
     void this.endChapterLoading().then(freeUrls);
   }
 
-  private async load(bytes: Uint8Array, filename: string, initialCfi?: string): Promise<void> {
+  private async load(bytes: Uint8Array, filename: string, place?: JumpTarget): Promise<void> {
     const book = await parseBook(bytes, filename);
     if (this.isDestroyed()) {
       book.destroy?.();
@@ -354,14 +370,14 @@ export class FoliateWrapper {
     const detected = await detectBookLayout(book);
     if (this.isDestroyed()) return;
     this.setLayout(this.resolveLayout(detected));
-    await this.showBook(book, initialCfi);
+    await this.showBook(book, place);
     if (this.isDestroyed()) return;
     this.opening = false;
     this.emitLocation('open');
   }
 
-  /** Builds the pages for the current layout and shows the one at `cfi`. */
-  private async showBook(book: FoliateBook, cfi?: string): Promise<void> {
+  /** Builds the pages for the current layout and shows the one at `place`. */
+  private async showBook(book: FoliateBook, place?: JumpTarget): Promise<void> {
     const { flow } = this.layout;
     const view = document.createElement('foliate-view');
     Object.assign(view.style, {
@@ -382,7 +398,8 @@ export class FoliateWrapper {
       return;
     }
     this.connect(view);
-    this.place = (await this.showInitialPage(view, cfi)) ? (cfi ?? null) : null;
+    const isFound = await this.showInitialPage(view, place);
+    this.place = isFound && typeof place === 'string' ? place : null;
   }
 
   private closeView(): void {
@@ -511,6 +528,7 @@ export class FoliateWrapper {
       this.latest = (event as CustomEvent<FoliateRelocateDetail>).detail;
       this.adaptPages(view);
       this.followSelection();
+      this.forgetFound();
       // Before the initial position, foliate-js reports the start of the chapter.
       if (this.opening) return;
       if (this.latest.reason !== 'anchor') this.emitLocation('navigation');
@@ -679,6 +697,7 @@ export class FoliateWrapper {
         text: readText(range),
         cfiRange: view.getCFI(chapterIndex, range),
         chapterIndex,
+        charOffset: charOffsetOf(range),
         chapterTitle: tocItem?.label?.trim() ?? '',
         canHighlight: !view.isFixedLayout,
       },
@@ -711,14 +730,33 @@ export class FoliateWrapper {
     this.selectionChanged.emit(null);
   }
 
-  /** Resolves to whether `initialCfi` was found. */
-  private async showInitialPage(view: View, initialCfi?: string): Promise<boolean> {
-    if (initialCfi) {
+  /** Jumps to a piece of text and marks it. */
+  private async showPassage(view: View, passage: Passage): Promise<void> {
+    if (!this.book?.sections[passage.chapterIndex]) return;
+    this.annotations.setFound(null);
+    await view.renderer.goTo({
+      index: passage.chapterIndex,
+      anchor: (doc) => findPassage(doc, passage) ?? 0,
+    });
+    if (this.view === view) this.annotations.setFound(passage);
+  }
+
+  /** The mark is only there to find the passage, so it goes when the reader moves on. */
+  private forgetFound(): void {
+    if (!this.annotations.hasFound || this.opening) return;
+    const found = this.annotations.locateFound();
+    if (!found || !this.findVisibleBox(found.doc, found.range)) this.annotations.setFound(null);
+  }
+
+  /** Resolves to whether `place` was found. */
+  private async showInitialPage(view: View, place?: JumpTarget): Promise<boolean> {
+    if (place !== undefined && place !== '') {
       let isFound = true;
       try {
-        await view.init({ lastLocation: initialCfi });
+        if (typeof place === 'string') await view.init({ lastLocation: place });
+        else await this.showPassage(view, place);
       } catch {
-        // The CFI points to text that does not exist. Its chapter is on screen already.
+        // The place is in text that does not exist. Its chapter is on screen already.
         isFound = false;
       }
       if (this.isDestroyed()) return false;
@@ -761,6 +799,7 @@ export class FoliateWrapper {
       reason,
       cfi: location.cfi,
       chapterIndex: this.latest.index,
+      charOffset: location.range ? charOffsetOf(location.range) : 0,
       chapterTitle: location.tocItem?.label?.trim() ?? '',
       tocItemId: location.tocItem?.id ?? null,
       chapterFraction: clampFraction(this.latest.fraction),

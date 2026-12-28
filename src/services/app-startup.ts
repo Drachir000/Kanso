@@ -1,6 +1,7 @@
 import { initAdapters } from '@/adapters';
 import { DatabaseOpenError } from '@/adapters/database/types';
 import type { AppSettings } from '@/core/types';
+import { bookIndexer } from './index-service';
 import { loadSettings } from './settings-service';
 
 export interface StartupResult {
@@ -19,7 +20,10 @@ export interface StartupFailure {
 /** Opens the database, applies migrations and loads the settings. */
 export async function startApp(): Promise<StartupResult> {
   const { persistence } = await initAdapters();
-  return { settings: await loadSettings(), savesData: persistence === 'persistent' };
+  const settings = await loadSettings();
+  // Books may be left over from last time, or from before there was a search.
+  bookIndexer.start();
+  return { settings, savesData: persistence === 'persistent' };
 }
 
 export function describeStartupFailure(error: unknown): StartupFailure {

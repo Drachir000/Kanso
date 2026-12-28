@@ -15,7 +15,10 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
 
   readFileBytes(path: string): Promise<Uint8Array> {
     const bytes = this.files.get(path);
-    return bytes ? Promise.resolve(bytes) : Promise.reject(new Error(`File not found: ${path}`));
+    // A copy, because whoever reads a file may give its bytes away.
+    return bytes
+      ? Promise.resolve(bytes.slice())
+      : Promise.reject(new Error(`File not found: ${path}`));
   }
 
   writeAppFile(path: string, data: Uint8Array): Promise<string> {

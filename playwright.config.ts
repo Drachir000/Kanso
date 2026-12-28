@@ -32,6 +32,7 @@ export default defineConfig({
         'comic-library.spec.ts',
         'comic-reader.spec.ts',
         'annotations.spec.ts',
+        'search.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },

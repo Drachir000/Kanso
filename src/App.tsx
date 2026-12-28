@@ -5,6 +5,7 @@ import { highlightVariables, themeVariables } from '@/components/common/theme-va
 import { Toast } from '@/components/common/Toast';
 import { ImageLightbox } from '@/components/lightbox/ImageLightbox';
 import { bookPanelTab } from '@/components/panels/BookPanel';
+import { lookupPanelTab } from '@/components/panels/LookupPanel';
 import { resolveTheme } from '@/core/themes';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
@@ -32,7 +33,9 @@ function AppContent() {
   const startup = useStartup();
   const lightbox = useUiStore((state) => state.lightbox);
   // Messages have to be inside of the dialog that covers the page.
-  const showsOwnToast = useUiStore((state) => bookPanelTab(state.panel) !== null);
+  const showsOwnToast = useUiStore(
+    ({ panel }) => bookPanelTab(panel) !== null || lookupPanelTab(panel) !== null,
+  );
   const closePanel = useUiStore((state) => state.closePanel);
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');

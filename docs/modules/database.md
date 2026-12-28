@@ -63,14 +63,13 @@ has no transaction handle:
 - Undo inserts the old row again, with the same id and dates.
 - Deleting a book deletes both through `ON DELETE CASCADE`.
 
-## Full-text search: known traps
+## Full-text search
 
-`book_text_fts` is an external-content FTS5 table over `book_chunks`, and nothing keeps the two in
-sync automatically:
+`book_text_fts` is an external-content FTS5 table over `book_chunks`, and nothing keeps the two in sync automatically.
+`index-service.ts` is the only code that writes to either. [search-and-series.md](search-and-series.md) has the details.
 
-- **Inserting** a chunk does not index it. Insert the same `rowid` and text into `book_text_fts`.
-- **Deleting** a book cascades to `book_chunks` but leaves the index behind. Later searches then fail
-  with "missing row". Before deleting chunks, remove their entries:
-  `INSERT INTO book_text_fts (book_text_fts, rowid, text_content) VALUES ('delete', ?, ?)`
-- **Terms shorter than 3 characters** never match a trigram index. `転生` finds nothing while
-  `転生したら` works. Two-character Japanese names are common, so search needs a fallback for them.
+- **Inserting** a paragraph does not index it. `storeBatch()` does both.
+- **Deleting** a book cascades to `book_chunks` but leaves the index behind, and later searches fail. So `deleteBook()`
+  calls `deleteText()` first, in the same transaction. Never delete from `books` or `book_chunks` in another way.
+- **Terms shorter than 3 characters** never match a trigram index. `search-service.ts` goes through the text instead.
+- `progress.char_offset` counts like `book_chunks.char_offset`. For comics it stays 0.

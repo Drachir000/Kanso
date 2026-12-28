@@ -14,6 +14,8 @@ export function ReaderHud(props: {
   onShow: () => void;
   /** Leads back to where the reader was before a jump. */
   onReturn: () => void;
+  /** Forgets that place. */
+  onStay: () => void;
   /** Buttons on the right of the title. */
   actions: ReactNode;
   /** What is in the bar at the bottom. */
@@ -50,7 +52,7 @@ export function ReaderHud(props: {
         <div className={`${BAR} pointer-events-auto border-t pt-3 pb-safe-4 ${shown}`}>
           <div className="mx-auto max-w-3xl">{props.children}</div>
         </div>
-        <PeekReturnPill isLifted={isShown} onReturn={props.onReturn} />
+        <PeekReturnPill isLifted={isShown} onReturn={props.onReturn} onStay={props.onStay} />
       </div>
     </>
   );

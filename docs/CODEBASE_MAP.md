@@ -37,6 +37,11 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/archive-path.ts`                        | Names of files in archives: encodings, separators                                                        |
 | `src/core/natural-sort.ts`                        | Order of comic pages                                                                                     |
 | `src/core/comic-info.ts`                          | Reads `ComicInfo.xml`; which files in an archive are junk                                                |
+| `src/core/markup-tokens.ts`                       | Splits XML and XHTML into tags and text                                                                  |
+| `src/core/chapter-text.ts`                        | Paragraphs of a chapter with exact positions, for the indexer and the reader                             |
+| `src/core/epub-package.ts`                        | Chapters and titles of an EPUB, without rendering                                                        |
+| `src/core/search-text.ts`                         | Search terms, matches, sentences, excerpts                                                               |
+| `src/core/spoiler-guard.ts`                       | What may be shown at a place in the story                                                                |
 | `src/core/image-size.ts`                          | Width and height of an image from its first bytes                                                        |
 | `src/core/comic-settings.ts`                      | Reading modes and `preset:comic`: defaults, schemas, which mode fits a comic                             |
 | `src/core/comic-layout.ts`                        | Where every page lies: pairs, wide pages, position, steps, percent                                       |
@@ -60,6 +65,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/adapters/read-response.ts`                   | Reads large files on Android without growing a buffer                                                    |
 | `src/workers/sqlite.worker.ts`                    | Owns the web database (OPFS works only in workers)                                                       |
 | `src/workers/archive.worker.ts`, `archive/`       | Unpacks comics with fflate, libarchive and UnRAR                                                         |
+| `src/workers/indexer.worker.ts`, `indexer/`       | Reads the text of EPUB files for the search                                                              |
 | `src/engines/comic/`                              | Comics: archive, metadata, images, preloader. See [modules/comic-engine.md](modules/comic-engine.md)     |
 | `src/engines/pinch.ts`                            | Two fingers that spread. Used by both readers                                                            |
 | `src/engines/epub/`                               | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
@@ -67,6 +73,9 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/settings-service.ts`                | Reads and writes `app_settings`, validated with Zod                                                      |
 | `src/services/library-service.ts`                 | Import, list, delete; book and cover files                                                               |
 | `src/services/annotation-service.ts`              | Bookmarks, highlights, notes; copying and Markdown export                                                |
+| `src/services/index-service.ts`                   | `bookIndexer`: fills the search index in the background; `deleteText()`                                  |
+| `src/services/search-service.ts`                  | Search and first mentions. See [modules/search-and-series.md](modules/search-and-series.md)              |
+| `src/services/glossary-service.ts`                | Glossary of a series                                                                                     |
 | `src/services/progress-service.ts`                | Reading position; `ProgressSaver` saves it in time                                                       |
 | `src/services/font-service.ts`                    | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
 | `src/services/system-service.ts`                  | System bars, Android's toolbar for selected text, last chance to save                                    |
@@ -76,6 +85,8 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/store/reader-store.ts`                       | The open ebook: engine, saver, controls, position, mode, styles, fonts                                   |
 | `src/store/comic-store.ts`                        | The open comic: preloader, saver, controls, position, mode                                               |
 | `src/store/annotation-store.ts`                   | Bookmarks, highlights and selected text of the open book; undo                                           |
+| `src/store/search-store.ts`                       | Term, results and progress of the search in the open book                                                |
+| `src/store/glossary-store.ts`                     | Cards of a series; undo                                                                                  |
 | `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast, places to return to     |
 | `src/pages/`                                      | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
 | `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
@@ -126,8 +137,20 @@ FoliateWrapper.onSelectionChange -> annotation-store.selection -> SelectionMenu 
   `ui-store` like all others (`isFloating()`), so Back and Escape close them. They are gone after a reload.
 - To add an action for selected text, add an entry to `actions` in `SelectionMenu.tsx`.
 - `BookPanel` is the drawer with contents, bookmarks and notebook. Comics only have `ComicBookmarksPanel`.
-- Every jump goes through `readerStore.jumpTo()` or `comicStore.jumpToBookmark()`, which remember the place before it.
-  `PeekReturnPill` shows the newest one.
+- Every jump goes through `readerStore.jumpTo()`, `jumpToBook()` or `comicStore.jumpToBookmark()`, which remember the
+  place before it. `PeekReturnPill` shows the newest one, which may be in another book.
+
+## Search
+
+```text
+bookIndexer -> indexer.worker.ts -> book_chunks, book_text_fts
+SelectionMenu, ReaderHud -> readerStore.lookUp() -> search-store -> search-service -> LookupPanel -> jumpToBook()
+```
+
+Details are in [modules/search-and-series.md](modules/search-and-series.md). What matters elsewhere:
+
+- `LookupPanel` is the drawer with search, first mention and glossary. All tabs share one term.
+- A look into another volume saves neither its position nor that it was opened, until the reader taps "Stay here".
 
 ## Android
 
@@ -174,7 +197,7 @@ knows no MIME type for most comic formats. Picked books are read one at a time, 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer, comic import, comic viewer and annotations on the production build, where workers, WASM, fonts and code loaded on
+settings, image viewer, comic import, comic viewer, annotations and search on the production build, where workers, WASM, fonts and code loaded on
 demand can break).
 
 ## Invariants
@@ -198,4 +221,7 @@ demand can break).
 - Highlights are drawn from the app's document. Chapters never get `allow-scripts`.
 - Exported images are the bytes from the book. Nothing on that way may decode and encode them again.
 - One SQL statement per `execute()` or `query()` call. Never nest `transaction()` calls.
+- Nothing behind the place of the reader may reach a first-mention result, not even as a part of an excerpt.
+- Text positions come from `ChapterTextBuilder` only, for the index and for the page.
+- The text of a book leaves the search index before its rows are deleted.
 - No internal terms (slice and phase names, spec references) in anything a user can see.

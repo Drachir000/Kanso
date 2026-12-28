@@ -23,6 +23,7 @@ export function ComicReader({ book }: { book: LibraryBook }) {
   );
   const panel = useUiStore((state) => state.panel);
   const openPanel = useUiStore((state) => state.openPanel);
+  const clearReturnSpots = useUiStore((state) => state.clearReturnSpots);
   const failed = phase === 'unreadable';
   const isReading = !hudVisible && !failed && (!panel || isFloating(panel));
   useImmersiveMode(panel?.kind === 'lightbox' || isReading);
@@ -40,6 +41,7 @@ export function ComicReader({ book }: { book: LibraryBook }) {
             visible={hudVisible}
             onShow={() => setHudVisible(true)}
             onReturn={returnFromJump}
+            onStay={clearReturnSpots}
             actions={
               <>
                 <IconButton

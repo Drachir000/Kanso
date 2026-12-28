@@ -53,6 +53,10 @@ describe('layer boundaries', () => {
     ['src/components/reader/x.tsx', "import 'libarchive.js';"],
     ['src/components/reader/x.tsx', "import '@/workers/archive.worker';"],
     ['src/pages/x.tsx', "import '../workers/archive.worker';"],
+    ['src/components/panels/x.tsx', "import '@/workers/indexer.worker';"],
+    ['src/store/x.ts', "import '@/workers/indexer-messages';"],
+    ['src/workers/indexer/x.ts', "import '@/services/index-service';"],
+    ['src/workers/indexer/x.ts', "import '@/engines/epub/chapter-offsets';"],
     ['src/store/x.ts', "import 'node-unrar-js';"],
     ['src/workers/x.ts', "import 'react';"],
     ['src/workers/x.ts', "import 'foliate-js/view.js';"],
@@ -74,6 +78,7 @@ describe('layer boundaries', () => {
     ['src/services/x.ts', "import '@/adapters'; import '@/core/types';"],
     ['src/engines/epub/x.ts', "import 'foliate-js/view.js'; import '@/core/types';"],
     ['src/engines/comic/x.ts', "import '@/workers/archive-messages'; import '@/core/types';"],
+    ['src/services/x.ts', "import '@/workers/indexer-messages'; import '@/core/types';"],
     ['src/workers/x.ts', "import 'fflate'; import 'libarchive.js'; import 'node-unrar-js';"],
     ['src/pages/x.tsx', "import 'react'; import '@/services/app-startup'; import '@/core/types';"],
   ])('%s may contain %s', async (filePath, code) => {

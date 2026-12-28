@@ -21,6 +21,8 @@ export interface SyntheticEpubOptions {
   fixedPages?: boolean;
   /** Text of every paragraph, after its marker. */
   filler?: string;
+  /** Markup of every paragraph, chapter by chapter. Replaces the numbered paragraphs. */
+  chapterTexts?: readonly (readonly string[])[];
   /** Raw markup for the `<head>` of every chapter, e.g. a script that must never run. */
   chapterHead?: string;
   /** Raw markup placed right after the heading of the first chapter, e.g. links. */
@@ -66,6 +68,60 @@ export const VERTICAL_BOOK = {
   },
 } as const satisfies SyntheticEpubOptions;
 
+/** Enough for a page or two, so that places in the same chapter are not all visible at once. */
+const QUIET_PAGES = Array.from(
+  { length: 14 },
+  (_, index) => `[${index + 1}] Nothing happened that day. ${FILLER}`,
+);
+
+/** Parts of the text that nobody may see before they have got there. */
+export const JURA_SPOILERS = {
+  laterInParagraph: 'betrays the village',
+  laterInChapter: 'was the traitor all along',
+  laterInVolume: 'dies in the snow',
+  laterVolume: 'returns as a ghost',
+} as const;
+
+/**
+ * Three volumes of one story, to be linked into a series by the test. "Veldora" is mentioned
+ * twice in the first volume, and twice in the second one before the reader's place, which is the
+ * paragraph with "Where is Veldora?". Everything after it is a spoiler. "Al" is a name too, but
+ * also a part of other words.
+ */
+export const JURA_VOLUMES = [
+  {
+    title: 'Chronicles of Jura Vol. 1',
+    chapterTexts: [
+      [
+        'Half of the lamps were also out.',
+        'The cave was dark. Deep below it, the storm dragon Veldora had been asleep for three hundred years. Nobody remembered why. The village above knew only the wind.',
+        'その村では、<ruby>転生<rt>てんせい</rt></ruby>したら竜に会うと言われていた。誰も信じなかった。',
+        ...QUIET_PAGES,
+      ],
+      ['A young smith called Al came to the village.', ...QUIET_PAGES],
+      ['At dawn, Al heard Veldora laugh for the first time.', ...QUIET_PAGES],
+    ],
+  },
+  {
+    title: 'Chronicles of Jura Vol. 2',
+    chapterTexts: [
+      ['Spring came. Veldora had learned to play chess. He lost every game.', ...QUIET_PAGES],
+      [
+        'The council met at noon.',
+        `“Where is Veldora?” asked the smith. Tomorrow Veldora ${JURA_SPOILERS.laterInParagraph}.`,
+        ...QUIET_PAGES,
+        `In the end, Veldora ${JURA_SPOILERS.laterInChapter}.`,
+      ],
+      ['また<ruby>転生<rt>てんせい</rt></ruby>した者が来た。', ...QUIET_PAGES],
+      [`Here Veldora ${JURA_SPOILERS.laterInVolume}.`, ...QUIET_PAGES],
+    ],
+  },
+  {
+    title: 'Chronicles of Jura Vol. 3',
+    chapterTexts: [[`On the first page, Veldora ${JURA_SPOILERS.laterVolume}.`, ...QUIET_PAGES]],
+  },
+] as const satisfies readonly SyntheticEpubOptions[];
+
 /**
  * Options for a book with images. The first page shows `PLATE` below the heading. Replace
  * `firstChapterExtra` to show an image in another way.
@@ -97,7 +153,8 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
     title = 'The Quiet Harbour',
     author = 'Ada Example',
     language = 'en',
-    chapters = 5,
+    chapterTexts,
+    chapters = chapterTexts?.length ?? 5,
     paragraphsPerChapter = 30,
     cover: hasCover = true,
     version = 3,
@@ -130,10 +187,13 @@ export function createSyntheticEpub(options: SyntheticEpubOptions = {}): Synthet
   ].join('');
 
   const chapterEntries = numbers.map((chapter): ZipEntry => {
-    const paragraphs = Array.from({ length: paragraphsPerChapter }, (_, index) => {
-      const paragraph = index + 1;
-      return `<p id="p${paragraph}">${paragraphMarker(chapter, paragraph)} ${filler}</p>`;
-    });
+    const texts =
+      chapterTexts?.[chapter - 1] ??
+      Array.from(
+        { length: paragraphsPerChapter },
+        (_, index) => `${paragraphMarker(chapter, index + 1)} ${filler}`,
+      );
+    const paragraphs = texts.map((text, index) => `<p id="p${index + 1}">${text}</p>`);
     const extra = chapter === 1 ? firstChapterExtra : '';
     return {
       name: `OEBPS/text/chapter-${chapter}.xhtml`,
