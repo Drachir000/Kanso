@@ -31,6 +31,7 @@ For **each slice** in Phase [PHASE #], provide:
      - Update `docs/CODEBASE_MAP.md`, the relevant `docs/modules/*.md`, `docs/DECISIONS.md` (if any non-obvious decisions/workarounds are made), `README.md`, and `./kanso` (if CLI behavior changes).
      - Run `./kanso test` and `pnpm build` (and `./kanso apk` if this is Slice 01, touches `android/` or Capacitor plugins/config, or closes the Phase), fixing all failures without weakening tests.
      - Write `devlog/phase-<P>/slice-<SS>/done.md`, mirror the End-of-Slice Handoff Report in chat, create ONE clean SSH-signed Conventional Commit on `main`, and push via SSH to `origin main`.
+     - **CI Verification via `gh`:** After pushing, use `gh` to find and watch the GitHub Actions run for the pushed commit (`gh run list --commit "$(git rev-parse HEAD)" --limit 1`, then `gh run watch <run-id> --exit-status`). Confirm all jobs and JUnit check runs pass before reporting completion. If any job fails, inspect it with `gh run view <run-id> --log-failed`, fix the root cause cleanly without weakening tests, update `done.md`, commit (`fix(slice-<SS>): ...`), push, and re-watch until green. Never run `gh auth token` or print credentials.
 
 3. **Prerequisites, Sample Files & Manual Testing Prep (For Me)**
    - At the end of the response, tell me whether any sample files (e.g., real Japanese vertical EPUB, colored CBR/RAR5 manga, custom `.ttf`/`.otf` font, dictionary DB), running services (e.g., Jellyfin server), or device prep (Pixel 10 Pro connected via USB/ADB) would be useful during or after Phase [PHASE #]—and specify **what**, **how**, and **where** to provide or test them.
@@ -38,4 +39,5 @@ For **each slice** in Phase [PHASE #], provide:
 ---
 
 ### Current Context Notes
+- `gh` (GitHub CLI) is installed and authenticated locally; Claude Code should use `gh run watch` after every push to verify GitHub Actions turns green before finishing.
 - Claude Code currently has generous usage available (including a 2x usage bonus event), so prefer stronger models/higher effort wherever it improves architectural precision or prevents rework.
