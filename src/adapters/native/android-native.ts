@@ -2,12 +2,12 @@ import { App } from '@capacitor/app';
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { writeInChunks } from '@/adapters/chunked-write';
+import { SYSTEM_BRIGHTNESS } from '@/core/brightness-gesture';
 import { copyToClipboard } from './clipboard';
 import { errorCode, KansoNative, orFallback } from './kanso-native';
 import { onPageHidden } from './page-hidden';
 import { ExportUnavailableError, type LaunchFile, type NativeHooksAdapter } from './types';
 
-const SYSTEM_BRIGHTNESS = -1;
 /** Older versions of Android would need a permission for the whole storage. */
 const PERMISSION_DENIED = 'OS-PLUG-FILE-0007';
 
@@ -15,6 +15,8 @@ const isPermissionProblem = (error: unknown) => errorCode(error) === PERMISSION_
 
 /** Bridges `KansoNativePlugin.kt` and Capacitor's system bar control. */
 export class AndroidNativeHooks implements NativeHooksAdapter {
+  private readonly volumeKeyListeners = new Set<object>();
+
   isNativeAndroid(): boolean {
     return true;
   }
@@ -51,12 +53,32 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
    * Android 11 and newer let apps create files in this folder without a permission. They can only
    * replace files of the same installation, so the name must be new.
    */
-  async exportTextFile(params: { text: string; filename: string }): Promise<{ savedPath: string }> {
-    const path = `Kanso/${params.filename}`;
+  async exportTextFile(params: {
+    text: string;
+    filename: string;
+    alternativeFilename?: string;
+  }): Promise<{ savedPath: string }> {
+    const { text, filename, alternativeFilename } = params;
+    if (alternativeFilename === undefined) return this.writeDocument(filename, text);
+    const path = `Kanso/${filename}`;
+    const isFree = await Filesystem.stat({ path, directory: Directory.Documents }).then(
+      () => false,
+      () => true,
+    );
+    try {
+      if (isFree) return await this.writeDocument(filename, text);
+    } catch {
+      // Files of an earlier installation are invisible, but their names are still taken.
+    }
+    return this.writeDocument(alternativeFilename, text);
+  }
+
+  private async writeDocument(filename: string, text: string): Promise<{ savedPath: string }> {
+    const path = `Kanso/${filename}`;
     try {
       await Filesystem.writeFile({
         path,
-        data: params.text,
+        data: text,
         directory: Directory.Documents,
         encoding: Encoding.UTF8,
         recursive: true,
@@ -76,9 +98,30 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
     await orFallback(KansoNative.setSelectionToolbar({ enabled }), undefined);
   }
 
-  /** The native key hook does not exist yet, so the volume keys keep changing the volume. */
-  setVolumeKeyNavigation(): Promise<() => void> {
-    return Promise.resolve(() => undefined);
+  /**
+   * The next book may already listen when the one before stops. So the keys only change the volume
+   * again once nobody listens any more.
+   */
+  async setVolumeKeyNavigation(
+    enabled: boolean,
+    onKey: (direction: 'up' | 'down') => void,
+  ): Promise<() => void> {
+    if (!enabled) return () => undefined;
+    const handle = await KansoNative.addListener('volumeKeyPressed', ({ direction }) =>
+      onKey(direction),
+    );
+    this.volumeKeyListeners.add(handle);
+    await this.interceptVolumeKeys();
+    return () => {
+      if (!this.volumeKeyListeners.delete(handle)) return;
+      void handle.remove();
+      void this.interceptVolumeKeys();
+    };
+  }
+
+  private async interceptVolumeKeys(): Promise<void> {
+    const enabled = this.volumeKeyListeners.size > 0;
+    await orFallback(KansoNative.setVolumeKeyInterception({ enabled }), undefined);
   }
 
   async getScreenBrightness(): Promise<number> {

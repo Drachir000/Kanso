@@ -1,6 +1,13 @@
 import { normalizeAppPath } from '@/core/app-path';
 import type { StorageKind } from '@/core/types';
-import { BOOK_ACCEPT, DICTIONARY_ACCEPT, FONT_ACCEPT, pickFile, pickFiles } from './file-input';
+import {
+  BACKUP_ACCEPT,
+  BOOK_ACCEPT,
+  DICTIONARY_ACCEPT,
+  FONT_ACCEPT,
+  pickFile,
+  pickFiles,
+} from './file-input';
 import { KeyValueStore } from './indexed-db';
 import {
   FileUnavailableError,
@@ -177,6 +184,10 @@ export class WebFileSystem implements FileSystemAdapter {
 
   pickFontFile(): Promise<PickedFile | null> {
     return pickFile({ accept: FONT_ACCEPT });
+  }
+
+  pickBackupFile(): Promise<PickedFile | null> {
+    return pickFile({ accept: BACKUP_ACCEPT });
   }
 
   async pickDictionaryFile(): Promise<PickedBookFile | null> {

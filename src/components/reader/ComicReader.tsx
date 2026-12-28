@@ -12,12 +12,12 @@ import { describePages } from './page-label';
 import { ReaderHud, Scrubber } from './ReaderHud';
 import { OpeningMessage, ReaderProblem } from './ReaderMessages';
 import { ComicSettingsSheet } from './SettingsSheet';
-import { useImmersiveMode, useReaderKeys } from './use-reader-page';
+import { useImmersiveMode, useReaderKeys, useVolumeKeys } from './use-reader-page';
 
 export function ComicReader({ book }: { book: LibraryBook }) {
   const { phase, hudVisible, setHudVisible, handleKey, openComic } = useComicStore();
   const { problem, fileProblem } = useComicStore();
-  const { bookmarkPage, returnFromJump } = useComicStore.getState();
+  const { bookmarkPage, returnFromJump, step } = useComicStore.getState();
   const visible = useComicStore((state) => state.visible);
   const isBookmarked = useAnnotationStore(
     (state) => findPageBookmark(state.bookmarks, visible) !== undefined,
@@ -29,6 +29,7 @@ export function ComicReader({ book }: { book: LibraryBook }) {
   const isReading = !hudVisible && !failed && (!panel || isFloating(panel));
   useImmersiveMode(panel?.kind === 'lightbox' || isReading);
   useReaderKeys(handleKey);
+  useVolumeKeys(phase === 'reading' && (!panel || isFloating(panel)), step);
   useEffect(() => openComic(book), [openComic, book]);
 
   return (

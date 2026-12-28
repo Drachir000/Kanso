@@ -9,7 +9,7 @@ import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ImageFile } from '@/core/image-file';
 import type { SentenceContext } from '@/core/japanese-text';
 import type { ExchangedPosition } from '@/core/jellyfin';
-import type { JumpTarget, Passage } from '@/core/navigation-history';
+import type { JumpTarget, Passage, ReturnSpot } from '@/core/navigation-history';
 import {
   DEFAULT_APP_SETTINGS,
   type Bookmark,
@@ -60,6 +60,7 @@ class FakeEngine {
   activateHighlight!: (activation: HighlightActivation) => void;
   tapKanji!: (tap: KanjiTap) => void;
   setKanjiTapMode = vi.fn<(enabled: boolean) => void>();
+  setEdgeDrag = vi.fn();
   unfollowPassage = vi.fn();
   /** Set while something wants to stay next to a passage. */
   leavePassage: (() => void) | null = null;
@@ -141,6 +142,12 @@ const jellyfin = vi.hoisted(() => ({
   syncAfterReading: vi.fn(() => Promise.resolve()),
 }));
 
+const session = vi.hoisted(() => ({
+  start: vi.fn(),
+  noteActivity: vi.fn(),
+  close: vi.fn(() => Promise.resolve()),
+}));
+
 const japanese = vi.hoisted(() => ({
   warmUp: vi.fn<() => Promise<void>>(),
   getKanjiHint: vi.fn<(context: SentenceContext) => Promise<object | null>>(),
@@ -148,6 +155,7 @@ const japanese = vi.hoisted(() => ({
 }));
 
 vi.mock('@/services/jellyfin-service', () => jellyfin);
+vi.mock('@/services/stats-service', () => ({ ReadingSessionTracker: vi.fn(() => session) }));
 vi.mock('@/services/japanese-service', () => ({ japaneseService: japanese }));
 vi.mock('@/engines/epub/foliate-wrapper', () => ({
   FoliateWrapper: vi.fn(() => new FakeEngine()),
@@ -189,7 +197,7 @@ const position = (reason: RelocateEvent['reason'], percent: number): RelocateEve
 
 function open(bookId = 'b'): () => void {
   const host = document.createElement('div');
-  host.getBoundingClientRect = () => ({ left: 100, width: 400 }) as DOMRect;
+  host.getBoundingClientRect = () => ({ left: 100, top: 0, width: 400, height: 800 }) as DOMRect;
   return useReaderStore.getState().openBook({ bookId, host, animatePageTurns: false });
 }
 
@@ -512,6 +520,32 @@ describe('controls', () => {
     pressArrow(back);
     expect([next, prev].map(({ mock }) => mock.calls.length)).toEqual([2, 2]);
     expect(useReaderStore.getState().hudVisible).toBe(false);
+  });
+
+  it('follow the zones that the reader has chosen, also above and below', () => {
+    const custom = { left: 'none', center: 'none', right: 'hud', top: 'prev', bottom: 'next' };
+    const tapZones = { preset: 'custom', custom } as const;
+    useSettingsStore.setState({ tapZones } as Pick<typeof DEFAULT_APP_SETTINGS, 'tapZones'>);
+    open();
+    const { tap, layout, next, prev } = FakeEngine.latest;
+    const counts = () => [next, prev].map(({ mock }) => mock.calls.length);
+    // The book is 800 px high.
+    tap({ clientX: 300, clientY: 10 });
+    expect(counts()).toEqual([0, 1]);
+    tap({ clientX: 300, clientY: 790 });
+    expect(counts()).toEqual([1, 1]);
+    tap({ clientX: 300, clientY: 400 });
+    tap({ clientX: 110, clientY: 400 });
+    expect(counts()).toEqual([1, 1]);
+    expect(useReaderStore.getState().hudVisible).toBe(false);
+
+    // The two sides change places where pages run from right to left.
+    const flow = 'paginated';
+    layout(resolveReadingLayout({ flow, verticalFlow: flow, writingMode: 'auto' }, 'vertical-rl'));
+    tap({ clientX: 490, clientY: 400 });
+    expect(useReaderStore.getState().hudVisible).toBe(false);
+    tap({ clientX: 110, clientY: 400 });
+    expect(useReaderStore.getState().hudVisible).toBe(true);
   });
 
   it('turns pages with plain arrow keys only', () => {
@@ -1025,6 +1059,50 @@ describe('other devices', () => {
     expect(jellyfin.syncAfterReading).not.toHaveBeenCalled();
     finishSaving();
     await vi.waitFor(() => expect(jellyfin.syncAfterReading.mock.calls).toEqual([['b']]));
+  });
+});
+
+describe('the reading time', () => {
+  it('is measured once the book is there, and stored when it is closed', async () => {
+    const close = open();
+    expect(session.start).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    expect(session.start).toHaveBeenCalled();
+
+    const { relocate, tap, select } = FakeEngine.latest;
+    const signsOfLife = (action: () => void) => {
+      session.noteActivity.mockClear();
+      action();
+      return session.noteActivity.mock.calls.length;
+    };
+    expect(signsOfLife(() => relocate(position('navigation', 45)))).toBeGreaterThan(0);
+    expect(signsOfLife(() => tap({ clientX: 300, clientY: 400 }))).toBeGreaterThan(0);
+    expect(signsOfLife(() => select(null))).toBeGreaterThan(0);
+    // Nobody has done that. The window may just have become smaller.
+    expect(signsOfLife(() => relocate(position('layout', 45)))).toBe(0);
+
+    close();
+    expect(session.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a look into another volume, unless the reader stays there', async () => {
+    const spot: ReturnSpot = {
+      bookId: 'other',
+      bookTitle: 'Other',
+      format: 'epub',
+      locationCfi: 'cfi-1',
+      scrollFraction: 0.1,
+      label: 'Ch. 1',
+    };
+    useUiStore.setState({ returnStack: [spot], arrival: { bookId: 'b', target: 'cfi-7' } });
+    const close = open();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    FakeEngine.latest.relocate(position('open', 7));
+    expect(session.start).not.toHaveBeenCalled();
+    useReaderStore.getState().stayHere();
+    expect(session.start).toHaveBeenCalledTimes(1);
+    close();
+    useUiStore.setState({ returnStack: [], arrival: null });
   });
 });
 

@@ -1,36 +1,7 @@
-import { z } from 'zod';
 import { getAdapters } from '@/adapters';
-import { comicPresetSchema, comicReadingModesSchema } from '@/core/comic-settings';
-import { customFontsSchema } from '@/core/fonts';
-import { libraryFiltersSchema } from '@/core/library-filter';
-import { customThemeSchema, THEME_IDS } from '@/core/themes';
-import { translationSettingsSchema } from '@/core/translation';
-import {
-  DEFAULT_APP_SETTINGS,
-  FURIGANA_MODES,
-  LIBRARY_VIEWS,
-  READING_FLOWS,
-  type AppSettings,
-} from '@/core/types';
-import { presetSchema } from '@/core/typography';
+import { SETTING_SCHEMAS } from '@/core/setting-schemas';
+import { DEFAULT_APP_SETTINGS, type AppSettings } from '@/core/types';
 import { parseStored, saveValue, type Schema } from './stored-values';
-
-/** One schema per setting. The key is also the `app_settings.key` value in the database. */
-const SETTING_SCHEMAS: { [K in keyof AppSettings]: Schema<AppSettings[K]> } = {
-  theme: z.enum(THEME_IDS),
-  customTheme: customThemeSchema,
-  customFonts: customFontsSchema,
-  'preset:epub:horizontal': presetSchema('epub:horizontal'),
-  'preset:epub:vertical-rl': presetSchema('epub:vertical-rl'),
-  libraryView: z.enum(LIBRARY_VIEWS),
-  readingFlow: z.enum(READING_FLOWS),
-  verticalReadingFlow: z.enum(READING_FLOWS),
-  furigana: z.enum(FURIGANA_MODES),
-  'preset:comic': comicPresetSchema,
-  comicReadingModes: comicReadingModesSchema,
-  libraryFilters: libraryFiltersSchema,
-  translation: translationSettingsSchema,
-};
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
 export async function loadSettings(): Promise<AppSettings> {
@@ -55,6 +26,11 @@ export async function loadSettings(): Promise<AppSettings> {
     comicReadingModes: readSetting(stored, 'comicReadingModes'),
     libraryFilters: readSetting(stored, 'libraryFilters'),
     translation: readSetting(stored, 'translation'),
+    tapZones: readSetting(stored, 'tapZones'),
+    imageDimming: readSetting(stored, 'imageDimming'),
+    brightnessGesture: readSetting(stored, 'brightnessGesture'),
+    volumeKeys: readSetting(stored, 'volumeKeys'),
+    showFooterClock: readSetting(stored, 'showFooterClock'),
   };
 }
 
@@ -68,4 +44,7 @@ export async function saveSetting<K extends keyof AppSettings>(
 const readSetting = <K extends keyof AppSettings>(
   stored: ReadonlyMap<string, string>,
   key: K,
-): AppSettings[K] => parseStored(stored.get(key), SETTING_SCHEMAS[key], DEFAULT_APP_SETTINGS[key]);
+): AppSettings[K] => {
+  const schemas: { [Key in keyof AppSettings]: Schema<AppSettings[Key]> } = SETTING_SCHEMAS;
+  return parseStored(stored.get(key), schemas[key], DEFAULT_APP_SETTINGS[key]);
+};

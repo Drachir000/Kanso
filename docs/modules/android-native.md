@@ -8,6 +8,7 @@
 | `kanso-native.ts`   | Types of the plugin; `orFallback()` for methods that are missing |
 | `android-native.ts` | The adapter on Android                                           |
 | `web-native.ts`     | The same in a browser                                            |
+| `VolumeKeys.kt`     | Decides which volume key events belong to the reader             |
 | `DeviceFiles.kt`    | Files of the device, by real path or `content://` address        |
 | `Downloads.kt`      | Downloads into the app files                                     |
 
@@ -17,8 +18,33 @@
   through `activity.runOnUiThread`.
 - Release builds run R8, which cannot see that Capacitor calls the methods. `proguard-rules.pro` keeps them. To check:
   `./gradlew :app:assembleRelease`, then look for the method with `dexdump`. Callbacks such as `onLocalNetworkDecided` count, too.
-- `orFallback()` is only for features the reader can do without. Saving must not use it, or a failure would look like
+- Every method of the contract is implemented. `orFallback()` still covers an app that is newer than its native part, as with
+  `./kanso phone`. It is only for features the reader can do without. Saving must not use it, or a failure would look like
   success.
+
+## Volume keys
+
+```text
+MainActivity.dispatchKeyEvent() -> KansoNativePlugin.handleKey() -> VolumeKeys -> event volumeKeyPressed
+  -> AndroidNativeHooks -> system-service.onVolumeKey() -> useVolumeKeys() -> stepForward() / stepBack()
+```
+
+- Key down **and** key up have to be consumed, or Android shows its volume slider. `VolumeKeys` also consumes the up that belongs to
+  a down it took, even if the reader was left in between.
+- A key that is held turns a page every 300 ms at most.
+- `useVolumeKeys()` gives the keys back while a panel, a dialog or the image viewer is open, while a text field has the focus,
+  and while the app is in the background. Without a listener, for example during a reload, Kotlin intercepts nothing.
+- Interception ends with the _last_ listener. When one book follows another, the new reader registers before the old one leaves.
+- Off by default ([decision 069](../DECISIONS.md)).
+
+## Brightness
+
+`setBrightness()` changes only the window of Kanso, never the setting of the phone, so it needs no permission. A value below 0 removes
+the override, and adaptive brightness takes over again. `brightness-store.ts` does that when the reader is left and when the
+app is hidden, and sets the value again when it comes back.
+
+`getBrightness()` falls back to the brightness of the system, so the first drag starts near what is on the screen. Android stores that
+value on a scale of its own, hence only near.
 
 ## Saving an image
 
@@ -44,6 +70,10 @@ plugin of Capacitor. File managers and editors such as Obsidian find it there.
 - No permission is needed from Android 11 on. Older versions refuse to write there (`OS-PLUG-FILE-0007`), which becomes an
   `ExportUnavailableError` and a message for the reader. Kanso does not ask for access to the whole storage.
 - The time in the name keeps earlier exports, which the reader may have edited ([decision 037](../DECISIONS.md)).
+
+Backups take the same way. Their name only has the date, so they also bring a second one with the time. It is used if the first
+is taken. Android also refuses names that belong to a file of an earlier installation, which `stat()` cannot see
+([decision 074](../DECISIONS.md)).
 
 In a browser, the same file is a download.
 
@@ -151,6 +181,13 @@ place took 5.5 s, and its first page 1.9 s more. No copy was made.
 
 ```sh
 adb shell am start -a android.intent.action.VIEW -t application/epub+zip -d file:///sdcard/Download/a.epub app.kanso.reader
+```
+
+Volume keys and brightness, while a book is open:
+
+```sh
+adb shell input keyevent KEYCODE_VOLUME_DOWN
+adb shell dumpsys window windows | grep -E "Window #|mScreenBrightness|sbrt="
 ```
 
 Unit tests replace the plugin, so changes in Kotlin need a real device. A debug build can be controlled from the

@@ -1,5 +1,5 @@
 import { BookCheck, ChevronRight, LibraryBig, Layers, type LucideIcon } from 'lucide-react';
-import { useId, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useState, type SubmitEvent } from 'react';
 import { ConfirmDialog, Dialog } from '@/components/common/Dialog';
 import {
   FIELD,
@@ -9,7 +9,9 @@ import {
   SMALL_BUTTON,
 } from '@/components/common/styles';
 import { isOwnFile } from '@/core/device-path';
+import { formatDuration } from '@/core/reading-stats';
 import type { LibraryBook } from '@/services/library-service';
+import { getBookReadingTimeMs } from '@/services/stats-service';
 import { notify } from '@/store/attempt';
 import { series as seriesActions, shelves as shelfActions } from '@/store/library-actions';
 import { useLibraryStore } from '@/store/library-store';
@@ -43,7 +45,10 @@ function Actions({ book, onShow }: { book: LibraryBook; onShow: (view: View) => 
 
   return (
     <Dialog title={book.title}>
-      <p className="-mt-4 text-muted">{book.author}</p>
+      <div className="-mt-4 text-muted">
+        <p>{book.author}</p>
+        <ReadingTime bookId={book.id} />
+      </div>
       <div className="divide-y divide-line border-y border-line">
         <Row
           icon={Layers}
@@ -83,6 +88,24 @@ function Actions({ book, onShow }: { book: LibraryBook; onShow: (view: View) => 
       </div>
     </Dialog>
   );
+}
+
+/** Says nothing about books that nobody has read yet. */
+function ReadingTime({ bookId }: { bookId: string }) {
+  const [time, setTime] = useState(0);
+  useEffect(() => {
+    let isGone = false;
+    getBookReadingTimeMs(bookId).then(
+      (ms) => {
+        if (!isGone) setTime(ms);
+      },
+      (error: unknown) => console.error('Could not load the reading time', error),
+    );
+    return () => {
+      isGone = true;
+    };
+  }, [bookId]);
+  return time > 0 && <p className="mt-1 text-sm">Read for {formatDuration(time)}</p>;
 }
 
 const ROW = 'flex min-h-14 w-full cursor-pointer items-center gap-3 text-left -outline-offset-2';

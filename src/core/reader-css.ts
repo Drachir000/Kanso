@@ -16,8 +16,15 @@ const HEADINGS = 'h1, h2, h3, h4, h5, h6';
 /** Elements that need the font they have. */
 const FIXED_FONTS = 'pre, pre *, code, code *, kbd, samp, tt, math, math *, svg, svg *';
 
-/** Colours and visibility. Nothing in here may ever move the text. */
-export function buildPaintCss(theme: ResolvedTheme, furigana: FuriganaMode): string {
+/**
+ * Colours and visibility. Nothing in here may ever move the text. `imageFilter` dims pictures, for
+ * example with `brightness(0.85)`.
+ */
+export function buildPaintCss(
+  theme: ResolvedTheme,
+  furigana: FuriganaMode,
+  imageFilter: string | null = null,
+): string {
   const { background, text, link, highlight } = theme.book;
   const rules = [`html { color-scheme: ${theme.isDark ? 'dark' : 'light'}; }`];
   if (theme.replacesBookColors) {
@@ -33,6 +40,8 @@ export function buildPaintCss(theme: ResolvedTheme, furigana: FuriganaMode): str
   if (furigana === 'dim') rules.push(`rt { opacity: ${theme.furiganaDim} !important; }`);
   // Not `display: none`, which would move the text whenever readings are shown or hidden.
   if (furigana === 'hide') rules.push('rt { visibility: hidden !important; }');
+  // Covers are often SVG files with a picture inside.
+  if (imageFilter) rules.push(`img, svg image { filter: ${imageFilter} !important; }`);
   return rules.join('\n');
 }
 

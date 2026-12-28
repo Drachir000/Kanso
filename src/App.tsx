@@ -17,6 +17,7 @@ import { SettingsPage } from '@/pages/SettingsPage';
 import { describeStartupFailure, startApp, type StartupFailure } from '@/services/app-startup';
 import { applySystemBarsTheme, onAppHidden } from '@/services/system-service';
 import { watchDevice } from '@/store/launch';
+import { watchBrightness } from '@/store/brightness-store';
 import { useLibraryStore } from '@/store/library-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { isDialog, isWordPanel, useUiStore } from '@/store/ui-store';
@@ -50,6 +51,7 @@ function AppContent() {
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');
   useDeviceEvents(startup.phase === 'ready');
+  useBrightnessWhileReading(startup.phase === 'ready');
 
   if (startup.phase === 'loading') return <StartupLoading />;
   if (startup.phase === 'failed') return <StartupError failure={startup.failure} />;
@@ -131,6 +133,12 @@ function useSavingOnExit(isKnown: boolean): void {
     const listening = onAppHidden(() => void useSettingsStore.getState().flush());
     return () => void listening.then((stop) => stop());
   }, [isKnown]);
+}
+
+/** Here and not in the reader, so that it stays the same from one volume to the next. */
+function useBrightnessWhileReading(isKnown: boolean): void {
+  const isReading = useUiStore((state) => state.route.page === 'reader') && isKnown;
+  useEffect(() => (isReading ? watchBrightness() : undefined), [isReading]);
 }
 
 /** Files that other apps hand over, new books in watched folders, and what servers should know. */

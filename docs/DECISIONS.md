@@ -571,10 +571,69 @@ that was opened on this device.
 If a file name contains no series, Jellyfin takes the name of the folder, such as "Books" or the author. Imported as it is, half of a
 library would become one series. So it only counts together with a volume number, and only if the file itself names no series.
 
+## 068: The brightness gesture has no element of its own
+
+A strip over the page would swallow taps, links and selections below it. So `engines/edge-drag.ts` listens to the page itself and takes a
+touch over only once it is clearly a vertical drag: 8 px far, and 1.5 times as far down as sideways. Otherwise it gives up for good.
+
+- **Next to the edge, not at it.** Android's Back starts in the outermost 24 to 32 px. The strip begins at 32 px plus the camera cutout,
+  and ends at 15 % of the width, but between 64 and 96 px.
+- **The price**: while scrolling, a vertical drag in the strip changes the brightness instead. The gesture can be switched off.
+- **The mouse** selects text by dragging, so in ebooks it only counts in the empty margin.
+- **On the web**, a dark layer over the pages takes the place of the backlight. It is a part of the reader, so the image viewer is
+  above it and never darker.
+
+## 069: Volume keys are off by default
+
+While a book is open, they could no longer change the volume of music that is playing. Nobody should have to find out why.
+
+The brightness, on the other hand, only changes when somebody drags. It belongs to the window, so other apps never see it, and Kanso gives
+it back whenever the reader is left or hidden.
+
+## 070: Tap zones
+
+- Five regions, 30 % wide at the sides. A side that turns pages covers the full height. If it does not, the top and bottom
+  span the full width. With "Classic", that is exactly what Kanso did before.
+- Left and right change places where pages run from right to left, through `stepTowards()` like everything else. Center, top and bottom never do.
+- "Classic" follows the mode of a comic, such as top and bottom for vertical pages. Every other choice is taken literally.
+- One zone always opens the controls. If the reader leaves none, the center does, and the editor says so. Otherwise nobody could get back
+  to the settings of the book.
+
+## 071: Images are dimmed with a filter
+
+Light images are glaring on a dark page. `filter: brightness()` moves no text, needs no second copy of the image and is gone with
+the next theme. It applies in dark themes only, also in a dark theme of the reader's own.
+
+The image viewer never dims, because that is where people look at details.
+
+## 072: Reading time without a running clock
+
+A session has a start and the last sign of life. Its end is computed when it is over, so there is no timer that Android could stop, and
+a phone that was put down with an open book does not count as a night of reading.
+
+If Android kills the app without hiding it first, that one session is lost. A row that is updated while reading would avoid that, but
+write to the database all the time.
+
+## 073: Backups are matched by content, and only contain what is listed
+
+The same file has another id and another path on every device, but the same SHA-256. So `file_hash` is the only thing that connects a
+backup with a book. A book that is not on the device is never created, because it could not be opened.
+
+- **A list of what is allowed.** The schema is strict, and settings are picked by name. A setting that is added later stays out until
+  somebody decides otherwise. That matters most for keys and tokens, because people keep backups in cloud folders.
+- `translation` is left out as a whole, also the part that is not secret. Half of a setting would overwrite the keys on the device.
+- **Merging, never replacing.** Restoring twice changes nothing the second time. The later change wins where there is a time, and this
+  device where there is none.
+- `seriesAliases` and `standaloneBooks` travel with series and books, although they are stored as settings. They are about the library, so
+  they are restored without the box for settings.
+
+## 074: A second name for exported backups
+
+A name with only the date is easy to find, but two backups on one day must not replace each other (decision 037). `stat()` sees most files
+that are in the way. After Kanso was installed again, Android hides those of the earlier installation and refuses to write. In both
+cases, the name with the time is used.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the
   book is being read. Blocking them needs a content security policy for the chapter documents.
-
-- **Backups must not contain secrets**: `jellyfin_servers.access_token` and the keys in the setting `translation`. Whoever restores
-  a backup has to sign in again.

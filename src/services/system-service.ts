@@ -21,6 +21,24 @@ export async function setSelectionToolbar(enabled: boolean): Promise<void> {
   await getAdapters().nativeHooks.setSelectionToolbar(enabled);
 }
 
+/**
+ * Reports the volume keys instead of changing the volume. Does nothing in a browser. Resolves to a
+ * function that gives them back.
+ */
+export function onVolumeKey(listener: (direction: 'up' | 'down') => void): Promise<() => void> {
+  return getAdapters().nativeHooks.setVolumeKeyNavigation(true, listener);
+}
+
+/** 0..1, or -1 if the system decides and nobody knows how bright that is. */
+export function getScreenBrightness(): Promise<number> {
+  return getAdapters().nativeHooks.getScreenBrightness();
+}
+
+/** Only for this app. -1 gives the brightness back to the system. */
+export async function setScreenBrightness(value: number): Promise<void> {
+  await getAdapters().nativeHooks.setScreenBrightness(value);
+}
+
 /** Adapts the bars of the system, or of the browser window, to the theme of the app. */
 export async function applySystemBarsTheme(theme: ResolvedTheme): Promise<void> {
   const { background } = theme.app;

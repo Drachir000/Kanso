@@ -22,25 +22,31 @@ export interface NativeHooksAdapter {
     mimeType: string;
   }): Promise<{ savedPath: string }>;
   /**
-   * Saves a new file where the reader finds it. Never replaces another one. Rejects with
-   * `ExportUnavailableError` if this device cannot do that.
+   * Saves a new file where the reader finds it. The name must not be in use, unless there is an
+   * `alternativeFilename` for that case. Rejects with `ExportUnavailableError` if this device cannot
+   * do that.
    */
   exportTextFile(params: {
     text: string;
     filename: string;
+    alternativeFilename?: string;
     mimeType: string;
   }): Promise<{ savedPath: string }>;
   /** Must be called from a user gesture. Rejects if there is no access to the clipboard. */
   copyText(text: string): Promise<void>;
   /** Shows or hides the system's own toolbar for selected text. Only Android has one. */
   setSelectionToolbar(enabled: boolean): Promise<void>;
-  /** Resolves to a function that stops listening. */
+  /**
+   * With `enabled`, the volume keys are reported and leave the volume alone, until the function that
+   * this resolves to is called. Does nothing in a browser.
+   */
   setVolumeKeyNavigation(
     enabled: boolean,
     onKey: (direction: 'up' | 'down') => void,
   ): Promise<() => void>;
-  /** 0.0..1.0, or -1 for the system default. */
+  /** 0.0..1.0, or -1 for the system default if that is not known. */
   getScreenBrightness(): Promise<number>;
+  /** -1 gives the brightness back to the system. A browser can only make pages darker. */
   setScreenBrightness(value: number): Promise<void>;
   /** False when unavailable, so the caller can fall back to the in-app sheet. */
   invokeNativeTranslate(text: string): Promise<boolean>;

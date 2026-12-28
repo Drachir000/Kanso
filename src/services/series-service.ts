@@ -247,7 +247,7 @@ export function cleanSeriesName(name: string): string {
  * their name, but not their volumes. Only a series that has both, because the reader wanted it so,
  * takes both. Whoever is called like that now comes before those that were called like that once.
  */
-async function findSeries(name: string, format: BookFormat): Promise<string | null> {
+export async function findSeries(name: string, format: BookFormat): Promise<string | null> {
   const rows = await getAdapters().database.query<{
     id: string;
     name: string;

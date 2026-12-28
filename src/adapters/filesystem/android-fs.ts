@@ -118,6 +118,11 @@ export class AndroidFileSystem implements FileSystemAdapter {
     return pickFile({});
   }
 
+  /** Files that were synced to the phone often have no type either. */
+  pickBackupFile(): Promise<PickedFile | null> {
+    return pickFile({});
+  }
+
   canPickDirectory(): boolean {
     return true;
   }

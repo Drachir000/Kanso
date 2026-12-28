@@ -29,7 +29,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-20 flex justify-center border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] text-ink md:inset-y-0 md:right-auto md:w-20 md:flex-col md:justify-start md:gap-2 md:border-t-0 md:border-r md:pt-safe-4"
+      className="fixed inset-x-0 bottom-0 z-20 flex justify-center border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] text-ink md:inset-y-0 md:right-auto md:w-nav md:flex-col md:justify-start md:gap-2 md:border-t-0 md:border-r md:pt-safe-4 md:pl-[env(safe-area-inset-left)]"
     >
       {SECTIONS.map(({ section, label, icon: Icon, route }) => (
         <button

@@ -9,6 +9,7 @@ import { useReaderStore } from '@/store/reader-store';
 import { isFloating, useUiStore } from '@/store/ui-store';
 import { BookmarkLabel } from './BookmarkLabel';
 import { EpubViewport } from './EpubViewport';
+import { FooterClock } from './FooterClock';
 import { HighlightEditor } from './HighlightEditor';
 import { KanjiHint } from './KanjiHint';
 import { KanjiHintChip, KanjiHintToggle } from './KanjiHintToggle';
@@ -16,7 +17,18 @@ import { ReaderHud, Scrubber } from './ReaderHud';
 import { OpeningMessage, ReaderProblem } from './ReaderMessages';
 import { SelectionMenu } from './SelectionMenu';
 import { SettingsSheet } from './SettingsSheet';
-import { useImmersiveMode, useOwnSelectionMenu, useReaderKeys } from './use-reader-page';
+import {
+  useImmersiveMode,
+  useOwnSelectionMenu,
+  useReaderKeys,
+  useVolumeKeys,
+} from './use-reader-page';
+
+const turnPage = (step: 'forward' | 'back') => {
+  const { stepForward, stepBack } = useReaderStore.getState();
+  if (step === 'forward') stepForward();
+  else stepBack();
+};
 
 export function EbookReader({ bookId }: { bookId: string }) {
   const { phase, problem, fileProblem, book, position, pageBookmarkId, hudVisible } =
@@ -32,6 +44,7 @@ export function EbookReader({ bookId }: { bookId: string }) {
   useImmersiveMode(panel?.kind === 'lightbox' || isReading);
   useReaderKeys(handleKey);
   useOwnSelectionMenu();
+  useVolumeKeys(phase === 'reading' && (!panel || isFloating(panel)), turnPage);
 
   return (
     <>
@@ -39,8 +52,13 @@ export function EbookReader({ bookId }: { bookId: string }) {
       {phase === 'opening' && <OpeningMessage />}
       {phase === 'reading' && (
         <>
-          <footer className="pointer-events-none absolute inset-x-0 bottom-0 grid h-[max(env(safe-area-inset-bottom),3rem)] place-items-center text-xs text-muted tabular-nums">
-            {position && formatPercent(position.percent)}
+          <footer className="pointer-events-none absolute inset-x-0 bottom-0 grid h-[max(env(safe-area-inset-bottom),3rem)] place-items-center pb-footer text-xs text-muted tabular-nums">
+            {position && (
+              <p>
+                {formatPercent(position.percent)}
+                <FooterClock />
+              </p>
+            )}
           </footer>
           {!hudVisible && <KanjiHintChip />}
           <ReaderHud

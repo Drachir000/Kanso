@@ -17,6 +17,7 @@ import {
 } from '@/services/library-service';
 import { bookFinished, receiveNewerPosition, syncAfterReading } from '@/services/jellyfin-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
+import { ReadingSessionTracker } from '@/services/stats-service';
 import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
 import { useSettingsStore } from './settings-store';
@@ -114,6 +115,7 @@ const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'
 export const useComicStore = create<ComicState>()((set, get) => {
   let preloader: ComicPreloader | null = null;
   let saver: ProgressSaver | null = null;
+  let session: ReadingSessionTracker | null = null;
   let view: ComicView | null = null;
   /** Whether the reader has turned a page since the comic was opened. */
   let hasMoved = false;
@@ -163,6 +165,11 @@ export const useComicStore = create<ComicState>()((set, get) => {
         () => void bookFinished(book.id),
       );
       saver = ownSaver;
+      const ownSession = new ReadingSessionTracker(book.id);
+      session = ownSession;
+      const stopWatchingPanels = useUiStore.subscribe((now, before) => {
+        if (now.panel !== before.panel) ownSession.noteActivity();
+      });
       hasMoved = false;
       set({ ...CLOSED, book });
       const closeAnnotations = useAnnotationStore.getState().openAnnotations(book.id);
@@ -189,6 +196,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
           position: { pageIndex, fraction: progress?.scrollFraction ?? 0 },
           visible: { first: pageIndex, last: pageIndex },
         });
+        ownSession.start();
         markOpened(book.id).catch((error: unknown) =>
           console.error('Could not mark the comic as opened', error),
         );
@@ -204,14 +212,15 @@ export const useComicStore = create<ComicState>()((set, get) => {
       return () => {
         closed = true;
         ownPreloader?.destroy();
+        stopWatchingPanels();
         closeAnnotations();
         if (saver === ownSaver) {
           saver = null;
+          session = null;
           preloader = null;
           set(CLOSED);
         }
-        void ownSaver
-          .close()
+        void Promise.all([ownSaver.close(), ownSession.close()])
           .then(() => useLibraryStore.getState().refresh())
           .then(() => syncAfterReading(book.id));
       };
@@ -233,6 +242,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
     moveTo: (position, percent) => {
       if (position.pageIndex !== get().position.pageIndex) closeFloatingPanel();
       hasMoved = true;
+      session?.noteActivity();
       set({ position });
       const { pageIndex, fraction } = position;
       saver?.schedule({ pageIndex, scrollFraction: fraction, percent });
@@ -295,7 +305,9 @@ export const useComicStore = create<ComicState>()((set, get) => {
     },
 
     setHudVisible: (hudVisible) => {
-      if (hudVisible !== get().hudVisible) set({ hudVisible });
+      if (hudVisible === get().hudVisible) return;
+      session?.noteActivity();
+      set({ hudVisible });
     },
 
     handleKey: (event) => {

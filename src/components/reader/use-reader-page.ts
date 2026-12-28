@@ -1,5 +1,13 @@
-import { useEffect, type RefObject } from 'react';
-import { setImmersiveReading, setSelectionToolbar } from '@/services/system-service';
+import { useEffect, useState, type RefObject } from 'react';
+import {
+  onAppHidden,
+  onAppShown,
+  onVolumeKey,
+  setImmersiveReading,
+  setSelectionToolbar,
+} from '@/services/system-service';
+import { useSettingsStore } from '@/store/settings-store';
+import { useUiStore } from '@/store/ui-store';
 
 /** Hides Android's system bars while reading and brings them back with the controls. */
 export function useImmersiveMode(enabled: boolean): void {
@@ -47,6 +55,53 @@ export function useOwnSelectionMenu(): void {
       show(true);
     };
   }, []);
+}
+
+/**
+ * Turns pages with the volume keys, if the reader wants that. `isPossible` says whether there are
+ * pages to turn. Otherwise the keys change the volume, also while somebody is typing and while the app
+ * is in the background.
+ */
+export function useVolumeKeys(
+  isPossible: boolean,
+  onStep: (step: 'forward' | 'back') => void,
+): void {
+  const { enabled, inverted } = useSettingsStore((state) => state.volumeKeys);
+  const panel = useUiStore((state) => state.panel);
+  const [isBusy, setIsBusy] = useState(false);
+  const [isAway, setIsAway] = useState(false);
+
+  useEffect(() => {
+    const update = () => setIsBusy(isTyping());
+    // Browsers do not report that a field has lost the focus because its panel was closed.
+    update();
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
+    return () => {
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
+    };
+  }, [panel]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const watching = Promise.all([
+      onAppHidden(() => setIsAway(true)),
+      onAppShown(() => setIsAway(false)),
+    ]);
+    return () => void watching.then((stops) => stops.forEach((stop) => stop()));
+  }, [enabled]);
+
+  const isActive = enabled && isPossible && !isBusy && !isAway;
+  useEffect(() => {
+    if (!isActive) return;
+    const report = (error: unknown) => console.error('Could not use the volume keys', error);
+    const listening = onVolumeKey((direction) =>
+      onStep((direction === 'down') === inverted ? 'back' : 'forward'),
+    );
+    listening.catch(report);
+    return () => void listening.then((stop) => stop()).catch(() => undefined);
+  }, [isActive, inverted, onStep]);
 }
 
 /** Longer than a keyboard needs to slide away. */

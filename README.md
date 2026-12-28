@@ -7,8 +7,8 @@ and usable as a web app on the desktop. No accounts, no ads, no tracking.
 
 ## Status
 
-Early development. You can import EPUB books, manga and comics, read them, and always continue exactly where you
-stopped.
+Everything that was planned for the first version is there. Kanso is developed and tested on a Pixel 10 Pro with Android 17, and in
+Chromium on Linux. It is not in any app store: [build it yourself](#install-it-on-your-phone), which takes one command.
 
 - [x] App shell for Android and web, local database, themes, test and build tooling
 - [x] EPUB reader with library, table of contents and exact resume
@@ -23,7 +23,20 @@ stopped.
 - [x] Kanji hints: how a word is read in its sentence, offline and only when you ask
 - [x] Offline dictionary, installed with one tap, saved words with Anki export, and translation
 - [x] Jellyfin: browse your server, download books, and sync what you have read
-- [ ] Volume-key page turns, reading stats, backup and restore
+- [x] Page turns with the volume keys, brightness gesture, tap zones of your own, darker images in dark themes
+- [x] Reading time, and backups that also move your library to another device
+
+## Install it on your phone
+
+1. Turn on USB debugging in the developer options of the phone, connect it, and run `./kanso doctor`. It lists what is missing.
+2. `./kanso apk --install` builds the app, installs it and starts it.
+
+Without a cable, copy `dist-apk/kanso-debug.apk` to the phone and open it there. Android asks once whether that app may install others.
+A new version goes over the old one and keeps your library. It has to be built on the same computer, because Android only accepts
+updates with the same signature. Otherwise, [make a backup](#backup-and-restore) first.
+
+To try Kanso without a phone: `./kanso web`, then open <http://127.0.0.1:5173>. More under [Requirements](#requirements) and
+[Usage](#usage).
 
 ## Library
 
@@ -54,6 +67,16 @@ stopped.
   to left, the next page is on the left.
 - **Controls**: tap the middle for the title, reading settings, table of contents and a slider for the whole
   book.
+- **Tap zones**: _Controls_ in the reading settings shows which part of the page does what. Choose _One-Handed Right_, _One-Handed Left_
+  or _Top & Bottom_, or give each of the five zones its own action. Left and right swap by themselves in manga and in vertical
+  Japanese books. One zone always opens the controls.
+- **Volume keys** (Android): switch on _Turn pages with the volume keys_. Volume down is the next page, or the other way round with
+  _Invert volume keys_. While a book is open, they do not change the volume then.
+- **Brightness**: drag up or down near the left edge of the page, a little away from the edge itself, where Android's Back starts. On the
+  phone this changes the screen, in a browser it darkens the page. When you leave the book, the brightness is as before.
+- **Clock**: _Clock below the page_ shows the time next to the percentage.
+- **Dark themes** show images a little darker. Under _Theme_, you can choose how much, or switch it off. An image that you open in full
+  screen is never changed.
 - **Reading settings** (the letters at the top right) change the open book at once and keep your place:
   - _Theme_: Paper Light, Warm Sepia, Dark Gray, OLED Black, or your own colours for background, text, links and
     highlights. The whole app uses it.
@@ -136,6 +159,26 @@ sign in with the address, such as `192.168.1.20:8096`, your username and your pa
 
 Kanso does not keep your password, only a token of Jellyfin, which stays on your device. It is not encrypted there. Without `https`, others in the
 same network could read along. Android asks once whether Kanso may use the local network.
+
+## Reading time
+
+Settings → Reading Stats shows how long you have read, in total and for each book, and how many books you have finished. The
+actions of a book (`⋮`) show its own time. A page counts for at most five minutes, so a phone that you put down does not
+count as reading. Nothing of this leaves your device.
+
+## Backup and restore
+
+Settings → Backup & Restore.
+
+- **Export Backup (.json)** saves one file: `Documents/Kanso/kanso-backup-<date>.json` on Android (11 or newer), a download in the browser.
+  It has your places in all books, bookmarks, highlights and notes, series, shelves, glossaries, saved words, reading time
+  and settings.
+- **Not in there**: the books themselves, dictionaries, imported fonts, and everything secret, such as passwords, the sign-in to Jellyfin
+  and keys for translation. So the file is safe to keep in a synced folder. It does say what you read, though.
+- **Import & Merge Backup (.json)** first shows what is in a file. Nothing on the device is deleted or replaced by something older, and
+  restoring the same file twice changes nothing. What you deleted after the backup comes back.
+- **On another device**: add your books there first, then restore. Kanso recognizes them by their content, whatever they are
+  called. Books that are missing are listed. Add them later and restore the same file again.
 
 ## Dictionaries
 
@@ -234,6 +277,20 @@ Reports are written to `test-results/`.
 - [`SPEC.md`](SPEC.md): versions, database schema, interfaces
 - [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md): where to find things
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): why things are the way they are
+- [`docs/modules/`](docs/modules): how the parts work
+
+## License
+
+Kanso is free software under the [MIT License](LICENSE). It contains the work of others:
+
+| Part                                                                                             | License                   |
+| ------------------------------------------------------------------------------------------------ | ------------------------- |
+| [foliate-js](https://github.com/johnfactotum/foliate-js), React, Capacitor, Zustand, Zod, fflate | MIT                       |
+| Lucide icons                                                                                     | ISC                       |
+| SQLite, and its build for browsers                                                               | public domain, Apache 2.0 |
+| `@capgo/capacitor-fast-sql`                                                                      | MPL 2.0                   |
+| SQLCipher for Android, © Zetetic LLC                                                             | BSD style                 |
+| kuromoji.js                                                                                      | Apache 2.0                |
 
 The bundled fonts Literata, Source Serif 4 and Atkinson Hyperlegible Next are licensed under the
 [SIL Open Font License](public/licenses/fonts.txt).

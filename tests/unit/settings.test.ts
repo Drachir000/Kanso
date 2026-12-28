@@ -45,6 +45,14 @@ describe('settings service', () => {
         libreTranslateUrl: '',
         libreTranslateApiKey: '',
       },
+      tapZones: {
+        preset: 'classic',
+        custom: { left: 'prev', center: 'hud', right: 'next', top: 'hud', bottom: 'hud' },
+      },
+      imageDimming: { dimImagesInDarkMode: true, strength: 0.85 },
+      brightnessGesture: true,
+      volumeKeys: { enabled: false, inverted: false },
+      showFooterClock: false,
     });
   });
 
@@ -111,6 +119,47 @@ describe('settings service', () => {
         marginTop: 8,
       },
       customTheme: { ...DEFAULT_CUSTOM_THEME, background: '#112233' },
+    });
+  });
+});
+
+describe('settings for reading comfortably', () => {
+  it('are stored like all others', async () => {
+    const settings = {
+      tapZones: {
+        preset: 'custom',
+        custom: { left: 'none', center: 'hud', right: 'next', top: 'prev', bottom: 'next' },
+      },
+      imageDimming: { dimImagesInDarkMode: false, strength: 0.7 },
+      brightnessGesture: false,
+      volumeKeys: { enabled: true, inverted: true },
+      showFooterClock: true,
+    } as const;
+    await saveSetting('tapZones', settings.tapZones);
+    await saveSetting('imageDimming', settings.imageDimming);
+    await saveSetting('brightnessGesture', settings.brightnessGesture);
+    await saveSetting('volumeKeys', settings.volumeKeys);
+    await saveSetting('showFooterClock', settings.showFooterClock);
+    expect(await loadSettings()).toEqual({ ...DEFAULT_APP_SETTINGS, ...settings });
+  });
+
+  it('repairs only what is broken', async () => {
+    const stored = {
+      tapZones: '{"preset":"diagonal","custom":{"left":"next","top":"explode"}}',
+      imageDimming: '{"dimImagesInDarkMode":"yes","strength":0.1}',
+      volumeKeys: '{"enabled":true}',
+    };
+    for (const [key, json] of Object.entries(stored)) {
+      await db.execute('INSERT INTO app_settings VALUES (?, ?, 1)', [key, json]);
+    }
+    expect(await loadSettings()).toEqual({
+      ...DEFAULT_APP_SETTINGS,
+      tapZones: {
+        preset: 'classic',
+        custom: { ...DEFAULT_APP_SETTINGS.tapZones.custom, left: 'next' },
+      },
+      imageDimming: { dimImagesInDarkMode: true, strength: 0.7 },
+      volumeKeys: { enabled: true, inverted: false },
     });
   });
 });

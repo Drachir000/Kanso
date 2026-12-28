@@ -6,7 +6,9 @@ import {
 } from './comic-settings';
 import type { CustomFont } from './fonts';
 import type { HighlightColor } from './highlight-colors';
+import { DEFAULT_IMAGE_DIMMING, type ImageDimming } from './image-dimming';
 import { DEFAULT_LIBRARY_FILTERS, type LibraryFilters } from './library-filter';
+import { DEFAULT_TAP_ZONE_SETTINGS, type TapZoneSettings } from './tap-zones';
 import { DEFAULT_CUSTOM_THEME, type ThemeColors, type ThemeId } from './themes';
 import { DEFAULT_TRANSLATION_SETTINGS, type TranslationSettings } from './translation';
 import { DEFAULT_PRESETS, type PresetKey, type TypographyPreset } from './typography';
@@ -181,6 +183,12 @@ export type ReadingFlow = (typeof READING_FLOWS)[number];
 export const FURIGANA_MODES = ['show', 'dim', 'hide'] as const;
 export type FuriganaMode = (typeof FURIGANA_MODES)[number];
 
+/** Page turns with the volume keys of a phone. Down is the next page, unless it is inverted. */
+export interface VolumeKeySettings {
+  readonly enabled: boolean;
+  readonly inverted: boolean;
+}
+
 /** Settings stored as one JSON value per key in `app_settings`. */
 export interface AppSettings extends Record<PresetKey, TypographyPreset> {
   theme: ThemeId;
@@ -197,6 +205,13 @@ export interface AppSettings extends Record<PresetKey, TypographyPreset> {
   /** How the list of books is filtered and sorted. */
   libraryFilters: LibraryFilters;
   translation: TranslationSettings;
+  tapZones: TapZoneSettings;
+  imageDimming: ImageDimming;
+  /** Whether a finger along the left side of the page changes the brightness. */
+  brightnessGesture: boolean;
+  volumeKeys: VolumeKeySettings;
+  /** The time next to how far the book has been read. */
+  showFooterClock: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
@@ -213,4 +228,9 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   comicReadingModes: {},
   libraryFilters: DEFAULT_LIBRARY_FILTERS,
   translation: DEFAULT_TRANSLATION_SETTINGS,
+  tapZones: DEFAULT_TAP_ZONE_SETTINGS,
+  imageDimming: DEFAULT_IMAGE_DIMMING,
+  brightnessGesture: true,
+  volumeKeys: { enabled: false, inverted: false },
+  showFooterClock: false,
 };

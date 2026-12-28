@@ -16,9 +16,24 @@ describe('WebNativeHooks', () => {
     expect(await hooks.invokeNativeTranslate()).toBe(false);
     expect(await hooks.getLaunchIntentFile()).toBeNull();
     expect(await hooks.getScreenBrightness()).toBe(-1);
-    await expect(hooks.setScreenBrightness()).resolves.toBeUndefined();
+    await expect(hooks.setScreenBrightness(-1)).resolves.toBeUndefined();
     const stop = await hooks.setVolumeKeyNavigation();
     expect(() => stop()).not.toThrow();
+  });
+
+  it('makes the pages darker instead of the screen, until it is told to stop', async () => {
+    const dim = () => document.documentElement.style.getPropertyValue('--screen-dim');
+    await hooks.setScreenBrightness(0.5);
+    expect(await hooks.getScreenBrightness()).toBe(0.5);
+    expect(Number(dim())).toBeCloseTo(0.45);
+    await hooks.setScreenBrightness(1);
+    expect(Number(dim())).toBe(0);
+    // Whatever happens, something can still be seen.
+    await hooks.setScreenBrightness(0);
+    expect(Number(dim())).toBeLessThanOrEqual(0.9);
+    await hooks.setScreenBrightness(-1);
+    expect(await hooks.getScreenBrightness()).toBe(-1);
+    expect(dim()).toBe('');
   });
 
   it('reports when the page is hidden or closed, until told to stop', async () => {

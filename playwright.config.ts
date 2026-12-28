@@ -40,6 +40,7 @@ export default defineConfig({
         'kanji-hints.spec.ts',
         'dictionary-and-translate.spec.ts',
         'jellyfin.spec.ts',
+        'polish-and-backup.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },

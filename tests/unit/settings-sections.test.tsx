@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DictionarySettings } from '@/components/settings/DictionarySettings';
+import { ReadingControls } from '@/components/settings/ReadingControls';
 import { TranslationSettings } from '@/components/settings/TranslationSettings';
 import type { DictPack } from '@/core/dictionary';
 import { DEFAULT_TRANSLATION_SETTINGS } from '@/core/translation';
@@ -115,4 +116,22 @@ it('lists dictionaries with what they contain and where they come from', async (
   await waitFor(() => {
     expect(screen.getByRole<HTMLInputElement>('switch').checked).toBe(false);
   });
+});
+
+it('offers the volume keys only where Kanso can see them', async () => {
+  const volumeKeys = () => useSettingsStore.getState().volumeKeys;
+  useSettingsStore.setState({ volumeKeys: { enabled: false, inverted: false } });
+  const { unmount } = render(<ReadingControls />);
+  expect(screen.queryByRole('switch', { name: /volume/i })).toBeNull();
+  unmount();
+
+  isAndroid.mockReturnValue(true);
+  render(<ReadingControls />);
+  expect(screen.queryByRole('switch', { name: 'Invert volume keys' })).toBeNull();
+  await userEvent.click(screen.getByRole('switch', { name: 'Turn pages with the volume keys' }));
+  expect(volumeKeys()).toEqual({ enabled: true, inverted: false });
+  expect(screen.queryByText(/^Volume down is the next page/)).not.toBeNull();
+  await userEvent.click(screen.getByRole('switch', { name: 'Invert volume keys' }));
+  expect(volumeKeys()).toEqual({ enabled: true, inverted: true });
+  expect(screen.queryByText(/^Volume up is the next page/)).not.toBeNull();
 });

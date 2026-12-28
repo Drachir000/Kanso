@@ -13,11 +13,12 @@ const { plugin, systemBars, app, filesystem } = vi.hoisted(() => ({
     exportImageToGallery: vi.fn(),
     invokeProcessText: vi.fn(),
     setSelectionToolbar: vi.fn(),
+    setVolumeKeyInterception: vi.fn(),
     addListener: vi.fn(),
   },
   systemBars: { hide: vi.fn(), show: vi.fn(), setStyle: vi.fn() },
   app: { addListener: vi.fn() },
-  filesystem: { writeFile: vi.fn(), appendFile: vi.fn(), deleteFile: vi.fn() },
+  filesystem: { writeFile: vi.fn(), appendFile: vi.fn(), deleteFile: vi.fn(), stat: vi.fn() },
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => ({
@@ -178,6 +179,41 @@ describe('AndroidNativeHooks', () => {
       });
     });
 
+    describe('under a name that may be taken', () => {
+      const backup = {
+        text: '{}',
+        filename: 'kanso-backup-2026-12-28.json',
+        alternativeFilename: 'kanso-backup-2026-12-28 143005.json',
+        mimeType: 'application/json',
+      };
+      const written = () =>
+        filesystem.writeFile.mock.calls.map(([options]) => (options as { path: string }).path);
+
+      it('uses that name if it is free', async () => {
+        filesystem.stat.mockRejectedValue(new Error('no such file'));
+        const { savedPath } = await hooks.exportTextFile(backup);
+        expect(savedPath).toBe('Documents/Kanso/kanso-backup-2026-12-28.json');
+        expect(filesystem.writeFile).toHaveBeenCalledTimes(1);
+      });
+
+      it('never replaces the file that has it', async () => {
+        const { savedPath } = await hooks.exportTextFile(backup);
+        expect(savedPath).toBe('Documents/Kanso/kanso-backup-2026-12-28 143005.json');
+        expect(written()).toEqual(['Kanso/kanso-backup-2026-12-28 143005.json']);
+      });
+
+      it('takes the other one if the file belongs to an earlier installation', async () => {
+        const denied = Object.assign(new Error('denied'), { code: 'OS-PLUG-FILE-0007' });
+        filesystem.stat.mockRejectedValue(denied);
+        filesystem.writeFile.mockRejectedValueOnce(denied);
+        const { savedPath } = await hooks.exportTextFile(backup);
+        expect(savedPath).toBe('Documents/Kanso/kanso-backup-2026-12-28 143005.json');
+        // If that does not work either, the device cannot do it at all.
+        filesystem.writeFile.mockRejectedValue(denied);
+        await expect(hooks.exportTextFile(backup)).rejects.toBeInstanceOf(ExportUnavailableError);
+      });
+    });
+
     it('tells a missing permission from other problems', async () => {
       const denied = Object.assign(new Error('denied'), { code: 'OS-PLUG-FILE-0007' });
       filesystem.writeFile.mockRejectedValue(denied);
@@ -185,6 +221,72 @@ describe('AndroidNativeHooks', () => {
       filesystem.writeFile.mockRejectedValue(new Error('no space left'));
       await expect(hooks.exportTextFile(file)).rejects.toThrow('no space left');
     });
+  });
+
+  describe('the volume keys', () => {
+    /** Android's side: hands out listeners, and reports a key to all that are left. */
+    function watchKeys() {
+      const listeners = new Set<(key: { direction: 'up' | 'down' }) => void>();
+      plugin.addListener.mockImplementation(
+        (_event: string, listener: (key: { direction: 'up' | 'down' }) => void) => {
+          listeners.add(listener);
+          return Promise.resolve({ remove: () => Promise.resolve(listeners.delete(listener)) });
+        },
+      );
+      plugin.setVolumeKeyInterception.mockResolvedValue(undefined);
+      return (direction: 'up' | 'down') => listeners.forEach((listener) => listener({ direction }));
+    }
+    const switched = () =>
+      plugin.setVolumeKeyInterception.mock.calls.map(
+        ([options]) => (options as { enabled: boolean }).enabled,
+      );
+
+    it('are reported until the book is closed, and then change the volume again', async () => {
+      const press = watchKeys();
+      const onKey = vi.fn();
+      const stop = await hooks.setVolumeKeyNavigation(true, onKey);
+      expect(plugin.addListener).toHaveBeenCalledWith('volumeKeyPressed', expect.any(Function));
+      expect(switched()).toEqual([true]);
+      press('down');
+      press('up');
+      expect(onKey.mock.calls).toEqual([['down'], ['up']]);
+
+      stop();
+      stop();
+      expect(switched()).toEqual([true, false]);
+      press('down');
+      expect(onKey).toHaveBeenCalledTimes(2);
+    });
+
+    it('stay with the next book, whichever order the two are closed and opened in', async () => {
+      const press = watchKeys();
+      const [before, after] = [vi.fn(), vi.fn()];
+      const stopBefore = await hooks.setVolumeKeyNavigation(true, before);
+      const stopAfter = await hooks.setVolumeKeyNavigation(true, after);
+      stopBefore();
+      expect(switched().at(-1)).toBe(true);
+      press('down');
+      expect(before).not.toHaveBeenCalled();
+      expect(after).toHaveBeenCalledTimes(1);
+      stopAfter();
+      expect(switched().at(-1)).toBe(false);
+    });
+
+    it('are left alone if nobody wants them', async () => {
+      const stop = await hooks.setVolumeKeyNavigation(false, vi.fn());
+      stop();
+      expect(plugin.addListener).not.toHaveBeenCalled();
+      expect(plugin.setVolumeKeyInterception).not.toHaveBeenCalled();
+    });
+  });
+
+  it('changes the brightness and gives it back to the system', async () => {
+    plugin.getBrightness.mockResolvedValue({ value: 0.4 });
+    plugin.setBrightness.mockResolvedValue(undefined);
+    expect(await hooks.getScreenBrightness()).toBe(0.4);
+    await hooks.setScreenBrightness(0.3);
+    await hooks.setScreenBrightness(-1);
+    expect(plugin.setBrightness.mock.calls).toEqual([[{ value: 0.3 }], [{ value: -1 }]]);
   });
 
   it("switches Android's toolbar for selected text", async () => {

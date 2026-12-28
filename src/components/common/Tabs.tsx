@@ -40,7 +40,8 @@ export function Tabs<T extends string>(props: {
         role="tablist"
         aria-label={props.label}
         onKeyDown={onKeyDown}
-        className="flex shrink-0 border-b border-line px-2"
+        // The line is a shadow, because a border would be outside of what scrolls on a narrow phone.
+        className="flex shrink-0 overflow-x-auto px-1 shadow-[inset_0_-1px_var(--kanso-border)] [scrollbar-width:none] sm:px-2"
       >
         {tabs.map((tab) => (
           <button
@@ -52,7 +53,7 @@ export function Tabs<T extends string>(props: {
             aria-controls={`${id}-panel`}
             tabIndex={tab.value === value ? 0 : -1}
             onClick={() => onChange(tab.value)}
-            className="-mb-px min-h-12 grow cursor-pointer border-b-2 border-transparent px-1 text-sm whitespace-nowrap text-muted -outline-offset-4 aria-selected:border-accent aria-selected:text-ink"
+            className="min-h-12 grow cursor-pointer border-b-2 border-transparent px-1 text-sm whitespace-nowrap text-muted -outline-offset-4 aria-selected:border-accent aria-selected:text-ink"
           >
             {tab.label}
           </button>

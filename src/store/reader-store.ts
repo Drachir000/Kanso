@@ -7,9 +7,10 @@ import {
   type ReturnSpot,
 } from '@/core/navigation-history';
 import { fontStackFor } from '@/core/fonts';
+import { imageFilter } from '@/core/image-dimming';
 import { termFromSelection } from '@/core/search-text';
 import { stepTowards, type ReadingLayout, type ReadingPreferences } from '@/core/reading-mode';
-import { resolveTapAction, tapZonesFor } from '@/core/tap-zones';
+import { chosenActions, resolveTap, tapZonesFor } from '@/core/tap-zones';
 import { resolveTheme } from '@/core/themes';
 import type { Highlight, ReadingFlow, WritingMode } from '@/core/types';
 import { presetKey, textProfileFor } from '@/core/typography';
@@ -26,7 +27,9 @@ import {
 } from '@/services/library-service';
 import { bookFinished, receiveNewerPosition, syncAfterReading } from '@/services/jellyfin-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
+import { ReadingSessionTracker } from '@/services/stats-service';
 import { useAnnotationStore } from './annotation-store';
+import { brightnessDrag } from './brightness-store';
 import { useDictionaryStore } from './dictionary-store';
 import { useHintStore } from './hint-store';
 import { useLibraryStore } from './library-store';
@@ -145,8 +148,10 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
   const readStyles = () => {
     const settings = useSettingsStore.getState();
     const preset = settings[presetKey(textProfileFor(get().layout?.chosen ?? 'ltr'))];
+    const theme = resolveTheme(settings.theme, settings.customTheme);
     return buildBookStyles({
-      theme: resolveTheme(settings.theme, settings.customTheme),
+      theme,
+      imageFilter: imageFilter(theme, settings.imageDimming),
       furigana: settings.furigana,
       preset,
       fontStack: fontStackFor(preset.fontFamily, settings.customFonts),
@@ -169,8 +174,10 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         },
         () => void bookFinished(bookId),
       );
+      const session = new ReadingSessionTracker(bookId);
       const fonts = new FontLoader();
       engine = reader;
+      reader.setEdgeDrag(brightnessDrag);
       set(CLOSED);
 
       // Looking something up in an earlier volume must not change how far that one has been read.
@@ -195,6 +202,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (phase !== 'reading') return;
         if (position) savePosition(position);
         void rememberOpening();
+        session.start();
       };
       endPeek = isPeeking ? endOwnPeek : null;
 
@@ -239,6 +247,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (now.bookmarks !== before.bookmarks) updatePageBookmark();
       });
       const stopWatchingPanels = useUiStore.subscribe((now, before) => {
+        if (now.panel !== before.panel) session.noteActivity();
         // Closed with Back, or because one of its actions is done.
         const isDone = before.panel?.kind === 'selection' && now.panel?.kind !== 'selection';
         if (isDone) reader.clearSelection();
@@ -251,6 +260,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (isLate) now.closePanel();
       });
       reader.onSelectionChange((selection) => {
+        session.noteActivity();
         useAnnotationStore.getState().setSelection(selection);
         const { panel, openPanel, closePanel } = useUiStore.getState();
         if (!selection) {
@@ -287,21 +297,24 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         // only do harm, for example when it is not found and the book opens at the start instead.
         if (position.reason !== 'navigation') return;
         hasMoved = true;
+        session.noteActivity();
         // What it belongs to is somewhere else now. The engine itself watches the selection.
         if (useUiStore.getState().panel?.kind !== 'selection') closeFloatingPanel();
         useHintStore.getState().forget();
         if (!isPeeking) savePosition(position);
       });
-      reader.onTap(({ clientX }) => {
+      reader.onTap(({ clientX, clientY }) => {
+        session.noteActivity();
         // One that is still on its way would appear in the middle of something else.
         useHintStore.getState().forget();
         // The first tap only closes what is in the way. A new bookmark is not.
         const closedPanel = closeFloatingPanel();
         if (closedPanel && closedPanel !== 'bookmark') return;
-        const { left, width } = host.getBoundingClientRect();
-        const { layout } = get();
-        const zones = layout ? tapZonesFor(layout.flow, layout.direction) : undefined;
-        switch (resolveTapAction(clientX - left, width, zones)) {
+        const { left, top, width, height } = host.getBoundingClientRect();
+        const { flow, direction } = get().layout ?? { flow: 'paginated', direction: 'ltr' };
+        const chosen = chosenActions(useSettingsStore.getState().tapZones);
+        const zones = tapZonesFor(flow, direction, chosen);
+        switch (resolveTap({ x: clientX - left, y: clientY - top }, { width, height }, zones)) {
           case 'next-page':
           case 'scroll-forward':
             get().stepForward();
@@ -361,6 +374,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         finishArrival(bookId);
         set({ phase: 'reading', toc: reader.getToc() });
         if (isPeeking) return;
+        session.start();
         void rememberOpening();
         // Whoever has come for a certain place wants to stay there.
         if (arrival?.bookId !== bookId) await catchUp(book);
@@ -388,8 +402,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           engine = null;
           set(CLOSED);
         }
-        void saver
-          .close()
+        void Promise.all([saver.close(), session.close()])
           .then(() => useLibraryStore.getState().refresh())
           .then(() => syncAfterReading(bookId));
       };

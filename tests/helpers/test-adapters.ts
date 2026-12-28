@@ -30,9 +30,14 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
   /** What the reader picks next. Null cancels. */
   nextFont: PickedFile | null = null;
   nextDictionary: PickedFile | null = null;
+  nextBackup: PickedFile | null = null;
 
   pickFontFile(): Promise<PickedFile | null> {
     return Promise.resolve(this.nextFont);
+  }
+
+  pickBackupFile(): Promise<PickedFile | null> {
+    return Promise.resolve(this.nextBackup);
   }
 
   pickDictionaryFile() {
@@ -123,6 +128,10 @@ export interface TestAdapters {
     | 'isNativeAndroid'
     | 'setImmersiveMode'
     | 'onAppHidden'
+    | 'onAppShown'
+    | 'setVolumeKeyNavigation'
+    | 'getScreenBrightness'
+    | 'setScreenBrightness'
     | 'exportTextFile'
     | 'copyText'
     | 'setSelectionToolbar'
@@ -130,12 +139,15 @@ export interface TestAdapters {
   >;
   /** Acts as if the app left the screen. */
   hideApp: () => void;
+  /** Acts as if it came back. */
+  showApp: () => void;
   hiddenListeners: Set<() => void>;
 }
 
 /** Stand-in for `getAdapters()`. Tests pass a real SQLite database. */
 export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
   const hiddenListeners = new Set<() => void>();
+  const shownListeners = new Set<() => void>();
   const fileSystem = new MemoryFileSystem();
   const noNetwork = () => Promise.reject(new Error('Network access is disabled in tests'));
   return {
@@ -163,8 +175,16 @@ export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
         hiddenListeners.add(listener);
         return Promise.resolve(() => void hiddenListeners.delete(listener));
       },
+      onAppShown: (listener) => {
+        shownListeners.add(listener);
+        return Promise.resolve(() => void shownListeners.delete(listener));
+      },
+      setVolumeKeyNavigation: vi.fn(() => Promise.resolve(() => undefined)),
+      getScreenBrightness: vi.fn(() => Promise.resolve(-1)),
+      setScreenBrightness: vi.fn(() => Promise.resolve()),
     },
     hideApp: () => hiddenListeners.forEach((listener) => listener()),
+    showApp: () => shownListeners.forEach((listener) => listener()),
     hiddenListeners,
   };
 }

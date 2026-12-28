@@ -22,8 +22,8 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `src/core/types.ts`                                                  | Domain models, one per database table, plus `AppSettings`                                                                 |
 | `src/core/sql-statement.ts`, `app-path.ts`, `queue.ts`               | One-statement rule; paths inside the app's storage; async work one after another, or a few at a time                      |
-| `src/core/tap-zones.ts`, `reading-mode.ts`                           | What a tap does; flow, writing mode and which side is forward                                                             |
-| `src/core/themes.ts`, `color.ts`                                     | All theme colours; what the app derives from a custom theme                                                               |
+| `src/core/tap-zones.ts`, `brightness-gesture.ts`, `reading-mode.ts`  | What a tap does; drags beside the left edge; flow, writing mode and which side is forward                                 |
+| `src/core/themes.ts`, `color.ts`, `image-dimming.ts`                 | All theme colours; what the app derives from a custom theme; darker images                                                |
 | `src/core/typography.ts`                                             | Preset profiles, slider ranges, defaults, schemas                                                                         |
 | `src/core/fonts.ts`, `font-file.ts`                                  | Font choices and imported fonts; recognizes font files                                                                    |
 | `src/core/reader-css.ts`, `publisher-css.ts`                         | Style sheets for chapters; makes the styles of a book adjustable                                                          |
@@ -43,8 +43,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/anki-export.ts`, `vocab.ts`                                | Saved words as files for Anki and spreadsheets; searching them                                                            |
 | `src/core/translation.ts`, `server-url.ts`                           | Settings, requests and answers of DeepL and LibreTranslate; addresses that people type                                    |
 | `src/core/jellyfin.ts`                                               | Requests, answers and problems of Jellyfin; which position is newer                                                       |
-| `src/core/spoiler-guard.ts`                                          | What may be shown at a place in the story                                                                                 |
-| `src/core/series-parser.ts`                                          | Which series a book belongs to: EPUB metadata, `ComicInfo.xml`, title and file name                                       |
+| `src/core/series-parser.ts`, `spoiler-guard.ts`                      | Which series a book belongs to: metadata, `ComicInfo.xml`, title, file name; what may be shown                            |
 | `src/core/library-filter.ts`                                         | Filters and orders of the library; names of languages                                                                     |
 | `src/core/device-path.ts`                                            | Files of the device: extensions, storage kind, sorting                                                                    |
 | `src/core/comic-settings.ts`, `comic-layout.ts`                      | Reading modes and `preset:comic`; where every page lies: pairs, position, steps, percent                                  |
@@ -54,7 +53,8 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/highlight-colors.ts`, `annotation-export.ts`, `cfi.ts`     | Five highlight colours for every theme; a notebook as Markdown; order of bookmarks and highlights                         |
 | `src/core/navigation-history.ts`, `menu-placement.ts`                | Places to return to after a jump; where a menu next to selected text goes                                                 |
 | `src/core/file-name.ts`, `date-format.ts`                            | Safe names with a date for exported files; dates for people                                                               |
-| `src/core/reading-progress.ts`                                       | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)                                                       |
+| `src/core/reading-progress.ts`, `reading-stats.ts`                   | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %); reading time                                         |
+| `src/core/setting-schemas.ts`, `backup-schema.ts`, `backup-merge.ts` | Schema of every setting; format of a backup; how two devices become one                                                   |
 | `src/adapters/index.ts`                                              | Platform registry: `initAdapters()`, `getAdapters()`                                                                      |
 | `src/adapters/database/`                                             | SQLite on both platforms, and dictionary packs. See [modules/database.md](modules/database.md)                            |
 | `src/adapters/http/`                                                 | Requests to services and downloads. Asks for access to the local network                                                  |
@@ -67,7 +67,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/workers/kuromoji.worker.ts`, `kuromoji/`                        | Splits Japanese sentences into words, offline. Starts only on request                                                     |
 | `src/workers/dict-builder.worker.ts`, `dict-builder/`                | Turns downloaded files into a dictionary pack. One worker per build                                                       |
 | `src/engines/comic/`                                                 | Comics: archive, metadata, images, preloader. See [modules/comic-engine.md](modules/comic-engine.md)                      |
-| `src/engines/pinch.ts`                                               | Two fingers that spread. Used by both readers                                                                             |
+| `src/engines/pinch.ts`, `edge-drag.ts`                               | Two fingers that spread; the brightness gesture. Used by both readers                                                     |
 | `src/engines/epub/`                                                  | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                                     |
 | `src/services/app-startup.ts`, `settings-service.ts`                 | Startup sequence and failure reasons; reads and writes `app_settings`, validated with Zod                                 |
 | `src/services/library-service.ts`, `book-query.ts`                   | Import, reconnect, delete; book and cover files; `listBooks()`, `getBookById()`                                           |
@@ -83,7 +83,8 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/translation-service.ts`                                | `translatePassage()`: another app on Android, else DeepL or LibreTranslate                                                |
 | `src/services/jellyfin-service.ts`, `-client`, `-covers`, `-sync`    | Servers, downloads, covers, sync. See [modules/jellyfin.md](modules/jellyfin.md)                                          |
 | `src/services/progress-service.ts`                                   | Reading position; `ProgressSaver` saves it in time                                                                        |
-| `src/services/system-service.ts`                                     | System bars, selected text, app shown and hidden, launched files                                                          |
+| `src/services/stats-service.ts`, `backup-service.ts`                 | Reading time; backups. See [modules/backup-and-stats.md](modules/backup-and-stats.md)                                     |
+| `src/services/system-service.ts`                                     | System bars, volume keys, brightness, selected text, app shown and hidden, launched files                                 |
 | `src/services/media-service.ts`                                      | `exportImage()`: saves the exact bytes of an image                                                                        |
 | `src/store/settings-store.ts`                                        | Current settings; `change()` saves at once, `adjust()` after a slider rests                                               |
 | `src/store/library-store.ts`, `library-actions.ts`                   | Books, series, shelves, filters, import, opening a file; changes to series and shelves                                    |
@@ -94,6 +95,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/store/annotation-store.ts`                                      | Bookmarks, highlights and selected text of the open book; undo                                                            |
 | `src/store/search-store.ts`                                          | Term, results and progress of the search in the open book                                                                 |
 | `src/store/glossary-store.ts`, `vocab-store.ts`                      | Cards of a series; saved words; undo                                                                                      |
+| `src/store/brightness-store.ts`, `stats-store.ts`, `backup-store.ts` | Brightness while a book is open; reading time; export and restore                                                         |
 | `src/store/hint-store.ts`                                            | The reading on the screen; whether taps ask for one                                                                       |
 | `src/store/dictionary-store.ts`, `pack-store.ts`                     | What the dictionary sheet shows; installed packs, and the installation that is running                                    |
 | `src/store/translation-store.ts`                                     | The translation sheet, the connection test, messages about problems                                                       |
@@ -101,8 +103,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/store/ui-store.ts`                                              | Pages, sections and panels in the history; image, toast, places to return to                                              |
 | `src/pages/`                                                         | `LibraryPage`, `ExplorerPage`, `JellyfinPage`, `ReaderPage`, `SettingsPage`                                               |
 | `src/components/`                                                    | `common/`, `library/`, `jellyfin/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `settings/`, `panels/`, `lightbox/` |
-| `src/styles/reader-themes.css`                                       | Colours until the saved theme is known                                                                                    |
-| `src/styles/index.css`                                               | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`)                                              |
+| `src/styles/index.css`, `reader-themes.css`                          | Tailwind setup and safe-area helpers (`pt-safe-4`, `px-safe-4`, `pb-safe-6`); colours until the theme is known            |
 
 `ReaderPage` looks the book up and shows `ComicReader` or `EbookReader`. They share `ReaderHud`, `use-reader-page.ts` and
 `ReaderMessages`, but no store. `reader-store` refuses comics. The format in the database comes from the content, so a ZIP named `.cbr` is stored as `cbz`.
@@ -215,24 +216,22 @@ Books from a server are ordinary books. Reading never waits for a sync. Details:
 
 ## Android
 
-| Path                                                               | Purpose                                                           |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt`  | Custom plugin `KansoNative`                                       |
-| `android/app/src/main/java/app/kanso/reader/DeviceFiles.kt`        | Lists, reads and copies files of the device                       |
-| `android/app/src/main/java/app/kanso/reader/Downloads.kt`          | Downloads into the app files that can be cancelled                |
-| `android/app/src/main/java/app/kanso/reader/KansoWebView.kt`       | Hides Android's toolbar for selected text inside books            |
-| `android/app/src/main/res/layout/capacitor_bridge_layout_main.xml` | Puts that WebView in the place of Capacitor's                     |
-| `android/app/src/main/java/app/kanso/reader/MainActivity.java`     | Registers the plugin; forgets an old "Open with" after a restart  |
-| `src/adapters/native/kanso-native.ts`                              | TypeScript side of the plugin, `orFallback()`                     |
-| `src/adapters/native/android-back-button.ts`                       | Android Back: history first, then leaves the app                  |
-| `android/app/src/main/res/xml/network_security_config.xml`         | Allows plain HTTP, but not to books                               |
-| `capacitor.config.ts`                                              | App id, system bars; live-reload URL from `KANSO_LIVE_RELOAD_URL` |
+| Path                                                                            | Purpose                                                                       |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt`               | Custom plugin `KansoNative`                                                   |
+| `android/app/src/main/java/app/kanso/reader/DeviceFiles.kt`                     | Lists, reads and copies files of the device                                   |
+| `android/app/src/main/java/app/kanso/reader/Downloads.kt`                       | Downloads into the app files that can be cancelled                            |
+| `android/app/src/main/java/app/kanso/reader/KansoWebView.kt`                    | Hides Android's toolbar for selected text inside books                        |
+| `android/app/src/main/res/layout/capacitor_bridge_layout_main.xml`              | Puts that WebView in the place of Capacitor's                                 |
+| `android/app/src/main/java/app/kanso/reader/MainActivity.java`, `VolumeKeys.kt` | Registers the plugin; volume keys; forgets an old "Open with" after a restart |
+| `src/adapters/native/kanso-native.ts`                                           | TypeScript side of the plugin, `orFallback()`                                 |
+| `src/adapters/native/android-back-button.ts`                                    | Android Back: history first, then leaves the app                              |
+| `android/app/src/main/res/xml/network_security_config.xml`                      | Allows plain HTTP, but not to books                                           |
+| `capacitor.config.ts`                                                           | App id, system bars; live-reload URL from `KANSO_LIVE_RELOAD_URL`             |
 
 `capacitor.settings.gradle` and `capacitor.build.gradle` are generated by `cap sync` but committed.
 
-Not implemented in Kotlin yet: volume keys, setting the brightness. Calls to them reject with
-`UNIMPLEMENTED`, and `orFallback()` turns that into a fallback.
-`exportImageLossless` deliberately does not fall back, so a failed save is never reported as saved.
+`orFallback()` covers a native part that is older than the app. `exportImageLossless` deliberately does not fall back, so a failed save is never reported as saved.
 
 ## File storage
 
@@ -263,7 +262,7 @@ method that could. If it is gone, the reader says so, and importing it from its 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request              |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer, comic import, comic viewer, annotations, search, series, shelves, explorer, kanji hints, dictionary, translation and Jellyfin on the production
+settings, image viewer, comic import, comic viewer, annotations, search, series, shelves, explorer, kanji hints, dictionary, translation, Jellyfin, stats and backups on the production
 build, where workers, WASM, fonts, the dictionary and code loaded on demand can break).
 
 ## Invariants
@@ -287,8 +286,7 @@ build, where workers, WASM, fonts, the dictionary and code loaded on demand can 
 - Packs are never written to, and never downloaded without a tap. Keys of services are in no message, error or log.
 - Object URLs are revoked by whoever created them.
 - What the reader has decided about a series is never undone by an import, a scan or "Find series".
-- Files outside of the app's own folder are only ever read.
-- Scans never run while a book is open.
+- Files outside of the app's own folder are only ever read. Scans never run while a book is open.
 - A tap on selected text, a highlight or a floating panel never turns the page or shows the controls.
 - Highlights are drawn from the app's document. Chapters never get `allow-scripts`.
 - Exported images are the bytes from the book. Nothing on that way may decode and encode them again.
@@ -296,4 +294,6 @@ build, where workers, WASM, fonts, the dictionary and code loaded on demand can 
 - Nothing behind the place of the reader may reach a first-mention result, not even as a part of an excerpt.
 - Text positions come from `ChapterTextBuilder` only, for the index and for the page.
 - The text of a book leaves the search index before its rows are deleted.
+- Backups contain what is in `KansoBackupV1Schema` and nothing else: no keys, tokens or paths. Books are matched by `file_hash`.
+- The brightness and the volume keys belong to the system again as soon as the reader is left or hidden.
 - No internal terms (slice and phase names, spec references) in anything a user can see.

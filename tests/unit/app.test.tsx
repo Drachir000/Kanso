@@ -48,6 +48,16 @@ vi.mock('@/services/jellyfin-service', async (importOriginal) => ({
 }));
 const saveSetting = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
+vi.mock('@/services/stats-service', () => ({
+  getReadingStatsSummary: () =>
+    Promise.resolve({
+      totalMs: 0,
+      sessionCount: 0,
+      counts: { unread: 0, reading: 0, finished: 0 },
+      books: [],
+    }),
+  getBookReadingTimeMs: () => Promise.resolve(0),
+}));
 vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting }));
 vi.mock('@/services/dictionary-service', () => ({

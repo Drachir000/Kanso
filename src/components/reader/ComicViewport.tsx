@@ -15,11 +15,14 @@ import type { Size } from '@/core/lightbox-transform';
 import type { PageDirection } from '@/core/reading-mode';
 import { resolveComicTap } from '@/core/tap-zones';
 import type { DisplayImage } from '@/engines/comic/image-decoder';
+import { detectEdgeDrag } from '@/engines/edge-drag';
 import { comicModeFor, useComicMode, useComicStore } from '@/store/comic-store';
-import { useSettingsStore } from '@/store/settings-store';
+import { brightnessDrag } from '@/store/brightness-store';
+import { useImageFilter, useSettingsStore } from '@/store/settings-store';
 import { closeFloatingPanel } from '@/store/ui-store';
 import { detectComicGestures } from './comic-gestures';
 import { ComicScroller } from './comic-scroller';
+import { FooterClock } from './FooterClock';
 import { describePages } from './page-label';
 
 /** Height of the line with the page number. */
@@ -127,13 +130,17 @@ export function ComicViewport() {
 
 function watchGestures(frame: HTMLElement, scroller: ComicScroller): () => void {
   const readMode = () => comicModeFor(useComicStore.getState(), useSettingsStore.getState());
-  return detectComicGestures(frame, {
+  // Before the others, since a touch can only belong to one of them.
+  const stopEdgeDrag = detectEdgeDrag(frame, { handler: () => brightnessDrag });
+  const stopGestures = detectComicGestures(frame, {
     isIgnored: () => readMode() === 'webtoon' && scroller.isMoving,
     onTap: ({ x, y }) => {
       closeFloatingPanel();
       const { left, top, width, height } = frame.getBoundingClientRect();
       const { step, setHudVisible, hudVisible } = useComicStore.getState();
-      switch (resolveComicTap({ x: x - left, y: y - top }, { width, height }, readMode())) {
+      const { tapZones } = useSettingsStore.getState();
+      const point = { x: x - left, y: y - top };
+      switch (resolveComicTap(point, { width, height }, readMode(), tapZones)) {
         case 'next-page':
           step('forward');
           break;
@@ -151,6 +158,10 @@ function watchGestures(frame: HTMLElement, scroller: ComicScroller): () => void 
       void openPage(hit === undefined ? visible.first : Number(hit));
     },
   });
+  return () => {
+    stopEdgeDrag();
+    stopGestures();
+  };
 }
 
 /** Only pages in memory have an image. All others are empty boxes of the right size. */
@@ -226,9 +237,16 @@ const IMAGE = 'pointer-events-none max-w-none select-none';
 
 function PageImage(props: { image: DisplayImage; label: string; width: number }) {
   const { displayUrl, columns } = props.image;
+  const filter = useImageFilter() ?? undefined;
   if (!columns) {
     return (
-      <img src={displayUrl} alt={props.label} draggable={false} className={`${IMAGE} size-full`} />
+      <img
+        src={displayUrl}
+        alt={props.label}
+        draggable={false}
+        style={{ filter }}
+        className={`${IMAGE} size-full`}
+      />
     );
   }
   return placeColumns(columns, props.width).map((box, index) => (
@@ -242,6 +260,7 @@ function PageImage(props: { image: DisplayImage; label: string; width: number })
         alt={index === 0 ? props.label : ''}
         draggable={false}
         style={{
+          filter,
           left: box.imageLeft,
           top: box.imageTop,
           width: box.imageWidth,
@@ -263,9 +282,12 @@ function PageCounter({ layout }: { layout: ComicLayout }) {
   return (
     <footer
       style={{ height: FOOTER_PX }}
-      className="pointer-events-none absolute inset-x-0 bottom-0 grid place-items-center text-xs tabular-nums"
+      className="pointer-events-none absolute inset-x-0 bottom-0 grid place-items-center pb-footer text-xs tabular-nums"
     >
-      {describePages(visible)} / {layout.slotOfPage.length}
+      <p>
+        {describePages(visible)} / {layout.slotOfPage.length}
+        <FooterClock />
+      </p>
     </footer>
   );
 }

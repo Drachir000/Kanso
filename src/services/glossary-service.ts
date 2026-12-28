@@ -27,30 +27,38 @@ interface GlossaryRow {
   source_chapter_index: number | null;
   source_cfi: string | null;
   created_at: number;
-  source_title: string | null;
 }
+
+const toEntry = (row: GlossaryRow): GlossaryEntry => ({
+  id: row.id,
+  seriesId: row.series_id,
+  term: row.term,
+  definition: row.definition,
+  sourceBookId: row.source_book_id,
+  sourceChapterIndex: row.source_chapter_index,
+  sourceCfi: row.source_cfi,
+  createdAt: row.created_at,
+});
 
 /** In alphabetical order. */
 export async function listGlossary(seriesId: string): Promise<GlossaryCard[]> {
-  const rows = await getAdapters().database.query<GlossaryRow>(
+  const rows = await getAdapters().database.query<GlossaryRow & { source_title: string | null }>(
     `SELECT series_glossary.*, books.title AS source_title
      FROM series_glossary LEFT JOIN books ON books.id = series_glossary.source_book_id
      WHERE series_glossary.series_id = ?`,
     [seriesId],
   );
   return rows
-    .map((row) => ({
-      id: row.id,
-      seriesId: row.series_id,
-      term: row.term,
-      definition: row.definition,
-      sourceBookId: row.source_book_id,
-      sourceChapterIndex: row.source_chapter_index,
-      sourceCfi: row.source_cfi,
-      createdAt: row.created_at,
-      sourceTitle: row.source_title,
-    }))
+    .map((row) => ({ ...toEntry(row), sourceTitle: row.source_title }))
     .sort((a, b) => a.term.localeCompare(b.term) || a.createdAt - b.createdAt);
+}
+
+/** Of all series, the oldest one first. */
+export async function listAllGlossaryEntries(): Promise<GlossaryEntry[]> {
+  const rows = await getAdapters().database.query<GlossaryRow>(
+    'SELECT * FROM series_glossary ORDER BY created_at, id',
+  );
+  return rows.map(toEntry);
 }
 
 export async function pinToGlossary(

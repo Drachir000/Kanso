@@ -100,7 +100,7 @@ nothing visible changes.
 
 | Part        | Contains                                | How it is applied                                        |
 | ----------- | --------------------------------------- | -------------------------------------------------------- |
-| `paint`     | Colours, selection, furigana visibility | Replaces the style sheet. Must never move text           |
+| `paint`     | Colours, furigana, dimmed images        | Replaces the style sheet. Must never move text           |
 | `layout`    | Font, size, spacing, alignment, hyphens | Replaces it, counts pages again, returns to `place`      |
 | `margins`   | Top, bottom, side                       | Same as `layout`                                         |
 | `fontFaces` | `@font-face` rules                      | An own `<style>` per chapter, only when the fonts change |
@@ -134,7 +134,10 @@ replaced through `--kanso-font-weight` and `--kanso-text-align`.
 **Vertical text**: paragraph spacing uses `margin-block`, which is beside the paragraphs there. Line height is
 the distance between columns, and letter spacing runs downwards. Readings (`<rt>`) keep their own spacing.
 
-**Pages with a fixed design** get no styles and no margins.
+**Dimmed images** are a `filter` in `paint`, which changes no layout. The image viewer shows the original from the book and never
+gets one.
+
+**Pages with a fixed design** get no styles and no margins. Only the dimming applies, as a `filter` on the whole view.
 
 ## Continuous scrolling
 
@@ -309,6 +312,10 @@ Every chapter is a separate document in an iframe. Its events never reach the ap
 - **Swipes**: foliate-js moves the page along with the finger if the pages of the chapter lie side by side
   in reading order. Everywhere else, such as in vertical text, `detectSwipes()` takes the touch over and
   turns one page per swipe. Neither causes a click.
+- **Brightness**: `setEdgeDrag()` attaches `engines/edge-drag.ts` to every chapter document, before the other gestures. Once a drag in
+  the strip beside the left edge is clearly vertical, it takes the touch over. Everything else, such as taps, swipes, long presses and
+  Android's Back, passes as if it was not there. A mouse only counts in the empty margin, because over text it selects
+  ([decision 068](../DECISIONS.md)).
 - **Keys** are forwarded from chapter documents through `onKeydown`.
 - **Known limit**: taps act at once instead of waiting for a possible second one. A double-click in a
   side zone therefore turns the page instead of selecting a word. Dragging and long presses select.

@@ -12,6 +12,8 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
+import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.annotation.RequiresApi
 import com.getcapacitor.JSArray
@@ -37,9 +39,6 @@ import org.json.JSONObject
 /**
  * Android features that Capacitor does not cover. The contract is in SPEC.md §5 and its TypeScript
  * side in src/adapters/native/kanso-native.ts.
- *
- * Contract methods missing here need no stub: Capacitor rejects them with `UNIMPLEMENTED`, and the
- * TypeScript adapters fall back.
  */
 @CapacitorPlugin(
     name = "KansoNative",
@@ -57,6 +56,10 @@ class KansoNativePlugin : Plugin() {
     private lateinit var fileThread: ExecutorService
 
     private val downloads = Downloads()
+
+    private val volumeKeys = VolumeKeys { direction ->
+        notifyListeners(VOLUME_EVENT, JSObject().put("direction", direction))
+    }
 
     /** The file of the last "Open with" that the app has not asked for yet. */
     private var launchUri: Uri? = null
@@ -234,14 +237,61 @@ class KansoNativePlugin : Plugin() {
         call.resolve()
     }
 
-    /** Resolves with 0..1, or -1 while the window follows the system brightness. */
+    /**
+     * Resolves with 0..1: the brightness of this window, or else that of the system, which is only
+     * roughly right while Android adapts it to the light in the room. -1 if nobody knows.
+     */
     @PluginMethod
     fun getBrightness(call: PluginCall) {
         activity.runOnUiThread {
-            val brightness = activity.window.attributes.screenBrightness
-            call.resolve(JSObject().put("value", brightness.toDouble()))
+            val own = activity.window.attributes.screenBrightness
+            val brightness = if (own >= 0) own.toDouble() else readSystemBrightness()
+            call.resolve(JSObject().put("value", brightness))
         }
     }
+
+    private fun readSystemBrightness(): Double {
+        val value = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        return if (value < 0) -1.0 else (value / MAX_SYSTEM_BRIGHTNESS).coerceAtMost(1.0)
+    }
+
+    /** Only for this window. A negative value gives the brightness back to the system. */
+    @PluginMethod
+    fun setBrightness(call: PluginCall) {
+        val value = call.getDouble("value")
+        if (value == null || value.isNaN()) {
+            call.reject("value is required")
+            return
+        }
+        activity.runOnUiThread {
+            val window = activity.window
+            // Only counts once it is assigned as a whole.
+            window.attributes = window.attributes.apply {
+                screenBrightness =
+                    if (value < 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    else value.toFloat().coerceIn(MIN_BRIGHTNESS, 1f)
+            }
+            call.resolve()
+        }
+    }
+
+    /** From then on, the volume keys are reported as `volumeKeyPressed` and leave the volume alone. */
+    @PluginMethod
+    fun setVolumeKeyInterception(call: PluginCall) {
+        val enabled = call.getBoolean("enabled")
+        if (enabled == null) {
+            call.reject("enabled is required")
+            return
+        }
+        volumeKeys.isEnabled = enabled
+        call.resolve()
+    }
+
+    /**
+     * Called by `MainActivity` for every key. True if Android must not see it. After a reload of the
+     * page, nobody listens any more, and the keys change the volume again.
+     */
+    fun handleKey(event: KeyEvent): Boolean = volumeKeys.handle(event, hasListeners(VOLUME_EVENT))
 
     /** Android's own toolbar for selected text. Books hide it, because Kanso has a bar there. */
     @PluginMethod
@@ -476,6 +526,11 @@ class KansoNativePlugin : Plugin() {
         private val GALLERY_FOLDER = "${Environment.DIRECTORY_PICTURES}/Kanso"
         private const val LAUNCH_EVENT = "launchIntentFile"
         private const val DOWNLOAD_EVENT = "downloadProgress"
+        private const val VOLUME_EVENT = "volumeKeyPressed"
+
+        /** 0 would switch off the display of some devices. */
+        private const val MIN_BRIGHTNESS = 0.01f
+        private const val MAX_SYSTEM_BRIGHTNESS = 255.0
         private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
     }
 }

@@ -6,6 +6,8 @@ import {
   type ComicReadingMode,
 } from '@/core/comic-settings';
 import type { CustomFont } from '@/core/fonts';
+import { imageFilter } from '@/core/image-dimming';
+import { resolveTheme } from '@/core/themes';
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@/core/types';
 import {
   DEFAULT_PRESETS,
@@ -43,6 +45,12 @@ interface SettingsState extends AppSettings {
 }
 
 const SAVE_DELAY_MS = 300;
+
+/** The CSS filter for pictures in books, or null. Not for the full-screen viewer. */
+export const useImageFilter = (): string | null =>
+  useSettingsStore(({ theme, customTheme, imageDimming }) =>
+    imageFilter(resolveTheme(theme, customTheme), imageDimming),
+  );
 
 export const useSettingsStore = create<SettingsState>()((set, get) => {
   /** What the database contains, as far as anyone knows. A failed change goes back to this. */

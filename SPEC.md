@@ -45,7 +45,7 @@
 - Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;` on every connection open. On the web, `PRAGMA locking_mode = EXCLUSIVE;` must come first, which limits Kanso to one open tab.
 - **Single-Statement Rule**: Every `db.execute(sql, params)` call MUST contain strictly ONE SQL statement (required by `@capgo/capacitor-fast-sql`).
 - Every schema change increments `schema_migrations.version` and runs inside a transaction.
-- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`, `preset:comic`), `comicReadingModes` (book id → reading mode, only for comics where the user chose one), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`, `libraryFilters` (format, status, language and order of the list of books). Three more keys are records of the library rather than settings, and are read by `src/services/library-records.ts` only: `seriesAliases` (former names of renamed and merged series → series id), `standaloneBooks` (ids of books that the user took out of a series), and one `seenFiles:<watched folder id>` per watched folder (path → size and date of every file that a scan has already looked at).
+- `app_settings` holds one row per key of `AppSettings` (`src/core/types.ts`), validated with Zod on every read: `theme`, `customTheme`, `customFonts` (metadata of imported fonts; the files are in `fonts/`), one preset per profile (`preset:epub:horizontal`, `preset:epub:vertical-rl`, `preset:comic`), `comicReadingModes` (book id → reading mode, only for comics where the user chose one), `libraryView`, `readingFlow`, `verticalReadingFlow`, `furigana`, `libraryFilters` (format, status, language and order of the list of books), `tapZones` (`{ preset, custom }`, an action for each of five regions), `imageDimming` (`{ dimImagesInDarkMode, strength }`, 0.70 to 0.95), `brightnessGesture`, `volumeKeys` (`{ enabled, inverted }`), `showFooterClock`. Three more keys are records of the library rather than settings, and are read by `src/services/library-records.ts` only: `seriesAliases` (former names of renamed and merged series → series id), `standaloneBooks` (ids of books that the user took out of a series), and one `seenFiles:<watched folder id>` per watched folder (path → size and date of every file that a scan has already looked at).
 
 ```sql
 -- Migration tracking
@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS kanji_entries (
 - **Irregular forms**: a pack may have rows in `dict_meta` with the key `form:<lower-case form>` and a JSON array of headwords as the value, such as `form:went` → `["go"]`. Lookups in English use them together with the regular endings.
 - **Files**: packs are plain, unencrypted SQLite files. Web: `dicts/<pack_id>.db` in the app files. Android: `files/dict_<pack_id>.db`, because fast-sql opens files in no other folder. Kanso only ever opens its own copy, and read-only.
 - **Registration**: `app_settings.dictPacks` lists the installed packs: `{ id, name, language, version, attribution, entryCount, kanjiCount, fileSize, enabled, importedAt }[]`. The file comes first and the list last.
+- **Backups**: `KansoBackupV1Schema` in `src/core/backup-schema.ts` is a strict list of what a backup may contain. Never in there: `jellyfin_servers`, `jellyfin_item_id`, the keys `translation`, `dictPacks`, `customFonts` and `seenFiles:*`, `watched_folders`, and every `file_path`. Books are matched by `file_hash` only.
 - **Translation settings**: `app_settings.translation`: `{ preferredTier: 'native-first' | 'in-app', provider: 'none' | 'deepl-free' | 'libretranslate', targetLanguage, deeplApiKey, libreTranslateUrl, libreTranslateApiKey }`.
 
 ---
@@ -356,6 +357,7 @@ export interface FileSystemAdapter {
   listDirectory(path: string): Promise<DirectoryEntry[]>; // folders and supported files, folders first
   pickBookFiles(): Promise<Array<{ name: string; read(): Promise<Uint8Array>; externalPath?: string }>>; // read one at a time
   pickFontFile(): Promise<{ name: string; bytes: Uint8Array } | null>;
+  pickBackupFile(): Promise<{ name: string; bytes: Uint8Array } | null>;
   pickDictionaryFile(): Promise<{ name: string; read(): Promise<Uint8Array>; externalPath?: string } | null>;
   canPickDirectory(): boolean; // false in browsers without showDirectoryPicker()
   pickDirectory(): Promise<StorageRoot | null>; // Android: SAF tree with a persisted grant; web: showDirectoryPicker()
@@ -370,12 +372,12 @@ export interface NativeHooksAdapter {
   setImmersiveMode(enabled: boolean): Promise<void>;
   setSystemBarsTheme(theme: { background: string; isDark: boolean }): Promise<void>; // Android: icon contrast; web: theme-color
   exportImageLossless(params: { bytes: Uint8Array; filename: string; mimeType: string }): Promise<{ savedPath: string }>;
-  exportTextFile(params: { text: string; filename: string; mimeType: string }): Promise<{ savedPath: string }>; // web: download; Android 11+: Documents/Kanso/, never overwrites
+  exportTextFile(params: { text: string; filename: string; alternativeFilename?: string; mimeType: string }): Promise<{ savedPath: string }>; // web: download; Android 11+: Documents/Kanso/, never overwrites: takes the second name if the first is taken
   copyText(text: string): Promise<void>; // rejects if the clipboard is not available
   setSelectionToolbar(enabled: boolean): Promise<void>; // Android: the system's toolbar above selected text; web: no-op
-  setVolumeKeyNavigation(enabled: boolean, onKey: (direction: 'up' | 'down') => void): Promise<() => void>;
-  getScreenBrightness(): Promise<number>; // 0.0..1.0 or -1 for system default
-  setScreenBrightness(value: number): Promise<void>;
+  setVolumeKeyNavigation(enabled: boolean, onKey: (direction: 'up' | 'down') => void): Promise<() => void>; // the last listener that leaves gives the keys back; web: no-op
+  getScreenBrightness(): Promise<number>; // 0.0..1.0, or -1 if nobody knows
+  setScreenBrightness(value: number): Promise<void>; // -1 gives it back to the system. Web: `--screen-dim` for a dark layer over the pages
   invokeNativeTranslate(text: string): Promise<boolean>; // false if unavailable -> fallback to in-app sheet
   getLaunchIntentFile(): Promise<{ path: string; name: string; storageKind: 'external' | 'saf_uri' } | null>; // answers once
   onLaunchIntentFile(listener: (file: LaunchFile) => void): Promise<() => void>; // files that arrive while the app is running
@@ -393,8 +395,8 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 2. `listDirectory({ path })` → `{ entries }` — enumerates directories & supported ebook/comic files (`.epub`, `.cbz`, `.cbr`, `.cb7`, `.mobi`, `.azw3`, `.fb2`), also in a picked SAF folder. `getDefaultStorageRoots()` → `{ roots }`: internal storage, SD cards, usual folders and picked folders.
 3. `readFileChunk({ path, offset, length })` → base64, at most 4 MB — reads large archives (500MB+ colored manga) without triggering Android Binder `TransactionTooLargeException`. Only used when the WebView's local server cannot stream the file.
 4. `exportImageToGallery({ cachePath, filename, mimeType })` → `{ savedPath }` — copies a file from the app's cache folder unmodified via `MediaStore.Images.Media` into `Pictures/Kanso/` (`RELATIVE_PATH`, `IS_PENDING`), zero re-encoding. The caller writes the cache file first and deletes it afterwards. Requires Android 10; older versions reject with `UNAVAILABLE`.
-5. `setVolumeKeyInterception({ enabled })` + `volumeKeyPressed` Capacitor event (`{ direction: 'up' | 'down' }`) — wired via `MainActivity.dispatchKeyEvent()`.
-6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread.
+5. `setVolumeKeyInterception({ enabled })` + `volumeKeyPressed` Capacitor event (`{ direction: 'up' | 'down' }`) — wired via `MainActivity.dispatchKeyEvent()`. Consumes key down and key up, so the volume slider stays away. A key that is held reports at most every 300 ms. Without a listener, nothing is intercepted.
+6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread: 0.01 to 1, or `BRIGHTNESS_OVERRIDE_NONE` below 0. `getBrightness()` returns `{ value }`: the override of the window, otherwise the brightness of the system as 0..1, otherwise -1.
 7. `invokeProcessText({ text })` → `{ available }` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly. `available` is false if no app handles it, and nothing opens. Requires the `<queries>` element in the manifest.
 8. `getInitialIntentFile()` + `launchIntentFile` Capacitor event — the file of an Android `"Open With"`. Every file is handed over exactly once: as the event if somebody listens, otherwise through the method. Relaunches from the recent apps are ignored.
 9. `setSelectionToolbar({ enabled })` — hides or shows Android's own floating toolbar for selected text. Hidden while a book is open, where Kanso has its own actions, and shown for text fields. Implemented in `KansoWebView`, because only the web view can change that toolbar.

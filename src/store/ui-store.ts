@@ -72,6 +72,8 @@ export type Panel =
   /** For another server, or to sign in to one of them again. */
   | { kind: 'server-login'; serverId?: string }
   | { kind: 'server-settings'; serverId: string }
+  /** Asks about the file that was picked. `backup-store.ts` knows which one. */
+  | { kind: 'restore-backup' }
   | { kind: 'lightbox' }
   | FloatingPanel;
 
@@ -110,6 +112,7 @@ const DIALOGS: readonly Panel['kind'][] = [
   'forget-folder',
   'server-login',
   'server-settings',
+  'restore-backup',
 ];
 
 /** Whether it is a question or a small form in the middle of the screen. */

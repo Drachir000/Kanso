@@ -130,7 +130,11 @@ Kanso/
 │   │   ├── book-format.ts           # Book & comic format detection, content before extension
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
 │   │   ├── reading-progress.ts      # Percent, read status thresholds
-│   │   ├── tap-zones.ts             # Tap-zone grid & RTL/vertical-rl mirroring math
+│   │   ├── tap-zones.ts             # Five tap zones, presets & RTL/vertical-rl mirroring math
+│   │   ├── brightness-gesture.ts    # Strip beside the Back gesture, dead zone, drag -> brightness
+│   │   ├── image-dimming.ts         # When and how much images are dimmed
+│   │   ├── reading-stats.ts         # Sessions, idle limit, totals & durations for people
+│   │   ├── setting-schemas.ts       # Zod schema of every setting, shared with backups
 │   │   ├── reading-mode.ts          # Flow & writing-mode resolution, forward direction
 │   │   ├── scroll-window.ts         # Which chapters stay mounted in continuous scroll
 │   │   ├── color.ts                 # Hex parsing, mixing, WCAG contrast
@@ -148,7 +152,8 @@ Kanso/
 │   │   ├── file-name.ts             # Safe, dated names for exported files
 │   │   ├── date-format.ts           # Dates for people
 │   │   ├── anki-export.ts           # Saved vocab -> Anki TSV / CSV
-│   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
+│   │   ├── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
+│   │   └── backup-merge.ts          # Which rows of a backup are new, and which side is newer
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
 │   │   ├── index.ts                 # Runtime adapter registry / singleton factory
 │   │   ├── chunked-write.ts         # Large files over the Capacitor bridge, 3 MB at a time
@@ -193,6 +198,7 @@ Kanso/
 │   │   └── indexer/                 # IndexerHost and the reader of a chapter
 │   ├── engines/                     # LAYER 3: Rendering Engines
 │   │   ├── pinch.ts                 # Two-finger spread, shared by both readers
+│   │   ├── edge-drag.ts             # Vertical drag beside the left edge, shared by both readers
 │   │   ├── epub/
 │   │   │   ├── foliate-wrapper.ts   # Typed wrapper around foliate-js view & events
 │   │   │   ├── section-gestures.ts  # Tap & swipe detection inside chapter documents
@@ -220,7 +226,7 @@ Kanso/
 │   │   ├── settings-service.ts      # Zod-validated app_settings access
 │   │   ├── font-service.ts          # Font import/delete, Blob URLs & @font-face rules
 │   │   ├── file-hash.ts             # SHA-256 of file contents
-│   │   ├── system-service.ts        # System bars, Android's text selection toolbar
+│   │   ├── system-service.ts        # System bars, volume keys, brightness, text selection toolbar
 │   │   ├── media-service.ts         # Lossless image export (gallery / download)
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── book-query.ts            # Reads books from the database
@@ -229,7 +235,8 @@ Kanso/
 │   │   ├── shelf-service.ts         # Shelves and the books on them
 │   │   ├── folder-service.ts        # Browsing, access, watched folders & scans
 │   │   ├── stored-values.ts         # One validated JSON value per app_settings key
-│   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
+│   │   ├── progress-service.ts      # Debounced CFI/page save
+│   │   ├── stats-service.ts         # Reading session timer, totals per book
 │   │   ├── annotation-service.ts    # Bookmarks, highlights, notes, Markdown export
 │   │   ├── index-service.ts         # Background queue, FTS5 writes & delete sync
 │   │   ├── indexer-client.ts        # Lifecycle of the indexer worker
@@ -262,6 +269,10 @@ Kanso/
 │   │   ├── translation-store.ts     # Translation sheet & connection test
 │   │   ├── vocab-store.ts           # Saved words with undo
 │   │   ├── jellyfin-store.ts        # The server on the screen, downloads, messages
+│   │   ├── brightness-store.ts      # Brightness while a book is open, back to the system after it
+│   │   ├── stats-store.ts           # Totals for the settings
+│   │   ├── backup-store.ts          # Export, picked backup, restore
+│   │   ├── restore-message.ts       # What a restore has done, in words
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -278,8 +289,11 @@ Kanso/
 │       │                            # ComicScroller, ReaderHud, SettingsSheet
 │       │                            # (tabs in settings/),
 │       │                            # SelectionMenu, HighlightEditor, BookmarkLabel,
-│       │                            # KanjiHint, KanjiHintToggle, PeekReturnPill, BrightnessGesture
-│       ├── settings/                # DictionarySettings, TranslationSettings
+│       │                            # KanjiHint, KanjiHintToggle, PeekReturnPill, BrightnessGesture,
+│       │                            # FooterClock
+│       ├── settings/                # DictionarySettings, TranslationSettings, ReadingControls,
+│       │                            # TapZoneEditor, ImageDimmingSettings, ReadingStats,
+│       │                            # BackupSettings, RestoreDialog
 │       ├── jellyfin/                # ServerLogin, ServerBrowser, ServerBookCard, ServerSettings
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
@@ -292,6 +306,7 @@ Kanso/
 │       ├── res/layout/capacitor_bridge_layout_main.xml  # Uses KansoWebView
 │       └── java/app/kanso/reader/
 │           ├── MainActivity.java    # Registers KansoNativePlugin + volume-key hook
+│           ├── VolumeKeys.kt        # Which volume key events belong to the reader
 │           ├── KansoWebView.kt      # Hides Android's toolbar for selected text
 │           ├── DeviceFiles.kt       # Real paths & content:// addresses: list, stat, read, copy
 │           └── KansoNativePlugin.kt # All Files, MediaStore export, brightness, PROCESS_TEXT

@@ -7,5 +7,14 @@
 }
 -keepattributes *Annotation*
 
+# Android calls the first one for every key, and the layout names the other one. R8 knows both cases.
+# These rules make sure that it stays so.
+-keep class app.kanso.reader.MainActivity {
+    public boolean dispatchKeyEvent(android.view.KeyEvent);
+}
+-keep class app.kanso.reader.KansoWebView {
+    public <init>(android.content.Context, android.util.AttributeSet);
+}
+
 # Readable crash reports.
 -keepattributes SourceFile,LineNumberTable

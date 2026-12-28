@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BrightnessGesture } from '@/components/reader/BrightnessGesture';
 import { ComicReader } from '@/components/reader/ComicReader';
 import { EbookReader } from '@/components/reader/EbookReader';
 import { OpeningMessage, ReaderProblem } from '@/components/reader/ReaderMessages';
@@ -27,6 +28,7 @@ export function ReaderPage({ bookId }: { bookId: string }) {
         ) : (
           <EbookReader bookId={bookId} />
         ))}
+      <BrightnessGesture />
     </div>
   );
 }

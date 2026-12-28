@@ -34,22 +34,29 @@ interface ProgressRow {
   updated_at: number;
 }
 
+const toProgress = (row: ProgressRow): Progress => ({
+  bookId: row.book_id,
+  locationCfi: row.location_cfi,
+  chapterIndex: row.chapter_index,
+  charOffset: row.char_offset,
+  pageIndex: row.page_index,
+  scrollFraction: row.scroll_fraction,
+  percent: row.percent,
+  updatedAt: row.updated_at,
+});
+
 export async function getProgress(bookId: string): Promise<Progress | null> {
   const [row] = await getAdapters().database.query<ProgressRow>(
     'SELECT * FROM progress WHERE book_id = ?',
     [bookId],
   );
-  if (!row) return null;
-  return {
-    bookId: row.book_id,
-    locationCfi: row.location_cfi,
-    chapterIndex: row.chapter_index,
-    charOffset: row.char_offset,
-    pageIndex: row.page_index,
-    scrollFraction: row.scroll_fraction,
-    percent: row.percent,
-    updatedAt: row.updated_at,
-  };
+  return row ? toProgress(row) : null;
+}
+
+/** Of all books that have been opened. */
+export async function listProgress(): Promise<Progress[]> {
+  const rows = await getAdapters().database.query<ProgressRow>('SELECT * FROM progress');
+  return rows.map(toProgress);
 }
 
 /** Puts the book at the top of "Continue Reading" without claiming any progress. */

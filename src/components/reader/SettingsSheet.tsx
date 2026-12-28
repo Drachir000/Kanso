@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { Modal } from '@/components/common/Modal';
 import { Tabs } from '@/components/common/Tabs';
 import { ThemePicker } from '@/components/common/ThemePicker';
+import { ImageDimmingSettings } from '@/components/settings/ImageDimmingSettings';
+import { ReadingControls } from '@/components/settings/ReadingControls';
 import { textProfileFor } from '@/core/typography';
 import type { LibraryBook } from '@/services/library-service';
 import { useReaderStore } from '@/store/reader-store';
@@ -17,6 +19,7 @@ const EBOOK_TABS = [
   { value: 'theme', label: 'Theme' },
   { value: 'typography', label: 'Typography' },
   { value: 'layout', label: 'Layout' },
+  { value: 'controls', label: 'Controls' },
   { value: 'reading-mode', label: 'Reading Mode' },
 ] as const;
 
@@ -24,6 +27,7 @@ const COMIC_TABS = [
   { value: 'reading-mode', label: 'Reading Mode' },
   { value: 'layout', label: 'Page Layout' },
   { value: 'theme', label: 'Theme' },
+  { value: 'controls', label: 'Controls' },
 ] as const;
 
 /** All controls for how an ebook looks. The page stays visible and changes along with them. */
@@ -35,10 +39,11 @@ export function SettingsSheet() {
 
   return (
     <Sheet tabs={EBOOK_TABS} tab={tab} onChange={setTab} isUnsaved={writingModeUnsaved}>
-      {tab === 'theme' && <ThemePicker />}
+      {tab === 'theme' && <ThemeTab />}
       {tab === 'typography' && <TypographyTab profile={profile} disabled={layout.fixedPages} />}
       {tab === 'layout' && <LayoutTab profile={profile} disabled={layout.fixedPages} />}
       {tab === 'reading-mode' && <ReadingModeTab book={book} layout={layout} />}
+      {tab === 'controls' && <ReadingControls />}
     </Sheet>
   );
 }
@@ -50,8 +55,18 @@ export function ComicSettingsSheet({ book }: { book: LibraryBook }) {
     <Sheet tabs={COMIC_TABS} tab={tab} onChange={setTab}>
       {tab === 'reading-mode' && <ComicModeTab book={book} />}
       {tab === 'layout' && <ComicLayoutTab />}
-      {tab === 'theme' && <ThemePicker />}
+      {tab === 'theme' && <ThemeTab />}
+      {tab === 'controls' && <ReadingControls />}
     </Sheet>
+  );
+}
+
+function ThemeTab() {
+  return (
+    <>
+      <ThemePicker />
+      <ImageDimmingSettings />
+    </>
   );
 }
 

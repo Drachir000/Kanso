@@ -2,6 +2,7 @@ import type { PickedBookFile, PickedFile } from './types';
 
 export const BOOK_ACCEPT = '.epub,.cbz,.cbr,.cb7,.mobi,.azw3,.fb2';
 export const FONT_ACCEPT = '.ttf,.otf,.woff2';
+export const BACKUP_ACCEPT = '.json,application/json';
 export const DICTIONARY_ACCEPT = '.db,.sqlite,.sqlite3';
 
 /**

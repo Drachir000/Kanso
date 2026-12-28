@@ -3,8 +3,8 @@ import type { DirectoryEntry } from '@/adapters/filesystem/types';
 import type { LaunchFile } from './types';
 
 /**
- * TypeScript side of `KansoNativePlugin.kt` (SPEC.md §5). Methods without a native
- * implementation yet reject with the code `UNIMPLEMENTED`.
+ * TypeScript side of `KansoNativePlugin.kt` (SPEC.md §5). An installation of the app that is older
+ * than a method rejects it with the code `UNIMPLEMENTED`.
  *
  * A `path` of the device is either a real one or a `content://` address. Methods that use one reject
  * with the code `NOT_FOUND` or `NO_ACCESS`.
@@ -34,9 +34,20 @@ export interface KansoNativePlugin {
   /** Access to the folder stays. Null if the user cancels. */
   pickDirectory(): Promise<{ folder: { label: string; path: string } | null }>;
   releaseDirectory(options: { path: string }): Promise<void>;
-  /** `value` is 0..1, or -1 when the window follows the system brightness. */
+  /**
+   * `value` is 0..1: what `setBrightness()` was called with, or else about what the system uses. -1 if
+   * nobody knows.
+   */
   getBrightness(): Promise<{ value: number }>;
+  /** Only for the window of the app. A negative value gives the brightness back to the system. */
   setBrightness(options: { value: number }): Promise<void>;
+  /** Whether the volume keys are reported as `volumeKeyPressed` instead of changing the volume. */
+  setVolumeKeyInterception(options: { enabled: boolean }): Promise<void>;
+  /** A held key is reported again every 300 ms. */
+  addListener(
+    event: 'volumeKeyPressed',
+    listener: (key: { direction: 'up' | 'down' }) => void,
+  ): Promise<PluginListenerHandle>;
   /** `file` is null unless the app was launched through "Open with". Only answers once. */
   getInitialIntentFile(): Promise<{ file: LaunchFile | null }>;
   /** Files that are opened with the app while it is running. */

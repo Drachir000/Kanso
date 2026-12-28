@@ -25,12 +25,28 @@
 @utility pb-above-nav {
   padding-bottom: calc(env(safe-area-inset-bottom) + --spacing(20));
 }
+/** For the line below the pages of a book, which is three times as high as its text. */
+@utility pb-footer {
+  padding-bottom: min(env(safe-area-inset-bottom), --spacing(6));
+}
+/** Beside the main navigation in a wide window, and the width of that. The camera may be there. */
+@utility pl-beside-nav {
+  padding-left: calc(env(safe-area-inset-left) + --spacing(20));
+}
+@utility w-nav {
+  width: calc(env(safe-area-inset-left) + --spacing(20));
+}
 @utility px-safe-* {
   padding-left: max(env(safe-area-inset-left), --spacing(--value(integer)));
   padding-right: max(env(safe-area-inset-right), --spacing(--value(integer)));
 }
 
 @layer base {
+  :root {
+    /* For code, which cannot read `env()` itself. */
+    --inset-left: env(safe-area-inset-left, 0px);
+  }
+
   html {
     background-color: var(--kanso-bg);
     color: var(--kanso-text);

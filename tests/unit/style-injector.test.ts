@@ -42,6 +42,28 @@ function declarations(css: string, selector: string): Record<string, string> {
   return found;
 }
 
+describe('pictures', () => {
+  const build = (imageFilter?: string) =>
+    buildBookStyles({
+      theme: resolveTheme('oled', DEFAULT_CUSTOM_THEME),
+      furigana: 'show',
+      preset: DEFAULT_PRESETS['epub:horizontal'],
+      fontStack: null,
+      ...(imageFilter && { imageFilter }),
+    });
+
+  it('are dimmed without touching the layout, which would move the text', () => {
+    const [plain, dimmed] = [build(), build('brightness(0.85)')];
+    expect(plain.imageFilter).toBeNull();
+    expect(plain.paint).not.toContain('filter');
+    expect(dimmed.imageFilter).toBe('brightness(0.85)');
+    expect(declarations(dimmed.paint, 'img, svg image')).toEqual({
+      filter: 'brightness(0.85) !important',
+    });
+    expect(dimmed.layout).toBe(plain.layout);
+  });
+});
+
 describe('colours', () => {
   it('win over those of the book', () => {
     const css = allCss();

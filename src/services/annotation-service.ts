@@ -57,24 +57,45 @@ interface HighlightRow {
   updated_at: number;
 }
 
+const toBookmark = (row: BookmarkRow): Bookmark => ({
+  id: row.id,
+  bookId: row.book_id,
+  locationCfi: row.location_cfi,
+  pageIndex: row.page_index,
+  chapterTitle: row.chapter_title,
+  label: row.label,
+  excerpt: row.excerpt,
+  createdAt: row.created_at,
+});
+
+const toHighlight = (row: HighlightRow): Highlight => ({
+  id: row.id,
+  bookId: row.book_id,
+  cfiRange: row.cfi_range,
+  chapterIndex: row.chapter_index,
+  chapterTitle: row.chapter_title,
+  selectedText: row.selected_text,
+  color: row.color,
+  note: row.note,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
 /** In reading order. */
 export async function listBookmarks(bookId: string): Promise<Bookmark[]> {
   const rows = await getAdapters().database.query<BookmarkRow>(
     'SELECT * FROM bookmarks WHERE book_id = ?',
     [bookId],
   );
-  return rows
-    .map((row) => ({
-      id: row.id,
-      bookId: row.book_id,
-      locationCfi: row.location_cfi,
-      pageIndex: row.page_index,
-      chapterTitle: row.chapter_title,
-      label: row.label,
-      excerpt: row.excerpt,
-      createdAt: row.created_at,
-    }))
-    .sort(compareBookmarks);
+  return rows.map(toBookmark).sort(compareBookmarks);
+}
+
+/** Of all books, the oldest one first. */
+export async function listAllBookmarks(): Promise<Bookmark[]> {
+  const rows = await getAdapters().database.query<BookmarkRow>(
+    'SELECT * FROM bookmarks ORDER BY created_at, id',
+  );
+  return rows.map(toBookmark);
 }
 
 export async function createBookmark(bookmark: NewBookmark): Promise<Bookmark> {
@@ -132,20 +153,15 @@ export async function listHighlights(bookId: string): Promise<Highlight[]> {
     'SELECT * FROM highlights WHERE book_id = ? ORDER BY chapter_index',
     [bookId],
   );
-  return rows
-    .map((row) => ({
-      id: row.id,
-      bookId: row.book_id,
-      cfiRange: row.cfi_range,
-      chapterIndex: row.chapter_index,
-      chapterTitle: row.chapter_title,
-      selectedText: row.selected_text,
-      color: row.color,
-      note: row.note,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    }))
-    .sort(compareHighlights);
+  return rows.map(toHighlight).sort(compareHighlights);
+}
+
+/** Of all books, the oldest one first. */
+export async function listAllHighlights(): Promise<Highlight[]> {
+  const rows = await getAdapters().database.query<HighlightRow>(
+    'SELECT * FROM highlights ORDER BY created_at, id',
+  );
+  return rows.map(toHighlight);
 }
 
 export async function createHighlight(highlight: NewHighlight): Promise<Highlight> {

@@ -33,7 +33,14 @@ const jellyfin = vi.hoisted(() => ({
   syncAfterReading: vi.fn(() => Promise.resolve()),
 }));
 
+const session = vi.hoisted(() => ({
+  start: vi.fn(),
+  noteActivity: vi.fn(),
+  close: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock('@/services/jellyfin-service', () => jellyfin);
+vi.mock('@/services/stats-service', () => ({ ReadingSessionTracker: vi.fn(() => session) }));
 vi.mock('@/engines/comic/comic-archive', () => ({ ComicArchive: { open: mocks.openArchive } }));
 vi.mock('@/engines/comic/image-decoder', () => ({ decodeForDisplay: mocks.decode }));
 vi.mock('@/services/library-service', async (importOriginal) => ({
@@ -442,5 +449,28 @@ describe('other devices', () => {
     expect(jellyfin.bookFinished.mock.calls).toEqual([['c']]);
     close();
     await vi.waitFor(() => expect(jellyfin.syncAfterReading.mock.calls).toEqual([['c']]));
+  });
+});
+
+describe('the reading time', () => {
+  it('is measured from the first page until the comic is closed', async () => {
+    const close = await open();
+    expect(session.start).toHaveBeenCalledTimes(1);
+    session.noteActivity.mockClear();
+    store().moveTo({ pageIndex: 1, fraction: 0 }, 10);
+    expect(session.noteActivity).toHaveBeenCalledTimes(1);
+    store().setHudVisible(true);
+    expect(session.noteActivity).toHaveBeenCalledTimes(2);
+    close();
+    expect(session.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not measured if the comic cannot be opened', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.openArchive.mockRejectedValueOnce(new Error('damaged'));
+    const close = store().openComic(book);
+    await vi.waitFor(() => expect(store().phase).toBe('unreadable'));
+    expect(session.start).not.toHaveBeenCalled();
+    close();
   });
 });

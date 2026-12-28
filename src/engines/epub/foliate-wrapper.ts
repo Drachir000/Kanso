@@ -18,7 +18,8 @@ import { adaptStyles, manageChapterLoading } from './chapter-loading';
 import { charOffsetOf, findPassage } from './chapter-offsets';
 import { extractImage, illustrationAt } from './image-extractor';
 import { SeamlessScrollController } from './seamless-scroll';
-import { detectSwipes, detectTaps, type ClientPoint } from './section-gestures';
+import { detectSwipes, detectTaps, toAppCoordinates, type ClientPoint } from './section-gestures';
+import { detectEdgeDrag, type EdgeDragHandler } from '@/engines/edge-drag';
 import { detectPinch } from '@/engines/pinch';
 import {
   DEFAULT_BOOK_STYLES,
@@ -195,6 +196,7 @@ export class FoliateWrapper {
   private followed: { doc: Document; range: Range; box: Box; onMove: () => void } | null = null;
   private isFollowingText = false;
   private isKanjiTapMode = false;
+  private edgeDrag: EdgeDragHandler | null = null;
   /** Books with a fixed design do not tell which chapters are on the screen. */
   private readonly chapterIndexes = new WeakMap<Document, number>();
 
@@ -356,6 +358,11 @@ export class FoliateWrapper {
   /** Whether taps on kanji are something special. They are not, unless this is called. */
   setKanjiTapMode(enabled: boolean): void {
     this.isKanjiTapMode = enabled;
+  }
+
+  /** Who gets drags that go up or down along the side of the page. Null leaves them to the page. */
+  setEdgeDrag(handler: EdgeDragHandler | null): void {
+    this.edgeDrag = handler;
   }
 
   /**
@@ -545,6 +552,8 @@ export class FoliateWrapper {
     this.appliedStyles = this.styles;
     const { css, padding } = placeStyles(this.styles, this.layout);
     if (view.style.padding !== padding) view.style.padding = padding;
+    // Such a page usually is one large picture.
+    view.style.filter = (this.layout.fixedPages && this.styles.imageFilter) || '';
     view.renderer.setStyles?.(css);
   }
 
@@ -687,6 +696,14 @@ export class FoliateWrapper {
       (window.visualViewport?.scale ?? 1) <= 1 &&
       !this.pagesFollowFinger();
     return [
+      // Before the others, since a touch can only belong to one of them.
+      detectEdgeDrag(target, {
+        handler: () => this.edgeDrag,
+        toAppX: (x) => ('defaultView' in target ? toAppCoordinates(target, x, 0).clientX : x),
+        // Between the lines and the edge of the page. Anywhere else, the mouse selects text.
+        allowsMouse: (element) =>
+          chapterIndex === null || ((element as Element | null)?.matches('html, body') ?? false),
+      }),
       detectTaps(target, (point, { element, x, y }) => {
         // The selection may be in another chapter, or the tap next to the text. Asks the browser,
         // because the event for a selection that has just been removed comes later than the tap.

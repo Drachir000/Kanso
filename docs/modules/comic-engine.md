@@ -82,6 +82,7 @@ ComicReader            opens the comic through comic-store, shows HUD and settin
   ComicViewport        screen size -> layOutComic() -> one box per slot; only pages in memory have an <img>
     ComicScroller      moves, snaps, resumes; reports what is on the screen and where the reader went
     comic-gestures     tap, double tap, pinch. Swipes belong to the browser
+    edge-drag          brightness, beside the left edge. The same one as for ebooks
 comic-store
   ComicPreloader       show(visible) loads and evicts
   ProgressSaver        the same one as for ebooks
@@ -90,13 +91,16 @@ comic-store
 A **slot** is what is turned at once: a page, or a pair of pages. An **offset** is the distance from the start of the
 comic, also from right to left, where `scrollLeft` is negative.
 
-| Mode           | Direction          | Swipe turns | Sides or bands of a tap        |
+| Mode           | Direction          | Swipe turns | Tap with the zones "Classic"   |
 | -------------- | ------------------ | ----------- | ------------------------------ |
 | Manga (RTL)    | right to left      | one slot    | left is forward                |
 | Comic (LTR)    | left to right      | one slot    | right is forward               |
 | Vertical Pages | down               | one slot    | bottom is forward              |
 | Webtoon        | down, without gaps | nothing     | only the middle does something |
 
+Other zones than "Classic" apply to all four modes, with left and right swapped in manga ([decision 070](../DECISIONS.md)).
+
+- **Dimmed images**: a `filter` on each `<img>` of the viewport, in dark themes only. The image viewer never has one.
 - **Wide pages** (wider than high) fill the height of a portrait screen and are panned. Tap and key move by at most 90 %
   of the screen until the end of the page, then turn. Going back arrives at the end of the page before.
 - **Two pages** stand side by side in the horizontal modes if the window is wider than high. Wide pages are always alone,

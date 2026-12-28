@@ -1,13 +1,19 @@
+import { SYSTEM_BRIGHTNESS } from '@/core/brightness-gesture';
 import { copyToClipboard } from './clipboard';
 import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
 
-const SYSTEM_BRIGHTNESS = -1;
+/** How dark the pages of a book are, 0..1. `BrightnessGesture.tsx` draws that. */
+const DIM_PROPERTY = '--screen-dim';
+/** Even the darkest setting leaves something to see. */
+const MAX_DIM = 0.9;
 /** Browsers start reading a download a moment after the click. */
 const DOWNLOAD_START_MS = 10_000;
 
 /** Browser equivalents where they exist, harmless no-ops where they do not. */
 export class WebNativeHooks implements NativeHooksAdapter {
+  private brightness = SYSTEM_BRIGHTNESS;
+
   isNativeAndroid(): boolean {
     return false;
   }
@@ -59,10 +65,19 @@ export class WebNativeHooks implements NativeHooksAdapter {
   }
 
   getScreenBrightness(): Promise<number> {
-    return Promise.resolve(SYSTEM_BRIGHTNESS);
+    return Promise.resolve(this.brightness);
   }
 
-  setScreenBrightness(): Promise<void> {
+  /** The screen itself is out of reach, so the pages get darker instead. */
+  setScreenBrightness(value: number): Promise<void> {
+    const { style } = document.documentElement;
+    if (value < 0) {
+      this.brightness = SYSTEM_BRIGHTNESS;
+      style.removeProperty(DIM_PROPERTY);
+    } else {
+      this.brightness = Math.min(1, value);
+      style.setProperty(DIM_PROPERTY, String((1 - this.brightness) * MAX_DIM));
+    }
     return Promise.resolve();
   }
 

@@ -26,6 +26,8 @@ export interface BookStyles {
   readonly margins: PageMargins;
   /** `@font-face` rules with absolute addresses. */
   readonly fontFaces: string;
+  /** For pages with a fixed design, which no style sheet reaches. `paint` has it for all others. */
+  readonly imageFilter: string | null;
 }
 
 export const DEFAULT_BOOK_STYLES: BookStyles = {
@@ -33,6 +35,7 @@ export const DEFAULT_BOOK_STYLES: BookStyles = {
   layout: '',
   margins: { top: 0, bottom: 0, side: 28 },
   fontFaces: '',
+  imageFilter: null,
 };
 
 export function buildBookStyles(look: {
@@ -41,10 +44,13 @@ export function buildBookStyles(look: {
   preset: TypographyPreset;
   /** Null for the publisher's fonts. */
   fontStack: string | null;
+  /** Dims pictures. Null leaves them as they are. */
+  imageFilter?: string | null;
 }): Omit<BookStyles, 'fontFaces'> {
-  const { theme, furigana, preset, fontStack } = look;
+  const { theme, furigana, preset, fontStack, imageFilter = null } = look;
   return {
-    paint: buildPaintCss(theme, furigana),
+    imageFilter,
+    paint: buildPaintCss(theme, furigana, imageFilter),
     layout: buildTypographyCss(preset, fontStack),
     margins: { top: preset.marginTop, bottom: preset.marginBottom, side: preset.marginSide },
   };
