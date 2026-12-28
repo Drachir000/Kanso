@@ -24,6 +24,9 @@ export interface HttpRequest {
   body: string;
 }
 
+/** `total` is null if the server does not say how large the file is. */
+export type DownloadProgress = (received: number, total: number | null) => void;
+
 /**
  * The only way to the network, and only used when the reader asks for something. Contract from
  * SPEC.md §4. Everything rejects with an `HttpError`.
@@ -31,11 +34,17 @@ export interface HttpRequest {
 export interface HttpAdapter {
   /** Also resolves if the server reports a problem. */
   post(request: HttpRequest): Promise<{ status: number; body: string }>;
-  /** Saves a file to a path in the app files. `total` is null if the server does not say. */
+  /** A text from a server that lets everybody read it. */
+  get(url: string): Promise<string>;
+  /**
+   * Saves a file to a path in the app files. If `signal` ends the download, nothing is left behind,
+   * and this rejects with the reason of the signal.
+   */
   download(
     url: string,
     appFile: string,
-    onProgress: (received: number, total: number | null) => void,
+    onProgress: DownloadProgress,
+    signal?: AbortSignal,
   ): Promise<void>;
 }
 

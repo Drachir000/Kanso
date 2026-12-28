@@ -135,7 +135,7 @@ export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
     database,
     fileSystem,
     dictionaries: new WebDictionaries(fileSystem, () => new InThreadDictionaryClient()),
-    http: { post: vi.fn(noNetwork), download: vi.fn(noNetwork) },
+    http: { post: vi.fn(noNetwork), get: vi.fn(noNetwork), download: vi.fn(noNetwork) },
     nativeHooks: {
       isNativeAndroid: () => false,
       setImmersiveMode: vi.fn(() => Promise.resolve()),

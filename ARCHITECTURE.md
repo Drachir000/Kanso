@@ -119,6 +119,12 @@ Kanso/
 │   │   ├── japanese-text.ts         # Kana, kanji, sentence extraction, token matching, base forms
 │   │   ├── sentence.ts              # Sentence around a word, for every language
 │   │   ├── dictionary.ts            # Lookup candidates, ranking & pack metadata
+│   │   ├── english-forms.ts         # Base forms of English words
+│   │   ├── dictionary-catalog.ts    # Dictionaries to install, which one fits a language, FreeDict list
+│   │   ├── dictionary-sources.ts    # Allowed download addresses, shared with vite.config.ts
+│   │   ├── jmdict.ts, wordnet.ts, freedict.ts # Readers of the original files, piece by piece
+│   │   ├── element-cutter.ts        # Cuts elements out of XML that arrives in pieces
+│   │   ├── dict-pack.ts             # Tables & rows of a dictionary pack
 │   │   ├── vocab.ts                 # Filter for saved words
 │   │   ├── translation.ts           # DeepL / LibreTranslate requests, answers & settings
 │   │   ├── book-format.ts           # Book & comic format detection, content before extension
@@ -165,7 +171,7 @@ Kanso/
 │   │   ├── http/
 │   │   │   ├── types.ts             # HttpAdapter interface & HttpError
 │   │   │   ├── android-http.ts      # Native requests & downloads
-│   │   │   └── web-http.ts          # fetch, DeepL through the relay in vite.config.ts
+│   │   │   └── web-http.ts          # fetch; DeepL & dictionaries through the relay in vite.config.ts
 │   │   └── native/
 │   │       ├── types.ts             # NativeHooksAdapter interface
 │   │       ├── clipboard.ts         # Copying text, with a fallback
@@ -179,6 +185,9 @@ Kanso/
 │   │   ├── kuromoji.worker.ts       # Morphological tokenizer (@patdx/kuromoji + bundled IPAdic)
 │   │   ├── kuromoji-messages.ts     # Typed message contract
 │   │   ├── kuromoji/                # KuromojiHost and unpacking of dictionary files
+│   │   ├── dict-builder.worker.ts   # Original dictionary files -> dictionary pack, one worker per build
+│   │   ├── dict-builder-messages.ts # Typed message contract
+│   │   ├── dict-builder/            # Unpacking, readers & PackWriter (SQLite WASM in memory)
 │   │   ├── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
 │   │   ├── indexer-messages.ts      # Typed message contract
 │   │   └── indexer/                 # IndexerHost and the reader of a chapter
@@ -228,7 +237,8 @@ Kanso/
 │   │   ├── glossary-service.ts      # Pinned glossary of a series
 │   │   ├── japanese-service.ts      # Contextual readings & base forms of words
 │   │   ├── kuromoji-client.ts       # Lifecycle of the analyzer worker
-│   │   ├── dictionary-service.ts    # Dictionary packs & lookups
+│   │   ├── dictionary-service.ts    # Dictionary packs, installation from the catalog & lookups
+│   │   ├── dict-builder-client.ts   # Lifecycle of the builder worker, cancellation
 │   │   ├── vocab-service.ts         # Saved words & their export
 │   │   ├── translation-service.ts   # Tier 1 ACTION_PROCESS_TEXT + Tier 2 DeepL/LibreTranslate
 │   │   ├── jellyfin-service.ts      # Auth, browse, covers, download, played/bookreader sync
@@ -245,7 +255,7 @@ Kanso/
 │   │   ├── glossary-store.ts        # Glossary cards with undo
 │   │   ├── hint-store.ts            # Kanji Hint Tap mode & the reading on the screen
 │   │   ├── dictionary-store.ts      # What the dictionary sheet shows
-│   │   ├── pack-store.ts            # Installed dictionary packs
+│   │   ├── pack-store.ts            # Installed dictionary packs, running installation, catalog
 │   │   ├── translation-store.ts     # Translation sheet & connection test
 │   │   ├── vocab-store.ts           # Saved words with undo
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
@@ -257,7 +267,7 @@ Kanso/
 │   │   ├── JellyfinPage.tsx
 │   │   └── SettingsPage.tsx
 │   └── components/                  # LAYER 4: UI Components
-│       ├── common/                  # BottomNav, Toast, Modal, Dialog, SafeAreaFrame
+│       ├── common/                  # BottomNav, Toast, Modal, Dialog, SafeAreaFrame, PackInstall
 │       ├── library/                 # BookCard, BookList, LibraryFilters, SeriesView, SeriesDetail,
 │       │                            # ShelfManager, BookActionsDialog, LibraryDialogs
 │       ├── reader/                  # EbookReader, ComicReader, EpubViewport, ComicViewport,
@@ -318,6 +328,14 @@ Kanso/
 4. The worker tokenizes the sentence. `src/core/japanese-text.ts` matches the target tokens, converts their Katakana reading to Hiragana, and returns `{ surface, readingHiragana, baseForm, pos }`.
 5. `KanjiHint` floats above the word (beside it in `vertical-rl`), anchored through `FoliateWrapper.followPassage()`. It is a floating panel in `ui-store`, cleared immediately upon outside tap, Back, Escape, scrolling or page navigation. Chapter markup never changes.
 
+### E. One-Tap Dictionary Installation
+1. The word that was looked up has no answer, and `findRecommendedPacksForLanguage()` knows a dictionary for the language of the book. `DictSheet` offers it. Nothing is requested before the tap.
+2. `DictionaryService.installCatalogPack()` downloads the original files into the app files: natively on Android, through the relay in browsers.
+3. `dict-builder.worker.ts` unpacks them piece by piece (`DecompressionStream`, `fflate`, `libarchive.js`), so that 450 MB of XML are never in memory at once. The readers in `src/core/` turn them into rows, and `PackWriter` into a SQLite file with the schema of `SPEC.md` §3.
+4. The worker ends, which frees its memory. Cancelling ends it as well.
+5. The pack takes the way of every import: stage, check, commit. The temporary files are deleted in every case.
+6. `pack-store` reports the new pack, and the sheet looks the word up again.
+
 ---
 
 ## 5. Phased Implementation Roadmap (6 Phases, 14 Vertical Slices)
@@ -376,6 +394,7 @@ Each slice is independently testable, leaves `main` green, updates `docs/` + `de
   - Add Selection Menu **"Hint"** action and quick-toggle **"Kanji Hint Tap"** mode (strictly off by default), rendering temporary context-aware Hiragana ruby above/beside only the targeted kanji word.
 - **Slice 12 — Offline SQLite Dictionary, Saved Vocab / Anki Export & Two-Tier Translation**:
   - Implement `DictionaryService` (JMdict + KANJIDIC2 SQLite queries with Kuromoji verb/adjective de-conjugation + downloadable/sideloadable EN/DE pack manager + `scripts/build-dict-db.ts` helper).
+  - Install open-licensed dictionaries with one tap (Open English WordNet, JMdict + KANJIDIC2, FreeDict): catalog with language detection, download, compilation in `dict-builder.worker.ts`, progress and cancel.
   - Build Dictionary Sheet + **"Save Word"** vocabulary bank with one-tap Anki `.tsv`/`.csv` export.
   - Implement Two-Tier Translation: Android native `ACTION_PROCESS_TEXT` via `KansoNativePlugin.kt` + optional in-app DeepL API Free / LibreTranslate bottom sheet; verify `./kanso apk`.
 

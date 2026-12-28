@@ -4,7 +4,9 @@
  *   pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
  *   pnpm dict:build --words words.tsv --id en-de --name "English – German" --language en
  *
- * Node runs this file as it is, so it may only import files that import nothing else.
+ * This is for lists of your own. JMdict and others can be installed in the app itself.
+ *
+ * Node runs this file as it is, so it may only import files that import others with their full name.
  */
 import { createReadStream, renameSync, rmSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
@@ -14,66 +16,24 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createGunzip, gunzipSync } from 'node:zlib';
-import { readMarkupTree, type MarkupElement } from '../src/core/markup-tokens.ts';
+import {
+  entryValues,
+  INSERT_ENTRY,
+  INSERT_KANJI,
+  INSERT_META,
+  kanjiValues,
+  metaRows,
+  PACK_INDEXES,
+  PACK_TABLES,
+  RARE,
+  type PackEntry,
+  type PackKanji,
+  type PackMeta,
+} from '../src/core/dict-pack.ts';
+import { JMDICT_ATTRIBUTION, parseJmdict, parseKanjidic, versionOf } from '../src/core/jmdict.ts';
 
-export interface PackEntry {
-  headword: string;
-  reading: string;
-  pos: string;
-  /** One for each meaning. */
-  glosses: string[];
-  /** Lower is more common. */
-  rank: number;
-}
-
-export interface PackKanji {
-  literal: string;
-  onyomi: string[];
-  kunyomi: string[];
-  meanings: string[];
-  strokeCount: number | null;
-  jlptLevel: number | null;
-  grade: number | null;
-}
-
-export interface PackMeta {
-  id: string;
-  name: string;
-  language: string;
-  version: string;
-  attribution: string;
-}
-
-const RARE = 999_999;
-
-const TABLES = [
-  `CREATE TABLE dict_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  )`,
-  `CREATE TABLE entries (
-    id INTEGER PRIMARY KEY,
-    headword TEXT NOT NULL,
-    reading TEXT NOT NULL,
-    pos TEXT NOT NULL DEFAULT '',
-    glosses_json TEXT NOT NULL,
-    frequency_rank INTEGER NOT NULL DEFAULT 999999
-  )`,
-  `CREATE TABLE kanji_entries (
-    literal TEXT PRIMARY KEY,
-    onyomi_json TEXT NOT NULL,
-    kunyomi_json TEXT NOT NULL,
-    meanings_json TEXT NOT NULL,
-    stroke_count INTEGER,
-    jlpt_level INTEGER,
-    grade INTEGER
-  )`,
-];
-/** Filling the tables first is faster. */
-const INDEXES = [
-  'CREATE INDEX idx_entries_headword ON entries(headword)',
-  'CREATE INDEX idx_entries_reading ON entries(reading)',
-];
+export { parseJmdict, parseKanjidic, versionOf };
+export type { PackEntry, PackKanji, PackMeta };
 
 /** Writes a pack. An older one at the same place is only replaced once the new one is complete. */
 export async function writePack(
@@ -89,43 +49,29 @@ export async function writePack(
     // Without a log next to it, the pack is a single file that can also be opened read-only.
     db.exec('PRAGMA journal_mode = OFF');
     db.exec('PRAGMA synchronous = OFF');
-    for (const table of TABLES) db.exec(table);
+    for (const table of PACK_TABLES) db.exec(table);
 
     db.exec('BEGIN');
     let entryCount = 0;
-    const addEntry = db.prepare(
-      `INSERT INTO entries (headword, reading, pos, glosses_json, frequency_rank)
-       VALUES (?, ?, ?, ?, ?)`,
-    );
-    for await (const { headword, reading, pos, glosses, rank } of entries) {
-      addEntry.run(headword, reading, pos, JSON.stringify(glosses), rank);
+    const addEntry = db.prepare(INSERT_ENTRY);
+    for await (const entry of entries) {
+      addEntry.run(...entryValues(entry));
       entryCount += 1;
     }
     if (entryCount === 0) throw new Error('There are no words in these files');
 
     let kanjiCount = 0;
-    const addKanji = db.prepare(
-      'INSERT OR REPLACE INTO kanji_entries VALUES (?, ?, ?, ?, ?, ?, ?)',
-    );
+    const addKanji = db.prepare(INSERT_KANJI);
     for (const character of kanji) {
-      addKanji.run(
-        character.literal,
-        JSON.stringify(character.onyomi),
-        JSON.stringify(character.kunyomi),
-        JSON.stringify(character.meanings),
-        character.strokeCount,
-        character.jlptLevel,
-        character.grade,
-      );
+      addKanji.run(...kanjiValues(character));
       kanjiCount += 1;
     }
 
-    const addMeta = db.prepare('INSERT INTO dict_meta VALUES (?, ?)');
-    const facts = { ...meta, entry_count: entryCount, kanji_count: kanjiCount };
-    for (const [key, value] of Object.entries(facts)) addMeta.run(key, String(value));
+    const addMeta = db.prepare(INSERT_META);
+    for (const row of metaRows(meta, { entryCount, kanjiCount })) addMeta.run(...row);
     db.exec('COMMIT');
 
-    for (const index of INDEXES) db.exec(index);
+    for (const index of PACK_INDEXES) db.exec(index);
     db.exec('VACUUM');
     db.close();
     renameSync(unfinished, path);
@@ -134,214 +80,6 @@ export async function writePack(
     if (db.isOpen) db.close();
     rmSync(unfinished, { force: true });
     throw error;
-  }
-}
-
-// --- JMdict and KANJIDIC2 -----------------------------------------------------
-
-const JMDICT_ATTRIBUTION =
-  'JMdict and KANJIDIC2 by the Electronic Dictionary Research and Development Group (edrdg.org), ' +
-  'used under its licence, CC BY-SA 4.0';
-
-/** The files are far too large for a tree of everything, but not a single one of their elements. */
-function* elementsOf(xml: string, name: string): Generator<string> {
-  const opening = `<${name}>`;
-  const closing = `</${name}>`;
-  for (let start = xml.indexOf(opening); start >= 0;) {
-    const end = xml.indexOf(closing, start);
-    if (end < 0) return;
-    yield xml.slice(start, end + closing.length);
-    start = xml.indexOf(opening, end);
-  }
-}
-
-const childrenOf = (element: MarkupElement, name: string): MarkupElement[] =>
-  element.children.flatMap((child) =>
-    typeof child !== 'string' && child.name === name ? [child] : [],
-  );
-
-const textOf = (element: MarkupElement): string =>
-  element.children
-    .map((child) => (typeof child === 'string' ? child : textOf(child)))
-    .join('')
-    .trim();
-
-const textsOf = (element: MarkupElement, name: string): string[] =>
-  childrenOf(element, name)
-    .map(textOf)
-    .filter((text) => text !== '');
-
-const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
-
-/** `<!ENTITY v1 "Ichidan verb">`: abbreviations that JMdict defines for itself. */
-function readAbbreviations(xml: string): Map<string, string> {
-  const head = xml.slice(0, Math.max(0, xml.indexOf(']>')));
-  return new Map(
-    Array.from(
-      head.matchAll(/<!ENTITY\s+([\w-]+)\s+"([^"]*)"\s*>/g),
-      ([, name = '', text = '']) => [name, text],
-    ),
-  );
-}
-
-/** Long explanations that would push the meaning off the screen. */
-const SHORT_POS: Readonly<Record<string, string>> = {
-  'noun (common) (futsuumeishi)': 'noun',
-  'adjective (keiyoushi)': 'i-adjective',
-  'adjectival nouns or quasi-adjectives (keiyodoshi)': 'na-adjective',
-  "nouns which may take the genitive case particle 'no'": 'no-adjective',
-  'pre-noun adjectival (rentaishi)': 'pre-noun adjectival',
-  'adverb (fukushi)': 'adverb',
-  "adverb taking the 'to' particle": 'adverb with to',
-  'interjection (kandoushi)': 'interjection',
-  'noun or participle which takes the aux. verb suru': 'suru verb',
-  'expressions (phrases, clauses, etc.)': 'expression',
-};
-
-/** Tags of common words, from `nf01` (the 500 most common ones) to words that are still usual. */
-const PRIORITY_RANKS: Readonly<Record<string, number>> = {
-  ichi1: 10_000,
-  spec1: 15_000,
-  gai1: 20_000,
-  news1: 24_000,
-  ichi2: 40_000,
-  spec2: 40_000,
-  gai2: 40_000,
-  news2: 40_000,
-};
-
-function rankOf(tags: readonly string[]): number {
-  const ranks = tags.map((tag) => {
-    const [, group] = /^nf(\d+)$/.exec(tag) ?? [];
-    return group ? Number(group) * 500 : (PRIORITY_RANKS[tag] ?? RARE);
-  });
-  return Math.min(RARE, ...ranks);
-}
-
-interface Sense {
-  onlyWritten: string[];
-  onlyRead: string[];
-  pos: string[];
-  gloss: string;
-  isUsuallyKana: boolean;
-}
-
-/** What the abbreviation `uk` stands for. */
-const USUALLY_KANA = 'word usually written using kana alone';
-
-function readSenses(entry: MarkupElement): Sense[] {
-  let pos: string[] = [];
-  return childrenOf(entry, 'sense').flatMap((sense) => {
-    // A meaning without its own ones has those of the meaning before it.
-    const own = textsOf(sense, 'pos').map((text) => SHORT_POS[text] ?? text);
-    if (own.length > 0) pos = own;
-    // The large edition also has other languages.
-    const glosses = childrenOf(sense, 'gloss').filter(
-      ({ attributes }) => (attributes.get('lang') ?? 'eng') === 'eng',
-    );
-    if (glosses.length === 0) return [];
-    return {
-      onlyWritten: textsOf(sense, 'stagk'),
-      onlyRead: textsOf(sense, 'stagr'),
-      pos,
-      gloss: glosses.map(textOf).join('; '),
-      isUsuallyKana: textsOf(sense, 'misc').includes(USUALLY_KANA),
-    };
-  });
-}
-
-const allows = (only: readonly string[], form: string) => only.length === 0 || only.includes(form);
-
-/**
- * Every way to write a word with every way to read it, as far as they belong together. Words such as
- * する are usually written in kana, although there are kanji for them, so they also get a row for that.
- */
-export function* parseJmdict(xml: string): Generator<PackEntry> {
-  const abbreviations = readAbbreviations(xml);
-  for (const markup of elementsOf(xml, 'entry')) {
-    // Before anything else is decoded, because some have the same name as a character in HTML.
-    const text = markup.replace(
-      /&([\w-]+);/g,
-      (match, name: string) => abbreviations.get(name) ?? match,
-    );
-    const entry = readMarkupTree(text);
-    if (!entry) continue;
-    const senses = readSenses(entry);
-    const spellings = childrenOf(entry, 'k_ele').flatMap((element) =>
-      textsOf(element, 'keb').map((form) => ({ form, rank: rankOf(textsOf(element, 'ke_pri')) })),
-    );
-    const readings = childrenOf(entry, 'r_ele').flatMap((element) =>
-      textsOf(element, 'reb').map((form) => ({
-        form,
-        rank: rankOf(textsOf(element, 're_pri')),
-        only: textsOf(element, 're_restr'),
-        isKanaOnly: childrenOf(element, 're_nokanji').length > 0,
-      })),
-    );
-
-    const isKanaCommon = senses[0]?.isUsuallyKana ?? false;
-    for (const reading of readings) {
-      const inKana = { form: reading.form, rank: reading.rank };
-      const inKanji = reading.isKanaOnly
-        ? []
-        : spellings.filter(({ form }) => allows(reading.only, form));
-      const written = inKanji.length === 0 || isKanaCommon ? [inKana, ...inKanji] : inKanji;
-      for (const { form, rank } of written) {
-        const fitting = senses.filter(
-          ({ onlyWritten, onlyRead }) =>
-            allows(onlyWritten, form) && allows(onlyRead, reading.form),
-        );
-        if (fitting.length === 0) continue;
-        yield {
-          headword: form,
-          reading: reading.form,
-          pos: unique(fitting.flatMap(({ pos }) => pos)).join(', '),
-          glosses: fitting.map(({ gloss }) => gloss),
-          // A rare spelling of a common word is still rare.
-          rank: Math.max(rank, reading.rank),
-        };
-      }
-    }
-  }
-}
-
-/** The day on which the files were made. */
-export const versionOf = (xml: string): string =>
-  /(?:created:\s*|<date_of_creation>)(\d{4}-\d\d-\d\d)/.exec(xml)?.[1] ?? '';
-
-export function* parseKanjidic(xml: string): Generator<PackKanji> {
-  for (const markup of elementsOf(xml, 'character')) {
-    const character = readMarkupTree(markup);
-    const [literal] = character ? textsOf(character, 'literal') : [];
-    if (!character || !literal) continue;
-    const [misc] = childrenOf(character, 'misc');
-    const groups = childrenOf(character, 'reading_meaning').flatMap((all) =>
-      childrenOf(all, 'rmgroup'),
-    );
-    const readings = (type: string) =>
-      groups.flatMap((group) =>
-        childrenOf(group, 'reading')
-          .filter(({ attributes }) => attributes.get('r_type') === type)
-          .map(textOf),
-      );
-    const number = (name: string) => {
-      // Other numbers of strokes are common mistakes.
-      const [first] = misc ? textsOf(misc, name) : [];
-      return first === undefined ? null : Number(first);
-    };
-    yield {
-      literal,
-      onyomi: readings('ja_on'),
-      kunyomi: readings('ja_kun'),
-      meanings: groups.flatMap((group) =>
-        childrenOf(group, 'meaning')
-          .filter(({ attributes }) => !attributes.has('m_lang'))
-          .map(textOf),
-      ),
-      strokeCount: number('stroke_count'),
-      jlptLevel: number('jlpt'),
-      grade: number('grade'),
-    };
   }
 }
 
@@ -419,7 +157,7 @@ export async function* parseJsonl(lines: Lines): AsyncGenerator<PackEntry> {
     const [ipa] = asRecords(word.sounds).flatMap((sound) => asTexts(sound.ipa));
     const [reading = ipa ?? ''] = asTexts(word.reading);
     const [pos = ''] = asTexts(word.pos);
-    yield { headword, reading, pos, glosses: unique(glosses), rank: toRank(word.rank) };
+    yield { headword, reading, pos, glosses: [...new Set(glosses)], rank: toRank(word.rank) };
   }
 }
 

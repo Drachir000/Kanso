@@ -45,7 +45,7 @@ export function PendingNote({ children }: { children: string }) {
             aria-label="Preparing for search"
             max={indexing.totalChapters}
             value={indexing.chaptersDone}
-            className="mt-2 block h-1 w-full accent-accent"
+            className="mt-2 block h-1 w-full"
           />
           <p className="mt-1 truncate text-xs">
             {indexing.title} · {indexing.chaptersDone} of {indexing.totalChapters} chapters

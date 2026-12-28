@@ -21,7 +21,7 @@ stopped.
 - [x] Full-text search, spoiler-free "First mention" lookup and series glossary
 - [x] Series, shelves, filters, device file browser with watched folders, and "Open with" on Android
 - [x] Kanji hints: how a word is read in its sentence, offline and only when you ask
-- [x] Offline dictionary, saved words with Anki export, and translation
+- [x] Offline dictionary, installed with one tap, saved words with Anki export, and translation
 - [ ] Jellyfin client
 - [ ] Volume-key page turns, reading stats, backup and restore
 
@@ -88,7 +88,8 @@ stopped.
   - The next tap, page turn, Back or Escape removes the reading. The very first one may take a moment.
   - Now and then the dictionary picks the wrong reading, mostly for names and numbers.
 - **Dictionary**: select a word and tap the book with the letter, or tap it next to a kanji hint. Kanso finds the dictionary form
-  (食べられなかった → 食べる) and explains every kanji. Works offline, after you have [added a dictionary](#dictionaries).
+  (食べられなかった → 食べる, went → go) and explains every kanji. If there is no dictionary for the language of the book yet,
+  _Download English Dictionary_ gets it. After that, it works offline. More under [Dictionaries](#dictionaries).
 - **Saved words**: "Save word" keeps the word with its meaning and the sentence from the book. The list is in the library, in
   the settings and in the dictionary. _Export Anki_ makes a file that Anki imports as it is, _Export (.csv)_ one for spreadsheets.
 - **Translate**: select a passage and tap the letters. On Android, this opens an app such as Google Translate. Everywhere else, or if
@@ -121,22 +122,38 @@ stopped.
 
 ## Dictionaries
 
-Kanso comes without a dictionary, because a good one is larger than the whole app. You can build one in a few seconds, with Node.js 24:
+Kanso comes without a dictionary, because a good one is larger than the whole app. It takes one tap to get one: select a word in a book,
+tap _Dictionary_ and then _Download … Dictionary_. The definition appears as soon as the dictionary is ready. Or choose one in
+Settings → Dictionaries:
 
-1. Download [`JMdict_e.gz`](http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz) and
-   [`kanjidic2.xml.gz`](http://www.edrdg.org/kanjidic/kanjidic2.xml.gz) (12 MB together).
-2. Build the pack, about 53 MB with 220,000 entries:
+| Dictionary                                                         | Download | On the device | Licence              |
+| ------------------------------------------------------------------ | -------- | ------------- | -------------------- |
+| [Open English WordNet](https://en-word.net)                        | 9.4 MB   | 22 MB         | CC BY 4.0            |
+| [JMdict and KANJIDIC2](https://www.edrdg.org) (Japanese – English) | 12 MB    | 53 MB         | CC BY-SA 4.0         |
+| [FreeDict](https://freedict.org) German – English                  | 18 MB    | 51 MB         | GPL 3.0 and AGPL 3.0 |
+| FreeDict English – German                                          | 17 MB    | 42 MB         | GPL 3.0 and AGPL 3.0 |
+| FreeDict French – English, Spanish – English (small)               | 0.2 MB   | below 1 MB    | GPL 2.0 or later     |
 
-   ```sh
-   pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
-   ```
+_Browse more languages_ shows more than 300 others from FreeDict. Their size and quality vary a lot.
 
-3. Bring `dict-packs/dict_jmdict-en.db` to the device: `adb push dict-packs/dict_jmdict-en.db /sdcard/Download/`
-4. In Kanso, open Settings → Dictionaries → _Import dictionary (.db)_. Kanso keeps its own copy, so you can delete the file.
+- Kanso downloads the original files from the projects themselves, and turns them into a dictionary on your device. On a Pixel 10 Pro
+  that takes 5 to 20 seconds, plus the download. You can cancel at any time.
+- Nothing is downloaded without that tap, not even the list of languages.
+- In a browser, this works while `./kanso web` runs. The projects refuse requests from web pages, so Kanso's own server passes the
+  files on.
+- The server of JMdict is slow at times. Stay in Kanso until the download is done.
 
-_Download from an address_ takes a pack from a server instead. Kanso never downloads one by itself.
+### Your own dictionaries
 
-Other languages work with a list of words, one per line. The columns are separated by tabs, either `word, meanings` or
+_Import dictionary (.db)_ and _Download from an address_ add packs that were made for Kanso. You can build them with Node.js 24, for
+example from a list of words, or if you want JMdict without the download in the app:
+
+```sh
+pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
+adb push dict-packs/dict_jmdict-en.db /sdcard/Download/
+```
+
+A list of words has one word per line. The columns are separated by tabs, either `word, meanings` or
 `word, reading, part of speech, meanings, rank`, and several meanings by `|`. `.jsonl` files work as well, also the extracts of
 Wiktionary from [kaikki.org](https://kaikki.org).
 
@@ -181,7 +198,7 @@ one by itself. Plain `pnpm` commands need Node 24 on your `PATH`.
 ./kanso apk              # build dist-apk/kanso-debug.apk
 ./kanso apk --install    # build, install and start it
 ./kanso test             # type check, lint, unit tests, browser tests
-pnpm dict:build          # build a dictionary, see above
+pnpm dict:build          # build a dictionary of your own (optional), see above
 ```
 
 - Port taken? `env KANSO_PORT=5180 ./kanso web` (also works for `phone`).

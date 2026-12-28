@@ -475,9 +475,7 @@ may be writing thousands of rows at that moment.
 
 DeepL refuses requests from web pages, and says so in its documentation. That is not a mistake that can be worked around in the page.
 
-- **Android** sends them natively with `CapacitorHttp`, where the rules for web pages do not apply. Packs are downloaded with
-  `Filesystem.downloadFile()`, straight to the disk. It is deprecated in favour of a separate plugin that does the same. Change that
-  when Capacitor removes it.
+- **Android** sends them natively with `CapacitorHttp`, where the rules for web pages do not apply. Downloads: decision 061.
 - **Web**: the server that `./kanso web` starts passes `/relay/deepl/v2/translate` on to DeepL, and nothing else. It keeps `Origin`,
   `Referer` and cookies to itself. If Kanso comes from another server, it says that DeepL needs Kanso's own server. The
   alternatives were a public proxy, which would see every key, or no DeepL on the desktop.
@@ -495,12 +493,47 @@ Debug builds log every call of a plugin with all its arguments. For a translatio
 Servers at home rarely have a certificate. Android can allow plain HTTP for names that are known in advance, but not for "the local
 network", so it is allowed for everything. What keeps that safe:
 
-- Kanso only contacts addresses that the reader has typed, and only when asked.
+- Kanso only contacts addresses that the reader has typed, and the sources of its dictionaries, which all use HTTPS. Both only when
+  asked.
 - The settings say if an address is not encrypted and leaves the device.
 - Books still cannot load anything over HTTP. Their pages belong to `https://localhost`, and `allowMixedContent` is off.
 
 Since Android 17, addresses in the local network also need `ACCESS_LOCAL_NETWORK`. `requestLocalNetworkAccess()` asks for it when the
 first request goes there, and never for servers on the internet.
+
+## 060: Dictionaries are built on the device, from the original files
+
+Ready-made packs would need a server of our own, and somebody who updates them. So Kanso downloads what the projects publish and builds
+the pack itself, with the same code as `pnpm dict:build`.
+
+- **FreeDict as TEI, not dictd.** Every dictionary there has a TEI release. It says what is a translation, a gender or an example, and
+  contains its own licence. dictd files are plain text, laid out differently by every author.
+- **In pieces.** German – English is 18 MB packed and 450 MB of XML. The readers take text in pieces of any size and never keep more
+  than one entry.
+- **One worker per build.** Ending it is the only sure way to free the memory of SQLite and libarchive, and also how "Cancel" works.
+- **A finished file.** The worker builds the pack in memory and hands it over as a whole. An interrupted build leaves nothing.
+
+Measured on a Pixel 10 Pro, without the download: English 4 s, Japanese 12 s, German – English 20 s. The largest process of the app
+grows from about 270 MB to at most 650 MB meanwhile, and the page never stood still for more than 70 ms.
+
+## 061: Dictionaries are downloaded through the relay, and natively on Android
+
+`en-word.net`, `www.edrdg.org` and `download.freedict.org` refuse requests from web pages. The relay of decision 057 passes them on as
+well, but only the exact paths in `core/dictionary-sources.ts`. If Kanso comes from a server without a relay, that server answers with
+the page of the app. `web-http.ts` recognizes that and reports `blocked`, so the page is never taken for a dictionary.
+
+- `ftp.edrdg.org`, which most instructions name, has no valid certificate. `www.edrdg.org` has the same files with one.
+- `en-word.net/static/…` redirects to `/downloads/…` without naming the host, which leads nowhere behind a relay. So the catalog has the
+  final address.
+- **Android** uses `Downloads.kt` instead of `Filesystem.downloadFile()`, which cannot be cancelled: after "Cancel" it would go on
+  using mobile data. It is deprecated, too.
+
+## 062: Irregular English forms are in `dict_meta`
+
+WordNet lists about 4,400 of them (went → go, children → child). A table for them would change the schema that every pack shares, so
+they are rows of the key-value table that is already there: `form:went` → `["go"]`. Packs without them work as before.
+
+Regular endings are tried by rule. The word itself always comes first, because "left" and "saw" are also words of their own.
 
 ## Open points for later work
 
@@ -508,4 +541,4 @@ first request goes there, and never for servers on the internet.
   book is being read. Blocking them needs a content security policy for the chapter documents.
 
 - **Jellyfin on the local network**: permission and plain HTTP are solved (decision 059). Requests should go through
-  `HttpAdapter`, which asks for the permission by itself. It only knows `POST` and downloads so far.
+  `HttpAdapter`, which asks for the permission by itself. `get()` sends no headers so far.

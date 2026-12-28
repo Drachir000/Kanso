@@ -268,8 +268,9 @@ CREATE TABLE IF NOT EXISTS kanji_entries (
   grade INTEGER
 );
 ```
-- **`dict_meta` keys**: `id` (`a-z`, `0-9` and `-`), `name`, `language` (language of the headwords, such as `ja`), `version`, `attribution` (shown in the settings, required by most licences), `entry_count`, `kanji_count`. All are optional: Kanso derives what is missing from the file. `kanji_entries` is optional as well. The two indexes are not, because lookups would be slow without them.
+- **`dict_meta` keys**: `id` (`a-z`, `0-9` and `-`), `name`, `language` (language of the headwords, such as `ja`), `version`, `attribution` (shown in the settings, required by most licences), `entry_count`, `kanji_count`, `source` (addresses of the original files, separated by spaces; only in packs that Kanso has built from its catalog). All are optional: Kanso derives what is missing from the file. `kanji_entries` is optional as well. The two indexes are not, because lookups would be slow without them.
 - **Kana headwords**: JMdict words that are usually written in kana (`uk`) also have a row with the reading as the headword, so that する finds `為る` before rare words with the same sound.
+- **Irregular forms**: a pack may have rows in `dict_meta` with the key `form:<lower-case form>` and a JSON array of headwords as the value, such as `form:went` → `["go"]`. Lookups in English use them together with the regular endings.
 - **Files**: packs are plain, unencrypted SQLite files. Web: `dicts/<pack_id>.db` in the app files. Android: `files/dict_<pack_id>.db`, because fast-sql opens files in no other folder. Kanso only ever opens its own copy, and read-only.
 - **Registration**: `app_settings.dictPacks` lists the installed packs: `{ id, name, language, version, attribution, entryCount, kanjiCount, fileSize, enabled, importedAt }[]`. The file comes first and the list last.
 - **Translation settings**: `app_settings.translation`: `{ preferredTier: 'native-first' | 'in-app', provider: 'none' | 'deepl-free' | 'libretranslate', targetLanguage, deeplApiKey, libreTranslateUrl, libreTranslateApiKey }`.
@@ -309,7 +310,9 @@ export class HttpError extends Error { readonly reason: HttpProblem }
 // The only way to the network. Errors never contain headers or the body, because those hold API keys.
 export interface HttpAdapter {
   post(request: { url: string; headers: Record<string, string>; body: string }): Promise<{ status: number; body: string }>;
-  download(url: string, appFile: string, onProgress: (received: number, total: number | null) => void): Promise<void>; // into the app files
+  get(url: string): Promise<string>; // small public files, such as a list
+  // Into the app files. Rejects with the reason of `signal` if it is aborted, and leaves no file behind.
+  download(url: string, appFile: string, onProgress: (received: number, total: number | null) => void, signal?: AbortSignal): Promise<void>;
 }
 
 export interface DirectoryEntry {
@@ -381,6 +384,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 10. `statFile({ path })` → `{ file: { size, modifiedAt } | null }`; `copyToAppFiles({ path, destination })` — copies a file into the app's private storage, stream to stream.
 11. `pickFiles()` — the system's file picker for any number of books. `pickDirectory()` — `ACTION_OPEN_DOCUMENT_TREE` with a persisted read permission. `releaseDirectory({ path })` gives that up.
 12. `requestLocalNetworkAccess({ host })` → `{ granted }` — asks for `ACCESS_LOCAL_NETWORK` if `host` is in the local network and Android 17 or newer requires it. Everything else is granted without a question.
+13. `downloadFile({ url, destination })` — downloads into the app's private storage, on a thread of its own. The file gets its name only when it is complete. Rejects with `NOT_FOUND`, `TIMEOUT` or `CANCELLED`. `cancelDownload({ destination })` ends it at once. Event `downloadProgress`: `{ destination, received, total }`, `total` is -1 if unknown.
 
 `AndroidManifest.xml` declares `MANAGE_EXTERNAL_STORAGE` and three `ACTION_VIEW` filters: the MIME types of §2, `application/octet-stream` for `content://`, and file name suffixes. It also declares `ACCESS_LOCAL_NETWORK`, and `<queries>` for `ACTION_PROCESS_TEXT` with `text/plain`.
 
@@ -427,6 +431,19 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 - **DeepL API Free**: `POST https://api-free.deepl.com/v2/translate` (`Authorization: DeepL-Auth-Key <key>`), user-supplied key stored locally in `app_settings`. Body `{ text: [passage], target_lang }` → `{ translations: [{ detected_source_language, text }] }`. 403: key refused, 413: too long, 429: too many requests, 456: quota used up.
 - **LibreTranslate**: `POST <userBaseUrl>/translate` (`{ q, source: 'auto', target, api_key? }`) → `{ translatedText, detectedLanguage: { language, confidence } }`. Errors are `{ error }` with 400, 403, 429 or 500.
 - **Transport**: natively on Android, where neither CORS nor mixed content applies. In browsers, LibreTranslate allows direct requests. DeepL does not, so its requests go to `/relay/deepl/v2/translate` on Kanso's own server (`vite.config.ts`), which passes them on.
+
+### C. Dictionary Sources (`src/core/dictionary-catalog.ts`)
+Only contacted after a tap on a download, and without any data of the reader.
+
+| Source | Address | Format |
+| --- | --- | --- |
+| Open English WordNet 2026 | `https://en-word.net/downloads/english-wordnet-2026-json.zip` | ZIP with JSON |
+| JMdict, KANJIDIC2 | `https://www.edrdg.org/pub/Nihongo/JMdict_e.gz`, `https://www.edrdg.org/kanjidic/kanjidic2.xml.gz` | gzipped XML |
+| FreeDict | `https://download.freedict.org/dictionaries/<pair>/<version>/freedict-<pair>-<version>.src.tar.xz` | TEI in `.tar.xz` |
+| List of FreeDict | `https://freedict.org/freedict-database.json` | JSON, only on _Browse more languages_ |
+
+- **Transport**: natively on Android. In browsers, only the list allows direct requests. Everything else goes to `/relay/dictionary/<host>/<path>` on Kanso's own server, which passes on exactly the paths in `src/core/dictionary-sources.ts`, only `GET` and `HEAD`, and without `Origin`, `Referer` and cookies.
+- **Phases** of an installation: `downloading`, `unpacking`, `compiling`, `saving`. It can be cancelled in each of them.
 
 ---
 

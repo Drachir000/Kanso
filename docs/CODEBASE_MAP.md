@@ -21,15 +21,12 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | Path                                                                 | Purpose                                                                                                      |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `src/core/types.ts`                                                  | Domain models, one per database table, plus `AppSettings`                                                    |
-| `src/core/sql-statement.ts`                                          | Counts SQL statements; backs the one-statement rule                                                          |
-| `src/core/app-path.ts`                                               | Validates paths inside the app's private storage                                                             |
-| `src/core/tap-zones.ts`                                              | Turns a tap position into back, controls or forward                                                          |
-| `src/core/reading-mode.ts`                                           | Resolves flow and writing mode; which side is forward                                                        |
+| `src/core/sql-statement.ts`, `app-path.ts`, `queue.ts`               | One-statement rule; paths inside the app's storage; async work one after another                             |
+| `src/core/tap-zones.ts`, `reading-mode.ts`                           | What a tap does; flow, writing mode and which side is forward                                                |
 | `src/core/themes.ts`, `color.ts`                                     | All theme colours; what the app derives from a custom theme                                                  |
 | `src/core/typography.ts`                                             | Preset profiles, slider ranges, defaults, schemas                                                            |
 | `src/core/fonts.ts`, `font-file.ts`                                  | Font choices and imported fonts; recognizes font files                                                       |
-| `src/core/reader-css.ts`                                             | Builds the style sheets for chapters                                                                         |
-| `src/core/publisher-css.ts`                                          | Makes the styles of a book adjustable                                                                        |
+| `src/core/reader-css.ts`, `publisher-css.ts`                         | Style sheets for chapters; makes the styles of a book adjustable                                             |
 | `src/core/scroll-window.ts`                                          | Which chapters stay on the page while scrolling                                                              |
 | `src/core/book-format.ts`                                            | Book or comic format from content first, file name second                                                    |
 | `src/core/magic-bytes.ts`, `image-size.ts`                           | Archives, image types and the size of an image from the first bytes                                          |
@@ -41,25 +38,24 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/search-text.ts`                                            | Search terms, matches, sentences, excerpts                                                                   |
 | `src/core/japanese-text.ts`                                          | Kana, kanji, sentences; which word is meant and its base form                                                |
 | `src/core/sentence.ts`                                               | The sentence around a word, for every language                                                               |
-| `src/core/dictionary.ts`                                             | What to look up, order of the results, what a dictionary pack looks like                                     |
+| `src/core/dictionary.ts`, `english-forms.ts`                         | What to look up, base forms, order of the results, what a dictionary pack looks like                         |
+| `src/core/dictionary-catalog.ts`, `dictionary-sources.ts`            | Dictionaries that can be installed, and for which language; allowed addresses                                |
+| `src/core/jmdict.ts`, `wordnet.ts`, `freedict.ts`, `dict-pack.ts`    | Read the original files in pieces; the rows of a pack. Shared with `dict:build`                              |
 | `src/core/anki-export.ts`, `vocab.ts`                                | Saved words as files for Anki and spreadsheets; searching them                                               |
 | `src/core/translation.ts`                                            | Settings, requests and answers of DeepL and LibreTranslate                                                   |
 | `src/core/spoiler-guard.ts`                                          | What may be shown at a place in the story                                                                    |
 | `src/core/series-parser.ts`                                          | Which series a book belongs to: EPUB metadata, `ComicInfo.xml`, title and file name                          |
 | `src/core/library-filter.ts`                                         | Filters and orders of the library; names of languages                                                        |
 | `src/core/device-path.ts`                                            | Files of the device: extensions, storage kind, sorting                                                       |
-| `src/core/queue.ts`                                                  | `createQueue()`: runs async work one after another                                                           |
 | `src/core/comic-settings.ts`                                         | Reading modes and `preset:comic`: defaults, schemas, which mode fits a comic                                 |
 | `src/core/comic-layout.ts`                                           | Where every page lies: pairs, wide pages, position, steps, percent                                           |
 | `src/core/preload-window.ts`                                         | Which pages of a comic may be in memory                                                                      |
 | `src/core/display-copy.ts`                                           | How an image above 4096 px is shown, also long strips                                                        |
-| `src/core/image-file.ts`                                             | `ImageFile`: original bytes with name and type; what the viewer shows                                        |
-| `src/core/lightbox-transform.ts`                                     | Zoom, pan and dismiss rules of the image viewer, without a DOM                                               |
+| `src/core/image-file.ts`, `lightbox-transform.ts`                    | Original bytes with name and type; zoom, pan and dismiss rules of the image viewer                           |
 | `src/core/book-text.ts`                                              | Sort titles, authors and languages from messy metadata; `shorten()`                                          |
 | `src/core/highlight-colors.ts`                                       | The five highlight colours, fitted to every theme                                                            |
 | `src/core/annotation-export.ts`, `cfi.ts`                            | Order of bookmarks and highlights; a notebook as Markdown                                                    |
-| `src/core/navigation-history.ts`                                     | Places to return to after a jump                                                                             |
-| `src/core/menu-placement.ts`                                         | Where a menu next to selected text goes                                                                      |
+| `src/core/navigation-history.ts`, `menu-placement.ts`                | Places to return to after a jump; where a menu next to selected text goes                                    |
 | `src/core/file-name.ts`, `date-format.ts`                            | Safe names with a date for exported files; dates for people                                                  |
 | `src/core/reading-progress.ts`                                       | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)                                          |
 | `src/adapters/index.ts`                                              | Platform registry: `initAdapters()`, `getAdapters()`                                                         |
@@ -73,6 +69,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/workers/archive.worker.ts`, `archive/`                          | Unpacks comics with fflate, libarchive and UnRAR                                                             |
 | `src/workers/indexer.worker.ts`, `indexer/`                          | Reads the text of EPUB files for the search                                                                  |
 | `src/workers/kuromoji.worker.ts`, `kuromoji/`                        | Splits Japanese sentences into words, offline. Starts only on request                                        |
+| `src/workers/dict-builder.worker.ts`, `dict-builder/`                | Turns downloaded files into a dictionary pack. One worker per build                                          |
 | `src/engines/comic/`                                                 | Comics: archive, metadata, images, preloader. See [modules/comic-engine.md](modules/comic-engine.md)         |
 | `src/engines/pinch.ts`                                               | Two fingers that spread. Used by both readers                                                                |
 | `src/engines/epub/`                                                  | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                        |
@@ -88,7 +85,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/search-service.ts`                                     | Search and first mentions. See [modules/search-and-series.md](modules/search-and-series.md)                  |
 | `src/services/glossary-service.ts`                                   | Glossary of a series                                                                                         |
 | `src/services/japanese-service.ts`                                   | Readings and base forms of words. See [modules/japanese-nlp.md](modules/japanese-nlp.md)                     |
-| `src/services/dictionary-service.ts`                                 | Dictionary packs, `lookupWord()`                                                                             |
+| `src/services/dictionary-service.ts`, `dict-builder-client.ts`       | Dictionary packs, `installCatalogPack()`, `lookupWord()`, `findGap()`                                        |
 | `src/services/vocab-service.ts`                                      | Saved words and their export                                                                                 |
 | `src/services/translation-service.ts`                                | `translatePassage()`: another app on Android, else DeepL or LibreTranslate                                   |
 | `src/services/progress-service.ts`                                   | Reading position; `ProgressSaver` saves it in time                                                           |
@@ -106,7 +103,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/store/search-store.ts`                                          | Term, results and progress of the search in the open book                                                    |
 | `src/store/glossary-store.ts`                                        | Cards of a series; undo                                                                                      |
 | `src/store/hint-store.ts`                                            | The reading on the screen; whether taps ask for one                                                          |
-| `src/store/dictionary-store.ts`, `pack-store.ts`                     | What the dictionary sheet shows; the installed packs                                                         |
+| `src/store/dictionary-store.ts`, `pack-store.ts`                     | What the dictionary sheet shows; installed packs, and the installation that is running                       |
 | `src/store/vocab-store.ts`                                           | Saved words; undo                                                                                            |
 | `src/store/translation-store.ts`                                     | The translation sheet, the connection test, messages about problems                                          |
 | `src/store/ui-store.ts`                                              | Pages, sections and panels in the history; image, toast, places to return to                                 |
@@ -211,6 +208,7 @@ SelectionMenu, KanjiHint -> dictionary-store -> dictionary-service -> packs -> D
 SelectionMenu -> translation-store -> translation-service -> Android's chooser, or a service -> TranslateSheet
 ```
 
+`DictSheet` offers the dictionary that is missing: `PackInstall` -> pack-store -> download -> dict-builder.worker.ts -> import.
 `DictSheet` and `TranslateSheet` leave the page usable. Packs, keys and "Saved words" are also in the settings, where
 `#/settings/dictionaries` and `#/settings/translation` lead to a section. Details: [modules/japanese-nlp.md](modules/japanese-nlp.md).
 
@@ -220,6 +218,7 @@ SelectionMenu -> translation-store -> translation-service -> Android's chooser, 
 | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt`  | Custom plugin `KansoNative`                                       |
 | `android/app/src/main/java/app/kanso/reader/DeviceFiles.kt`        | Lists, reads and copies files of the device                       |
+| `android/app/src/main/java/app/kanso/reader/Downloads.kt`          | Downloads into the app files that can be cancelled                |
 | `android/app/src/main/java/app/kanso/reader/KansoWebView.kt`       | Hides Android's toolbar for selected text inside books            |
 | `android/app/src/main/res/layout/capacitor_bridge_layout_main.xml` | Puts that WebView in the place of Capacitor's                     |
 | `android/app/src/main/java/app/kanso/reader/MainActivity.java`     | Registers the plugin; forgets an old "Open with" after a restart  |

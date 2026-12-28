@@ -108,7 +108,7 @@ export interface LookupCandidates {
   reading: string | null;
   /** Every kanji once, in the order of the text. */
   kanji: readonly string[];
-  /** Words inside of a longer selection, in case that there is no entry for it as a whole. */
+  /** What to show if there is no entry for any of `words`, such as the words of a longer selection. */
   parts: readonly string[];
 }
 
@@ -136,20 +136,26 @@ function spellingsOf(text: string): string[] {
   return [...forms, ...lower, ...capital];
 }
 
-/** `baseForm` and `readingHiragana` are what the analyzer says about a Japanese word. */
+/**
+ * `baseForm` and `readingHiragana` are what the analyzer says about a Japanese word. `possibleForms`
+ * are guesses about an English one.
+ */
 export function buildLookupCandidates({
   surface,
   baseForm = '',
   readingHiragana = null,
+  possibleForms = [],
   parts = [],
 }: {
   surface: string;
   baseForm?: string;
   readingHiragana?: string | null;
+  possibleForms?: readonly string[];
   parts?: readonly string[];
 }): LookupCandidates {
-  // The form of a dictionary comes first: 生まれ is also a noun, but not in 生まれた.
-  const words = unique([...spellingsOf(baseForm), ...spellingsOf(surface)]);
+  // The form of a dictionary comes first: 生まれ is also a noun, but not in 生まれた. Without an
+  // analyzer, nobody knows whether "left" is a form of "leave", so that comes last.
+  const words = unique([...spellingsOf(baseForm), ...spellingsOf(surface), ...possibleForms]);
   return {
     words,
     // たべられなかった is nothing that a dictionary would contain.

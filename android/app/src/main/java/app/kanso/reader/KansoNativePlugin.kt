@@ -27,6 +27,7 @@ import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.net.URL
 import java.net.UnknownHostException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -55,6 +56,8 @@ class KansoNativePlugin : Plugin() {
      */
     private lateinit var fileThread: ExecutorService
 
+    private val downloads = Downloads()
+
     /** The file of the last "Open with" that the app has not asked for yet. */
     private var launchUri: Uri? = null
 
@@ -65,6 +68,8 @@ class KansoNativePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         fileThread.shutdown()
+        // Closing a connection is not allowed on the main thread.
+        thread(name = "kanso-cancel") { downloads.cancelAll() }
     }
 
     @PluginMethod
@@ -126,11 +131,50 @@ class KansoNativePlugin : Plugin() {
     /** Copies a file of the device to a path below the private files of the app. */
     @PluginMethod
     fun copyToAppFiles(call: PluginCall) = onFileThread(call) {
-        val root = context.filesDir.canonicalFile
-        val target = File(root, call.require("destination")).canonicalFile
-        if (!target.path.startsWith("${root.path}/")) throw IllegalArgumentException("Destination is outside of the app")
-        deviceFiles.copy(call.require("path"), target)
+        deviceFiles.copy(call.require("path"), appFile(call.require("destination")))
         call.resolve()
+    }
+
+    /**
+     * Saves a file from the web to a path below the private files of the app. This takes as long as the
+     * server wants, so it has a thread of its own.
+     */
+    @PluginMethod
+    fun downloadFile(call: PluginCall) {
+        thread(name = "kanso-download") {
+            try {
+                val destination = call.require("destination")
+                downloads.run(URL(call.require("url")), appFile(destination)) { received, total ->
+                    val status = JSObject()
+                        .put("destination", destination)
+                        .put("received", received)
+                        .put("total", total)
+                    notifyListeners(DOWNLOAD_EVENT, status)
+                }
+                call.resolve()
+            } catch (error: DownloadException) {
+                call.reject(error.message, error.code, error)
+            } catch (error: Exception) {
+                call.reject("The file could not be downloaded", error)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancelDownload(call: PluginCall) {
+        try {
+            downloads.cancel(appFile(call.require("destination")))
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject(error.message, error)
+        }
+    }
+
+    private fun appFile(path: String): File {
+        val root = context.filesDir.canonicalFile
+        val file = File(root, path).canonicalFile
+        if (!file.path.startsWith("${root.path}/")) throw IllegalArgumentException("Destination is outside of the app")
+        return file
     }
 
     /** Resolves with no files if the reader cancels. */
@@ -422,6 +466,7 @@ class KansoNativePlugin : Plugin() {
         private const val TAG = "KansoNative"
         private val GALLERY_FOLDER = "${Environment.DIRECTORY_PICTURES}/Kanso"
         private const val LAUNCH_EVENT = "launchIntentFile"
+        private const val DOWNLOAD_EVENT = "downloadProgress"
         private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
     }
 }

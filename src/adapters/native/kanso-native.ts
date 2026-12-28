@@ -57,6 +57,18 @@ export interface KansoNativePlugin {
   setSelectionToolbar(options: { enabled: boolean }): Promise<void>;
   /** Lets the user choose an app for a text, such as a translator. `available` is false without one. */
   invokeProcessText(options: { text: string }): Promise<{ available: boolean }>;
+  /**
+   * Saves a file from the web. `destination` is relative to the private files of the app. Rejects with
+   * the code `NOT_FOUND`, `TIMEOUT` or `CANCELLED`, and with none if there is no connection.
+   */
+  downloadFile(options: { url: string; destination: string }): Promise<void>;
+  /** Stops a download at once. Does nothing if there is none for this destination. */
+  cancelDownload(options: { destination: string }): Promise<void>;
+  /** `total` is -1 if the server does not say how large the file is. */
+  addListener(
+    event: 'downloadProgress',
+    listener: (status: { destination: string; received: number; total: number }) => void,
+  ): Promise<PluginListenerHandle>;
   /** Asks the user if `host` is in the local network and Android protects that. */
   requestLocalNetworkAccess(options: { host: string }): Promise<{ granted: boolean }>;
 }

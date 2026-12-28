@@ -1,8 +1,8 @@
 import { test as base, expect } from '@playwright/test';
 
 /**
- * Every test runs offline (only the local server is reachable) and fails on any console error,
- * console warning or uncaught exception.
+ * Every test runs offline (only the local server is reachable, and only for its own files) and fails
+ * on any console error, console warning or uncaught exception.
  */
 export const test = base.extend<{ problems: string[] }>({
   problems: [
@@ -15,7 +15,8 @@ export const test = base.extend<{ problems: string[] }>({
         }
       });
       await context.route(
-        (url) => url.hostname !== '127.0.0.1',
+        // The local server would pass a relayed request on to the web.
+        (url) => url.hostname !== '127.0.0.1' || url.pathname.startsWith('/relay/'),
         (route) => {
           problems.push(`network: ${route.request().url()}`);
           return route.abort();

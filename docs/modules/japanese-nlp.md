@@ -117,7 +117,7 @@ offered in books that are Japanese, of unknown language, or vertical (`isLikelyJ
 ```text
 SelectionMenu, KanjiHint -> dictionary-store.ask() -> DictionaryService.lookupWord()
   -> japaneseService.analyzeSelection()     only if the text has kana or kanji
-  -> buildLookupCandidates()                食べられなかった, 食べる, たべる; kanji: 食
+  -> buildLookupCandidates()                食べられなかった, 食べる, たべる; kanji: 食; walked, walk
   -> DictionaryDbAdapter.query()            one query per pack for all candidates, one for the kanji
   -> rankEntries()                          best candidate, reading in this sentence, how common
   -> panel `dictionary` -> DictSheet
@@ -127,13 +127,14 @@ SelectionMenu, KanjiHint -> dictionary-store.ask() -> DictionaryService.lookupWo
 | --------------------------------- | --------------------------------------------------------------- |
 | `core/dictionary.ts`              | Candidates, order of results, what a pack looks like, safe ids  |
 | `adapters/database/*dictionaries` | Opens packs ([decision 054](../DECISIONS.md)). Always read-only |
-| `services/dictionary-service.ts`  | Adds, lists, switches off and deletes packs; looks words up     |
-| `store/pack-store.ts`             | Packs in the settings, with progress and messages               |
+| `core/english-forms.ts`           | Base forms by rule: harbours → harbour, taller → tall           |
+| `services/dictionary-service.ts`  | Installs, lists, switches off and deletes packs; looks words up |
+| `store/pack-store.ts`             | Packs, the running installation, progress and messages          |
 | `store/dictionary-store.ts`       | What the sheet shows. Belongs to the open book                  |
 | `scripts/build-dict-db.ts`        | Builds packs                                                    |
 
 - **Packs** are listed in the setting `dictPacks`. The file is written first and the list last, so a listed pack always has its
-  file. Kanso never downloads one by itself.
+  file. Kanso never downloads one without a tap.
 - **A pack with the same id** replaces the older one in its place, and is switched on.
 - **Order**: packs in the language of the text come first, then in the order in which they were added.
 - **Homophones** only appear if the word was written in kana, or if nothing else was found. For 行く, nobody wants to see 逝く.
@@ -145,7 +146,53 @@ Measured with JMdict and KANJIDIC2 of 2026-12-28 (336,973 rows): at most 0.2 ms 
 is there about 50 ms after the 200 ms that the search field waits for more letters. The first one in a book takes 0.6 s, because
 the analyzer has to be loaded.
 
-### Building a pack
+### English
+
+Only if the text can be English and the pack is, `findEnglishCandidates()` adds base forms behind the word itself: first the irregular
+ones from the pack (`form:went`, [decision 062](../DECISIONS.md)), then those by rule. The sheet says "went → go" only if the word itself
+was not found. For "left", both are shown.
+
+There is nothing like that for French or Spanish. Verbs have to be looked up in their base form there.
+
+### Installing a pack from the catalog
+
+```text
+DictSheet, DictionarySettings -> PackInstall -> pack-store.install() -> DictionaryService.installCatalogPack()
+  downloading   HttpAdapter.download() -> incoming/dictionary-source-<n>
+  unpacking     dict-builder-client -> dict-builder.worker.ts: gzip, ZIP or .tar.xz, piece by piece
+  compiling       JmdictReader, WordnetReader or FreedictReader -> PackWriter
+  saving        stage(), check, commit() -> dictPacks -> pack-store.packs -> DictSheet looks the word up again
+```
+
+| File                                          | Purpose                                                               |
+| --------------------------------------------- | --------------------------------------------------------------------- |
+| `core/dictionary-catalog.ts`                  | The catalog, `findRecommendedPacksForLanguage()`, the FreeDict list   |
+| `core/dictionary-sources.ts`                  | Allowed addresses, for the page and for the relay in `vite.config.ts` |
+| `core/jmdict.ts`, `wordnet.ts`, `freedict.ts` | One reader per format. They take text in pieces of any size           |
+| `core/dict-pack.ts`                           | Tables, indexes and rows of a pack                                    |
+| `workers/dict-builder/build-pack.ts`          | Unpacks the files and feeds the readers                               |
+| `workers/dict-builder/pack-writer.ts`         | Rows in one transaction, then the indexes, then the finished file     |
+| `services/dict-builder-client.ts`             | One worker per build, ended when it is done or cancelled              |
+| `components/common/PackInstall.tsx`           | Button with the size, progress, "Cancel", what went wrong             |
+| `android/…/Downloads.kt`                      | Downloads that can be cancelled                                       |
+
+- **What is offered**: `findGap()` compares the language of the word with the installed packs. Text with kana or kanji counts as Japanese,
+  except in a Chinese book. A pack that is only switched off is not offered again.
+- **Only one at a time.** The other buttons are disabled meanwhile.
+- **Closing the sheet or the book** does not stop an installation. `release()` waits for a pack that is being checked.
+- **A new version of a source** needs a change of the catalog: address, size, words and version. FreeDict's list also brings newer versions
+  of its dictionaries.
+- **Another source** needs a reader in `core/`, a branch in `build-pack.ts`, and its address in `dictionary-sources.ts`.
+
+Measured with the real files, including the download at that moment:
+
+| Pack             | Chromium on the desktop    | Pixel 10 Pro               |
+| ---------------- | -------------------------- | -------------------------- |
+| English          | 4 s, of which 2 s download | 5 s, of which 1 s download |
+| Japanese         | 23 s, 18 s                 | 16 s, 4 s                  |
+| German – English | 36 s, 26 s                 | 22 s, 2 s                  |
+
+### Building a pack by hand
 
 ```sh
 pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
@@ -191,6 +238,9 @@ SelectionMenu -> translation-store.translate() -> translatePassage()
 ## Testing
 
 - `synthetic-dictionary.ts` builds small packs with the real compiler. There is no pack in the repository.
+- `dictionary-install.test.ts` goes from downloaded files to an answer, with the real worker code, SQLite and libarchive. Its files come
+  from `dictionary-sources.ts` in `tests/fixtures`. It also cancels in every phase and damages every format.
+- `tests/e2e/fixtures.ts` refuses every `/relay/` request that a test has not mocked. Otherwise the dev server would pass it on.
 - `in-thread-dictionary-client.ts` replaces the worker for dictionaries, with the real SQLite.
 - `dictionary-and-translate.spec.ts` covers the whole way in the browser. All services are mocked.
 
@@ -209,3 +259,5 @@ SelectionMenu -> translation-store.translate() -> translatePassage()
 - Vertical text needs a font that is made for it. If Linux only has WenQuanYi Zen Hei, kanji have no height: they lie on
   top of each other, and can be neither read nor tapped. Noto CJK, which Android uses as well, is fine.
 - Comics have no text, so there are no hints.
+- FreeDict has several rows for a word if its authors list the translations one by one. They are shown in the order of the source.
+- Android may stop a download if Kanso stays in the background for long. It then has to be started again.

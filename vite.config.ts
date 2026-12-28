@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type ProxyOptions } from 'vite';
 import packageJson from './package.json' with { type: 'json' };
+import { DICTIONARY_SOURCES, relayPattern, withoutRelay } from './src/core/dictionary-sources';
 
 /**
  * Android's build tools unpack every `.gz` asset and drop the ending, so the app would not find the
@@ -14,20 +15,36 @@ const assetFileNames = ({ names }: { names: string[] }) =>
     : 'assets/[name]-[hash][extname]';
 
 /**
- * Browsers may not talk to DeepL directly, so the desktop app asks its own server to do that. Only
- * translating is passed on. See `src/adapters/http/web-http.ts`.
+ * Sends a request on to a server that refuses those of web pages. Neither that server nor anybody else
+ * learns where it comes from.
  */
-const relays: Record<string, ProxyOptions> = {
-  '^/relay/deepl/v2/translate$': {
-    target: 'https://api-free.deepl.com',
-    changeOrigin: true,
-    rewrite: (path) => path.replace('/relay/deepl', ''),
-    configure: (proxy) => {
-      proxy.on('proxyReq', (request) => {
-        for (const header of ['origin', 'referer', 'cookie']) request.removeHeader(header);
-      });
-    },
+const passOn = (options: ProxyOptions): ProxyOptions => ({
+  ...options,
+  changeOrigin: true,
+  configure: (proxy) => {
+    proxy.on('proxyReq', (request) => {
+      for (const header of ['origin', 'referer', 'cookie']) request.removeHeader(header);
+    });
   },
+});
+
+/** Only translating, and only these dictionaries. See `src/adapters/http/web-http.ts`. */
+const relays: Record<string, ProxyOptions> = {
+  '^/relay/deepl/v2/translate$': passOn({
+    target: 'https://api-free.deepl.com',
+    rewrite: (path) => path.replace('/relay/deepl', ''),
+  }),
+  ...Object.fromEntries(
+    DICTIONARY_SOURCES.map((source) => [
+      relayPattern(source),
+      passOn({
+        target: `https://${source.host}`,
+        rewrite: (path) => withoutRelay(path, source),
+        // Answers with 404 instead.
+        bypass: ({ method }) => (method === 'GET' || method === 'HEAD' ? undefined : false),
+      }),
+    ]),
+  ),
 };
 
 export default defineConfig({

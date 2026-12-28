@@ -3,16 +3,17 @@ import { AndroidHttp } from '@/adapters/http/android-http';
 import { HttpError } from '@/adapters/http/types';
 import { WebHttp } from '@/adapters/http/web-http';
 
-const { plugin, http, filesystem } = vi.hoisted(() => ({
-  plugin: { requestLocalNetworkAccess: vi.fn() },
+const { plugin, http } = vi.hoisted(() => ({
+  plugin: {
+    requestLocalNetworkAccess: vi.fn(),
+    downloadFile: vi.fn(),
+    cancelDownload: vi.fn(),
+    addListener: vi.fn(),
+  },
   http: { request: vi.fn() },
-  filesystem: { mkdir: vi.fn(), downloadFile: vi.fn(), addListener: vi.fn() },
 }));
 vi.mock('@capacitor/core', () => ({ registerPlugin: () => plugin, CapacitorHttp: http }));
-vi.mock('@capacitor/filesystem', () => ({
-  Filesystem: filesystem,
-  Directory: { Data: 'DATA' },
-}));
+vi.mock('@capacitor/filesystem', () => ({ Directory: { Data: 'DATA' } }));
 
 const DEEPL = 'https://api-free.deepl.com/v2/translate';
 const REQUEST = {
@@ -105,6 +106,62 @@ describe('in a browser', () => {
     expect(await problemOf(missing)).toBe('not-found');
     expect(writeAppFile).not.toHaveBeenCalled();
   });
+
+  it('reads a list that everybody may read', async () => {
+    answer.mockResolvedValueOnce(json(['list']));
+    expect(await web.get('https://freedict.org/freedict-database.json')).toBe('["list"]');
+    expect(answer.mock.calls[0]?.[0]).toBe('https://freedict.org/freedict-database.json');
+    answer.mockResolvedValueOnce(json('gone', 404));
+    expect(await problemOf(web.get('https://example.org/'))).toBe('not-found');
+    answer.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await problemOf(web.get('https://example.org/'))).toBe('unreachable');
+  });
+
+  const WORDNET = 'https://en-word.net/downloads/english-wordnet-2026-json.zip';
+  const downloadWordnet = (signal?: AbortSignal) =>
+    web.download(WORDNET, 'incoming/a', () => undefined, signal);
+
+  it('asks its own server for the dictionaries that refuse web pages', async () => {
+    const headers = { 'content-type': 'application/zip' };
+    answer.mockResolvedValueOnce(new Response(Uint8Array.of(1), { headers }));
+    await downloadWordnet();
+    const [url, options] = answer.mock.calls[0] ?? [];
+    expect(url).toBe('/relay/dictionary/en-word.net/downloads/english-wordnet-2026-json.zip');
+    expect(options).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+    expect(writeAppFile).toHaveBeenCalledExactlyOnceWith('incoming/a', Uint8Array.of(1));
+  });
+
+  it('never takes a page for a dictionary', async () => {
+    // Every server without the relay answers with the app itself.
+    const headers = { 'content-type': 'text/html;charset=utf-8' };
+    answer.mockResolvedValueOnce(new Response('<!doctype html>', { headers }));
+    expect(await problemOf(downloadWordnet())).toBe('blocked');
+    answer.mockResolvedValueOnce(new Response('', { status: 404, headers }));
+    expect(await problemOf(downloadWordnet())).toBe('blocked');
+    answer.mockResolvedValueOnce(new Response('', { status: 502 }));
+    expect(await problemOf(downloadWordnet())).toBe('unreachable');
+    answer.mockResolvedValueOnce(new Response('', { status: 404 }));
+    expect(await problemOf(downloadWordnet())).toBe('not-found');
+    expect(writeAppFile).not.toHaveBeenCalled();
+  });
+
+  it('stops a download as soon as nobody wants it', async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    // The first piece arrives, and then nothing.
+    const body = new ReadableStream({
+      start: (stream) => {
+        stream.enqueue(Uint8Array.of(1));
+        signal.addEventListener('abort', () => stream.error(signal.reason));
+      },
+    });
+    answer.mockResolvedValueOnce(new Response(body));
+    const download = downloadWordnet(signal);
+    controller.abort();
+    await expect(download).rejects.toBe(signal.reason);
+    expect(answer.mock.calls[0]?.[1]?.signal).toBe(signal);
+    expect(writeAppFile).not.toHaveBeenCalled();
+  });
 });
 
 describe('on Android', () => {
@@ -113,8 +170,9 @@ describe('on Android', () => {
   beforeEach(() => {
     plugin.requestLocalNetworkAccess.mockReset().mockResolvedValue({ granted: true });
     http.request.mockReset();
-    filesystem.mkdir.mockReset().mockRejectedValue(new Error('exists'));
-    filesystem.downloadFile.mockReset().mockResolvedValue({});
+    plugin.downloadFile.mockReset().mockResolvedValue(undefined);
+    plugin.cancelDownload.mockReset().mockResolvedValue(undefined);
+    plugin.addListener.mockReset().mockResolvedValue({ remove: () => Promise.resolve() });
   });
 
   it('lets the app make the request, and returns every answer as text', async () => {
@@ -158,35 +216,67 @@ describe('on Android', () => {
     expect(await problemOf(android.post(REQUEST))).toBe(problem);
   });
 
+  it('reads a list', async () => {
+    http.request.mockResolvedValueOnce({ status: 200, data: ['parsed'] });
+    expect(await android.get('https://example.org/list.json')).toBe('["parsed"]');
+    expect(http.request.mock.calls[0]?.[0]).toMatchObject({ method: 'GET' });
+    http.request.mockResolvedValueOnce({ status: 404, data: 'gone' });
+    expect(await problemOf(android.get('https://example.org/list.json'))).toBe('not-found');
+  });
+
   it('downloads straight into a file, and only reports its own progress', async () => {
     const remove = vi.fn(() => Promise.resolve());
     let report: (status: unknown) => void = () => undefined;
-    filesystem.addListener.mockImplementation((_: string, listener: typeof report) => {
+    plugin.addListener.mockImplementation((_: string, listener: typeof report) => {
       report = listener;
       return Promise.resolve({ remove });
     });
     const url = 'https://example.org/a.db';
-    filesystem.downloadFile.mockImplementation(() => {
-      report({ url: 'https://example.org/other', bytes: 1, contentLength: 1 });
-      report({ url, bytes: 5, contentLength: 10 });
-      report({ url, bytes: 6, contentLength: -1 });
-      return Promise.resolve({});
+    const destination = 'app-files/incoming/dictionary.db';
+    plugin.downloadFile.mockImplementation(() => {
+      report({ destination: 'app-files/incoming/other', received: 1, total: 1 });
+      report({ destination, received: 5, total: 10 });
+      report({ destination, received: 6, total: -1 });
+      return Promise.resolve();
     });
     const onProgress = vi.fn();
     await android.download(url, 'incoming/dictionary.db', onProgress);
-    expect(filesystem.downloadFile.mock.calls[0]?.[0]).toMatchObject({
-      url,
-      path: 'app-files/incoming/dictionary.db',
-      directory: 'DATA',
-      progress: true,
-    });
+    expect(plugin.downloadFile).toHaveBeenCalledExactlyOnceWith({ url, destination });
+    expect(plugin.addListener.mock.calls[0]?.[0]).toBe('downloadProgress');
     expect(onProgress.mock.calls).toEqual([
       [5, 10],
       [6, null],
     ]);
 
-    filesystem.downloadFile.mockRejectedValue(javaError('FileNotFoundException'));
+    plugin.downloadFile.mockRejectedValue(javaError('NOT_FOUND'));
     expect(await problemOf(android.download(url, 'incoming/a', onProgress))).toBe('not-found');
     expect(remove).toHaveBeenCalledTimes(2);
+    plugin.downloadFile.mockRejectedValue(javaError('TIMEOUT'));
+    expect(await problemOf(android.download(url, 'incoming/a', onProgress))).toBe('timeout');
+    expect(plugin.cancelDownload).not.toHaveBeenCalled();
+  });
+
+  it('stops the download of the app itself', async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    plugin.downloadFile.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          plugin.cancelDownload.mockImplementation(() => {
+            reject(javaError('CANCELLED'));
+            return Promise.resolve();
+          });
+          controller.abort();
+        }),
+    );
+    const download = android.download('https://example.org/', 'incoming/a', vi.fn(), signal);
+    await expect(download).rejects.toMatchObject({ name: 'AbortError' });
+    const destination = 'app-files/incoming/a';
+    expect(plugin.cancelDownload).toHaveBeenCalledExactlyOnceWith({ destination });
+
+    plugin.downloadFile.mockClear();
+    const late = android.download('https://example.org/', 'incoming/a', vi.fn(), signal);
+    await expect(late).rejects.toBe(signal.reason);
+    expect(plugin.downloadFile).not.toHaveBeenCalled();
   });
 });

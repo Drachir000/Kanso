@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page, Route } from '@playwright/test';
+import { buildJmdictFiles, buildWordnetZip, POLISH_TAR_XZ } from '../fixtures/dictionary-sources';
 import { buildEnglishPack, buildJapanesePack } from '../fixtures/synthetic-dictionary';
 import { KANJI_BOOK } from '../fixtures/synthetic-epub';
 import { allBooks, chapterFrames, epubFile, importBooks, runSql } from './book-helpers';
@@ -58,8 +59,8 @@ async function openBook(page: Page): Promise<void> {
   await openAgain(page);
 }
 
-async function openAgain(page: Page): Promise<void> {
-  await allBooks(page).getByRole('button', { name: KANJI_BOOK.title }).first().click();
+async function openAgain(page: Page, title: string = KANJI_BOOK.title): Promise<void> {
+  await allBooks(page).getByRole('button', { name: title }).first().click();
   await waitForBook(page);
 }
 
@@ -198,7 +199,7 @@ test('keeps words with their sentence, and exports them for Anki', async ({ page
 test('says how to get a dictionary, and answers once it is there', async ({ page }) => {
   await openBook(page);
   await select(page, INFLECTED, 'Dictionary');
-  await expect(dictionary(page)).toContainText('No dictionary installed');
+  await expect(dictionary(page)).toContainText('No Japanese dictionary installed');
   await button(page, 'Dictionary settings').click();
   await expect(page.getByRole('heading', { name: 'Dictionaries' })).toBeFocused();
   await importPack(page, packFile('dict_jmdict-test.db', await buildJapanesePack()));
@@ -250,6 +251,193 @@ test('manages several dictionaries', async ({ page }) => {
   await openBookAgain(page);
   await select(page, INFLECTED, 'Dictionary');
   await expect(dictionary(page)).toContainText('All dictionaries are turned off');
+});
+
+const HARBOUR_BOOK = {
+  title: 'The Two Harbours',
+  language: 'en-GB',
+  chapterTexts: [['The ships lay in two harbours. Nobody went ashore.']],
+} as const;
+const WORDNET = '**/relay/dictionary/en-word.net/downloads/english-wordnet-2026-json.zip';
+const DOWNLOAD_ENGLISH = 'Download English Dictionary (9.4 MB)';
+
+const file = (bytes: Uint8Array | undefined, contentType: string) => ({
+  body: Buffer.from(bytes ?? []),
+  contentType,
+});
+
+async function openEnglishBook(page: Page): Promise<void> {
+  await page.goto('/#/');
+  await importBooks(page, epubFile('harbours.epub', HARBOUR_BOOK));
+  await openAgain(page, HARBOUR_BOOK.title);
+}
+
+test('installs the dictionary for the language of the book with one tap', async ({ page }) => {
+  const zip = buildWordnetZip();
+  let requests = 0;
+  let send = () => {};
+  const isSent = new Promise<void>((resolve) => (send = resolve));
+  await page.route(WORDNET, async (route) => {
+    requests += 1;
+    await isSent;
+    await route.fulfill(file(zip, 'application/zip'));
+  });
+  await openEnglishBook(page);
+  await select(page, 'harbours', 'Dictionary');
+  const offer = dictionary(page).getByRole('region', { name: 'English dictionary' });
+  await expect(offer).toContainText('No English dictionary installed');
+  await expect(offer).toContainText('Open English WordNet, about 140,000 words, CC BY 4.0.');
+  // Nothing is downloaded without that tap.
+  expect(requests).toBe(0);
+
+  // Preparing such a small dictionary is over in a moment.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    new MutationObserver(() => {
+      const label = document.querySelector('progress')?.getAttribute('aria-label');
+      if (label) document.documentElement.dataset.phases = [...seen.add(label)].join(' ');
+    }).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  await offer.getByRole('button', { name: DOWNLOAD_ENGLISH }).click();
+  await expect(offer.getByRole('progressbar', { name: 'Downloading…' })).toBeVisible();
+  await expect(offer.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  send();
+
+  // The answer comes without asking again.
+  await expect(dictionary(page)).toContainText('harbours → harbour');
+  const entries = dictionary(page).getByRole('article');
+  await expect(entries.nth(0)).toContainText('a place where ships are safe');
+  await expect(entries.nth(1)).toContainText('keep in one’s mind');
+  await expect(offer).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-phases',
+    'Downloading… Preparing dictionary…',
+  );
+
+  await page.getByRole('searchbox').fill('went');
+  await expect(dictionary(page)).toContainText('went → go');
+  await page.getByRole('searchbox').fill('lighthouse');
+  await expect(dictionary(page).getByRole('article')).toContainText('guides ships');
+  expect(requests).toBe(1);
+});
+
+test('can cancel a download, and explains why one did not work', async ({ page, problems }) => {
+  await openEnglishBook(page);
+  await select(page, 'harbours', 'Dictionary');
+  const start = button(page, DOWNLOAD_ENGLISH);
+
+  // Never answers.
+  await page.route(WORDNET, () => undefined);
+  const cancelled = page.waitForEvent('requestfailed');
+  await start.click();
+  await button(page, 'Cancel').click();
+  await cancelled;
+  await expect(start).toBeEnabled();
+  await expect(dictionary(page).getByRole('alert')).toHaveCount(0);
+
+  // A server that only has the files of the app.
+  await page.route(WORDNET, (route) => route.fulfill(file(undefined, 'text/html')));
+  await start.click();
+  await expect(dictionary(page).getByRole('alert')).toContainText('start Kanso on this computer');
+
+  const damaged = buildWordnetZip().slice(0, 500);
+  await page.route(WORDNET, (route) => route.fulfill(file(damaged, 'application/zip')));
+  await start.click();
+  await expect(dictionary(page).getByRole('alert')).toContainText('Couldn’t prepare');
+  expect(problems.splice(0)).toEqual([expect.stringContaining('Could not build the dictionary')]);
+
+  await page.route(WORDNET, (route) => route.fulfill(file(buildWordnetZip(), 'application/zip')));
+  await start.click();
+  await expect(dictionary(page).getByRole('article').first()).toContainText('ships are safe');
+});
+
+test('installs a dictionary in the settings, which then works offline', async ({ page }) => {
+  const [words, kanji] = buildJmdictFiles();
+  const requests: string[] = [];
+  await page.route('**/relay/dictionary/www.edrdg.org/**', (route) => {
+    const path = new URL(route.request().url()).pathname.replace('/relay/dictionary/', '');
+    requests.push(path);
+    return route.fulfill(file(path.endsWith('JMdict_e.gz') ? words : kanji, 'application/x-gzip'));
+  });
+  await openSettings(page);
+  const available = dictionaries(page).getByRole('region', { name: 'Available' });
+  const installed = dictionaries(page).getByRole('region', { name: 'Installed' });
+  const name = 'JMdict (Japanese – English)';
+  const offer = available.getByRole('listitem', { name });
+  await expect(offer).toContainText('Japanese · about 340,000 words · EDRDG · CC BY-SA 4.0');
+  await expect(installed).toHaveCount(0);
+  await offer.getByRole('button', { name: `Install ${name} (12 MB)` }).click();
+  await expect(installed.getByRole('article', { name })).toContainText('17 words · 5 kanji');
+  await expect(offer).toHaveCount(0);
+  await expect(toast(page)).toContainText(`Added “${name}”.`);
+  expect(requests).toEqual([
+    'www.edrdg.org/pub/Nihongo/JMdict_e.gz',
+    'www.edrdg.org/kanjidic/kanjidic2.xml.gz',
+  ]);
+
+  await page.reload();
+  await expect(installed.getByRole('article', { name })).toContainText('edrdg.org');
+  await expect(available.getByRole('listitem', { name: 'Open English WordNet' })).toBeVisible();
+  await openBook(page);
+  await select(page, INFLECTED, 'Dictionary');
+  await expect(dictionary(page).getByRole('article', { name: '食べる' })).toBeVisible();
+  await expect(dictionary(page).getByRole('region', { name: 'Kanji' })).toContainText('eat, food');
+  expect(requests).toHaveLength(2);
+});
+
+test('finds dictionaries for other languages', async ({ page }) => {
+  const LIST = 'https://freedict.org/freedict-database.json';
+  const ARCHIVE = 'dictionaries/pol-eng/0.1/freedict-pol-eng-0.1.src.tar.xz';
+  const dictionaryOf = (pair: string, path: string) => ({
+    name: pair,
+    headwords: '2',
+    releases: [
+      {
+        URL: `https://download.freedict.org/${path}`,
+        platform: 'src',
+        size: '740',
+        version: '0.1',
+      },
+    ],
+  });
+  let requests = 0;
+  await page.route(LIST, (route) => {
+    requests += 1;
+    return route.fulfill({
+      json: [
+        dictionaryOf('pol-eng', ARCHIVE),
+        dictionaryOf('cym-eng', ARCHIVE.replaceAll('pol', 'cym')),
+        { software: {} },
+      ],
+      headers: { 'access-control-allow-origin': '*' },
+    });
+  });
+  await page.route(`**/relay/dictionary/download.freedict.org/${ARCHIVE}`, (route) =>
+    route.fulfill(file(POLISH_TAR_XZ, 'application/x-xz')),
+  );
+  await openSettings(page);
+  await expect(dictionaries(page).getByText('German – English')).toBeVisible();
+  expect(requests).toBe(0);
+  await button(page, 'Browse more languages').click();
+  await expect(dictionaries(page).getByText('Welsh – English')).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Find a language' }).fill('pol');
+  await expect(dictionaries(page).getByText('Welsh – English')).toHaveCount(0);
+  await button(page, 'Install Polish – English (740 B)').click();
+  const row = dictionaries(page).getByRole('article', { name: 'Polish – English' });
+  await expect(row).toContainText('Licensed under the Test License.');
+  await expect(dictionaries(page)).toContainText('No dictionary found.');
+  expect(requests).toBe(1);
+});
+
+test('only passes dictionaries on, and only when they are downloaded', async ({ page }) => {
+  // The first one is allowed, but nobody can send anything there. None of these leaves the computer.
+  const relay = '/relay/dictionary/';
+  const allowed = await page.request.post(`${relay}www.edrdg.org/pub/Nihongo/JMdict_e.gz`);
+  expect(allowed.status()).toBe(404);
+  for (const path of ['www.edrdg.org/', 'www.edrdg.org/pub/Nihongo/JMdict.gz', 'example.org/']) {
+    // The page of the app.
+    expect(await (await page.request.get(relay + path)).text()).toContain('<div id="root">');
+  }
 });
 
 async function openBookAgain(page: Page): Promise<void> {

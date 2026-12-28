@@ -9,6 +9,7 @@
 | `android-native.ts` | The adapter on Android                                           |
 | `web-native.ts`     | The same in a browser                                            |
 | `DeviceFiles.kt`    | Files of the device, by real path or `content://` address        |
+| `Downloads.kt`      | Downloads into the app files                                     |
 
 ## Rules
 
@@ -45,6 +46,16 @@ plugin of Capacitor. File managers and editors such as Obsidian find it there.
 - The time in the name keeps earlier exports, which the reader may have edited ([decision 037](../DECISIONS.md)).
 
 In a browser, the same file is a download.
+
+## Downloads
+
+`Downloads.kt` writes straight to the disk, so a dictionary of 18 MB never passes the bridge. `AndroidHttp.download()` uses it.
+
+- Every download has a thread and a connection of its own. `cancelDownload()` closes the connection, which ends it at once, even while
+  the server is silent.
+- The file is called `<name>.partial` until it is complete. After a failure or a cancellation it is deleted.
+- `downloadProgress` goes to every listener, so each one has to compare `destination`.
+- [Decision 061](../DECISIONS.md) says why this is not `Filesystem.downloadFile()`.
 
 ## Selected text
 

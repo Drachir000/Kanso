@@ -1,11 +1,15 @@
 import { Bookmark, BookMarked, ChevronRight } from 'lucide-react';
 import { useEffect } from 'react';
 import { IconButton } from '@/components/common/IconButton';
+import { PackInstall } from '@/components/common/PackInstall';
 import { SearchField } from '@/components/common/SearchField';
 import { SMALL_BUTTON } from '@/components/common/styles';
 import type { KanjiEntry } from '@/core/dictionary';
-import type { LookupEntry, WordLookup } from '@/services/dictionary-service';
+import { describeWordCount } from '@/core/dictionary-catalog';
+import { languageName } from '@/core/library-filter';
+import type { DictionaryGap, LookupEntry, WordLookup } from '@/services/dictionary-service';
 import { toVocab, useDictionaryStore } from '@/store/dictionary-store';
+import { usePackStore } from '@/store/pack-store';
 import { useUiStore } from '@/store/ui-store';
 import { findSaved, useVocabStore } from '@/store/vocab-store';
 import { japaneseText, SettingsLink, WordSheet } from './WordSheet';
@@ -15,12 +19,14 @@ export function DictSheet() {
   const { term, setTerm, enter, answer, isSearching, hasFailed } = useDictionaryStore();
   const loadVocab = useVocabStore((state) => state.load);
   const replacePanel = useUiStore((state) => state.replacePanel);
-  useEffect(() => {
-    enter();
-    void loadVocab();
-  }, [enter, loadVocab]);
+  // Looks the word up again as soon as a dictionary has been installed.
+  const packs = usePackStore((state) => state.packs);
+  useEffect(() => enter(), [enter, packs]);
+  useEffect(() => void loadVocab(), [loadVocab]);
 
-  const result = answer?.result;
+  const { result, gap = null } = answer ?? {};
+  const hasEntries = result?.state === 'ready' && result.entries.length > 0;
+  const areAllOff = result?.state === 'packs-off';
   return (
     <WordSheet
       title="Dictionary"
@@ -53,25 +59,80 @@ export function DictSheet() {
             {isSearching ? 'Looking it up…' : 'Type a word to look it up.'}
           </p>
         )}
-        {result?.state === 'no-packs' && (
-          <>
-            <p>No dictionary installed</p>
-            <p className="mt-1 text-sm text-muted">
-              Add one in the settings. Then you can look up words without a connection.
-            </p>
-            <SettingsLink section="dictionaries" label="Dictionary settings" />
-          </>
-        )}
-        {result?.state === 'packs-off' && (
-          <>
-            <p>All dictionaries are turned off</p>
-            <p className="mt-1 text-sm text-muted">Turn one on to look up words.</p>
-            <SettingsLink section="dictionaries" label="Dictionary settings" />
-          </>
-        )}
         {result?.state === 'ready' && <Answer lookup={result} />}
+        {result?.state === 'no-packs' && !gap && (
+          <SetupHint title="No dictionary installed">
+            Add one in the settings. Then you can look up words without a connection.
+          </SetupHint>
+        )}
+        {areAllOff && (
+          <SetupHint title="All dictionaries are turned off">
+            Turn one on to look up words.
+          </SetupHint>
+        )}
+        {gap && !(areAllOff && gap.state === 'turned-off') && (
+          <Gap gap={gap} hasEntries={hasEntries} hasSetupHint={areAllOff} />
+        )}
       </div>
     </WordSheet>
+  );
+}
+
+function SetupHint({ title, children }: { title: string; children: string }) {
+  return (
+    <>
+      <p>{title}</p>
+      <p className="mt-1 text-sm text-muted">{children}</p>
+      <SettingsLink section="dictionaries" label="Dictionary settings" />
+    </>
+  );
+}
+
+/** Helps out if there is no dictionary for the language of the word. */
+function Gap(props: {
+  gap: DictionaryGap;
+  /** Another dictionary has an answer. */
+  hasEntries: boolean;
+  /** There is already a way to the settings. */
+  hasSetupHint: boolean;
+}) {
+  const { gap, hasEntries, hasSetupHint } = props;
+  const language = languageName(gap.language);
+  if (gap.state === 'missing' && gap.pack) {
+    const { name, wordCount, license } = gap.pack;
+    return (
+      <>
+        <section
+          aria-label={`${language} dictionary`}
+          className="my-3 rounded-xl border border-line p-4 first:mt-0"
+        >
+          <p>No {language} dictionary installed</p>
+          <p className="mt-1 text-sm text-muted">
+            {name}, {describeWordCount(wordCount)}, {license}. Works without a connection once it’s
+            installed.
+          </p>
+          <PackInstall pack={gap.pack} label={`Download ${language} Dictionary`} />
+        </section>
+        {!hasEntries && !hasSetupHint && (
+          <SettingsLink section="dictionaries" label="Dictionary settings" />
+        )}
+      </>
+    );
+  }
+  // An answer from another dictionary may be all that the reader wanted.
+  if (hasEntries || hasSetupHint) return null;
+  return (
+    <div className="mt-3 first:mt-0">
+      {gap.state === 'missing' ? (
+        <SetupHint title={`No ${language} dictionary installed`}>
+          You may find one in the settings, under “Browse more languages”.
+        </SetupHint>
+      ) : (
+        <SetupHint title={`Your ${language} dictionary is turned off`}>
+          Turn it on to look up words.
+        </SetupHint>
+      )}
+    </div>
   );
 }
 

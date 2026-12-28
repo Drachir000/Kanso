@@ -41,6 +41,37 @@
     outline: 2px solid var(--kanso-accent);
     outline-offset: 2px;
   }
+
+  /*
+   * Browsers ignore `accent-color` for a bar without its native look, and it has lost that as soon
+   * as any style touches its border. Then Chromium would paint it green.
+   */
+  progress {
+    appearance: none;
+    background-color: var(--kanso-border);
+  }
+  progress::-webkit-progress-bar {
+    background-color: var(--kanso-border);
+  }
+  progress::-webkit-progress-value {
+    background-color: var(--kanso-accent);
+  }
+  progress::-moz-progress-bar {
+    background-color: var(--kanso-accent);
+  }
+  /* Nobody knows how long it takes, only that something happens. */
+  progress:indeterminate {
+    animation: breathe 1.2s ease-in-out infinite alternate;
+  }
+  progress:indeterminate::-webkit-progress-bar {
+    background-color: var(--kanso-accent);
+  }
+}
+
+@keyframes breathe {
+  from {
+    opacity: 0.25;
+  }
 }
 
 @keyframes fade-in {

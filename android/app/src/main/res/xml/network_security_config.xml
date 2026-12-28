@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Unencrypted HTTP is allowed because servers at home rarely speak anything else, and Android cannot
-    limit it to addresses in the local network. Only addresses that the reader has typed are ever
-    used, and the settings say when one of them is not encrypted.
+    limit it to addresses in the local network. Only an address that the reader has typed can be such a
+    one, and the settings say so. Everything that Kanso knows by itself, such as the dictionaries, is
+    encrypted.
 
     fast-sql also serves the database to the WebView through a local HTTP server.
 

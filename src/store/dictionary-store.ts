@@ -4,6 +4,7 @@ import { normalizeQuery } from '@/core/search-text';
 import type { LibraryBook } from '@/services/library-service';
 import {
   dictionaryService,
+  type DictionaryGap,
   type LookupEntry,
   type LookupResult,
 } from '@/services/dictionary-service';
@@ -20,14 +21,19 @@ interface DictionaryState {
   /** The sentence that the reader came from. */
   context: SentenceContext | null;
   /** The last answer, with the term that it belongs to. */
-  answer: { term: string; result: LookupResult } | null;
+  answer: {
+    term: string;
+    result: LookupResult;
+    /** Whether there is no dictionary for the language of the term. */
+    gap: DictionaryGap | null;
+  } | null;
   isSearching: boolean;
   hasFailed: boolean;
   /** Prepares looking up words in a book. Returns a function that frees all memory. */
   openDictionary: (book: LookupBook) => () => void;
   /** Opens the sheet with a word from the book. */
   ask: (term: string, context: SentenceContext | null) => void;
-  /** Has to be called when the sheet appears. A dictionary may have been added since the last time. */
+  /** Has to be called when the sheet appears, and whenever the dictionaries have changed. */
   enter: () => void;
   setTerm: (term: string) => void;
 }
@@ -53,10 +59,13 @@ export const useDictionaryStore = create<DictionaryState>()((set, get) => {
     set({ isSearching: true });
     try {
       const place = findInContext(term, context);
-      const languageHint = book?.language ?? '';
-      const result = await dictionaryService.lookupWord({ text: term, languageHint, ...place });
+      const query = { text: term, languageHint: book?.language ?? '', ...place };
+      const [result, gap] = await Promise.all([
+        dictionaryService.lookupWord(query),
+        dictionaryService.findGap(query),
+      ]);
       if (question === latest) {
-        set({ answer: { term, result }, isSearching: false, hasFailed: false });
+        set({ answer: { term, result, gap }, isSearching: false, hasFailed: false });
       }
     } catch (error) {
       if (question !== latest) return;
