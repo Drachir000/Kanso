@@ -117,11 +117,12 @@ offered in books that are Japanese, of unknown language, or vertical (`isLikelyJ
   appear and go away, `text-context.test.ts` what a tap means.
 - `kanji-hints.spec.ts` compares the hint with the box of the word, in all three layouts, on the dev server and on the
   production build. It also proves that nothing is loaded and no markup changes.
+- `VERTICAL_KANJI_BOOK` brings its own font, because the machines of CI only have WenQuanYi Zen Hei for vertical text.
 - Timers do not run inside of a chapter, not even in `evaluate()`: its scripts are blocked. Wait outside.
 
 ## Known limits
 
 - IPAdic is good but not perfect. 日本 alone is にっぽん, 三百 is さん + ひゃく, and names are often guessed.
-- The position of a hint is tested with fonts that have vertical metrics. Some Linux systems have none for Chinese, where
-  vertical text cannot even be selected.
+- Vertical text needs a font that is made for it. If Linux only has WenQuanYi Zen Hei, kanji have no height: they lie on
+  top of each other, and can be neither read nor tapped. Noto CJK, which Android uses as well, is fine.
 - Comics have no text, so there are no hints.

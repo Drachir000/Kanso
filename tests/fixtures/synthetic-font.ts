@@ -62,20 +62,25 @@ function boxGlyph(): Uint8Array {
   );
 }
 
-function characterMap(): Uint8Array {
+/** `others` are the codes of all characters behind `~`, in ascending order. */
+function characterMap(others: readonly number[]): Uint8Array {
   const count = LAST_CHAR - FIRST_CHAR + 1;
+  const segmentCount = others.length + 2;
   const segments = pack(
-    ...[LAST_CHAR, 0xffff].map(u16),
+    ...[LAST_CHAR, ...others, 0xffff].map(u16),
     u16(0),
-    ...[FIRST_CHAR, 0xffff].map(u16),
-    ...[0, 1].map(u16),
-    // The list of glyphs follows directly after these two offsets.
-    ...[4, 0].map(u16),
+    ...[FIRST_CHAR, ...others, 0xffff].map(u16),
+    // What leads from the code to the glyph 1.
+    ...[0, ...others.map((code) => 0x10001 - code), 1].map(u16),
+    // The list of glyphs for the first segment follows directly after these offsets.
+    ...[2 * segmentCount, ...others.map(() => 0), 0].map(u16),
     ...Array.from({ length: count }, () => u16(1)),
   );
+  const power = Math.floor(Math.log2(segmentCount));
+  const range = 2 ** power * 2;
   const subtable = pack(
     ...[4, 14 + segments.length, 0].map(u16), // format, length, language
-    ...[4, 4, 1, 0].map(u16), // two segments, and values derived from that
+    ...[2 * segmentCount, range, power, 2 * segmentCount - range].map(u16),
     segments,
   );
   return pack(u16(0), u16(1), u16(3), u16(1), u32(12), subtable);
@@ -108,11 +113,18 @@ export interface SyntheticFontOptions {
   family?: string;
   /** Adds a weight axis. Enough to be recognized, but not to be shown. */
   variable?: boolean;
+  /** These get the box as well. In vertical lines, each of them is 1 em high. */
+  characters?: string;
 }
 
 type Tables = readonly (readonly [tag: string, data: Uint8Array])[];
 
-function buildTables({ family = 'Kanso Boxes', variable }: SyntheticFontOptions): Tables {
+function buildTables(options: SyntheticFontOptions): Tables {
+  const { family = 'Kanso Boxes', variable, characters = '' } = options;
+  const others = [...new Set(characters)]
+    .map((char) => char.charCodeAt(0))
+    .filter((code) => code > LAST_CHAR)
+    .sort((a, b) => a - b);
   const glyph = boxGlyph();
   const metrics = [u16(ADVANCE), i16(BOX.left)];
   const tables: [string, Uint8Array][] = [
@@ -124,7 +136,7 @@ function buildTables({ family = 'Kanso Boxes', variable }: SyntheticFontOptions)
         zeros(10), // panose
         ...[1, 0, 0, 0].map(u32), // Basic Latin
         'TEST',
-        ...[0x40, FIRST_CHAR, LAST_CHAR].map(u16),
+        ...[0x40, FIRST_CHAR, others.at(-1) ?? LAST_CHAR].map(u16),
         ...[800, -200, 0].map(i16),
         ...[800, 200].map(u16),
         ...[1, 0].map(u32), // Latin 1
@@ -132,7 +144,7 @@ function buildTables({ family = 'Kanso Boxes', variable }: SyntheticFontOptions)
         ...[0, 0x20, 1].map(u16),
       ),
     ],
-    ['cmap', characterMap()],
+    ['cmap', characterMap(others)],
     ['glyf', glyph],
     [
       'head',

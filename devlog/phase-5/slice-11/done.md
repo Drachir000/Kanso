@@ -41,8 +41,8 @@ No change to the SQLite schema or to `android/`.
 - The APK grows from 15.3 to 31.0 MB because of the dictionary.
 - The dictionary is not always right: 日本 alone is にっぽん, 三百 is さん + ひゃく, and names are often guessed.
 - Tapping 食 in `食べられなかった` shows たべ. Selecting the whole word shows たべられなかった.
-- On Linux systems whose Chinese fonts have no vertical metrics, vertical Chinese text cannot be selected. This was already so before
-  this slice.
+- If Linux only has the font WenQuanYi Zen Hei for vertical Japanese or Chinese text, kanji lie on top of each other, and can be neither
+  read nor tapped. That is a fault of the font, and was already so before this slice. With Noto CJK everything is fine.
 
 ## Checks
 
@@ -53,6 +53,16 @@ No change to the SQLite schema or to `android/`.
 - Times on the desktop, with the production bundle: about 210 ms from switching the mode on to the first reading, about 32 ms from a
   tap to every further one.
 - Not checked: the app on a phone. The APK was built but not installed, so there are no times for the Pixel.
+
+## CI fix after the push
+
+Two tests with vertical text failed in CI, on the dev server and on the production bundle: `explains selected words in vertical books`
+and `explains words with a tap, with vertical pages`. Kanso was not the cause.
+
+- **Cause**: the machines of CI use WenQuanYi Zen Hei for Japanese. In vertical lines, its kanji have a height of 0, so there is nothing to
+  select or tap. With only the fonts of CI, the same tests failed on the desktop, too.
+- **Fix**: `VERTICAL_KANJI_BOOK` brings its own small font, made by `synthetic-font.ts`. No check was changed.
+- **Test**: with the fonts of CI and two cores, all of `kanji-hints.spec.ts` four times: 88 of 88 passed.
 
 ## How to run
 

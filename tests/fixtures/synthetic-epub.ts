@@ -1,4 +1,5 @@
 import { PHOTO, PLATE } from './images';
+import { createSyntheticTtf } from './synthetic-font';
 import { createPng } from './png';
 import { createZip, type ZipEntry } from './zip';
 
@@ -90,11 +91,25 @@ export const KANJI_BOOK = {
   ],
 } as const satisfies SyntheticEpubOptions;
 
-/** The same with vertical lines. */
+const KANJI_FONT = createSyntheticTtf({ characters: KANJI_BOOK.chapterTexts.flat().join('') });
+
+/**
+ * The same with vertical lines. It brings its own font, because not every computer has one for
+ * that: in WenQuanYi Zen Hei, for example, kanji have no height, so they all lie on top of each
+ * other and cannot be tapped.
+ */
 export const VERTICAL_KANJI_BOOK = {
   ...VERTICAL_BOOK,
   title: KANJI_BOOK.title,
   chapterTexts: KANJI_BOOK.chapterTexts,
+  styles: {
+    ...VERTICAL_BOOK.styles,
+    'main.css':
+      VERTICAL_BOOK.styles['main.css'] +
+      "@font-face { font-family: 'Kanso Boxes'; src: url(data:font/ttf;base64," +
+      `${Buffer.from(KANJI_FONT).toString('base64')}); }` +
+      "html { font-family: 'Kanso Boxes'; }",
+  },
 } as const satisfies SyntheticEpubOptions;
 
 /** Enough for a page or two, so that places in the same chapter are not all visible at once. */
