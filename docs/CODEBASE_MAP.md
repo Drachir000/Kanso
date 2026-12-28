@@ -189,6 +189,7 @@ knows no MIME type for most comic formats. Picked books are read one at a time, 
 | -------------------------------------- | ------------------------------------------------------------------ |
 | `kanso`                                | The CLI. Selects Node 24+, JDK 21 and the SDK by itself            |
 | `eslint.config.js`                     | Lint rules and layer boundaries                                    |
+| `.github/workflows/ci.yml`             | One job for checks and build, five parallel ones for browser tests |
 | `tests/unit/`                          | Vitest, Node environment by default, network disabled              |
 | `tests/unit/schema-lock.test.ts`       | Fails if migration 1 and the DDL in `SPEC.md` differ               |
 | `tests/unit/eslint-boundaries.test.ts` | Proves the layer rules fire                                        |

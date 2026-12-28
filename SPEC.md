@@ -394,7 +394,10 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 ### GitHub Actions CI (`.github/workflows/ci.yml`)
 - Triggers on `push` to `main` and `pull_request`.
 - Permissions: `contents: read`, `checks: write`.
-- Steps: Checkout → Setup Node 24 + pnpm → `pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm lint` → `pnpm test:unit` (JUnit XML) → Install Playwright Chromium → `pnpm test:e2e` (JUnit XML) → `pnpm build` → Publish test reports via `dorny/test-reporter@v3` (`use-actions-summary: 'false'` + check run summary so pass/fail test counts and failures appear directly on every commit in GitHub).
+- All jobs run in parallel and start with: Checkout → Setup Node 24 + pnpm → `pnpm install --frozen-lockfile`.
+- Job `checks`: `pnpm typecheck` → `pnpm lint` → `pnpm test:unit` (JUnit XML) → `pnpm build`.
+- Job `browser`, once per Playwright project and shard: Install Playwright Chromium → `pnpm test:e2e --project=… --shard=…` (JUnit XML). `globalTimeout` in `playwright.config.ts` stays below the time limit of the job, so a hanging test still leaves a report.
+- Every job publishes its report via `dorny/test-reporter@v3` (`use-actions-summary: 'false'` + check run summary so pass/fail test counts and failures appear directly on every commit in GitHub).
 
 ---
 

@@ -36,12 +36,13 @@ export function detectTaps(
   let press: { x: number; y: number; time: number; hadSelection: boolean } | null = null;
 
   const onPointerDown = (event: Event) => {
-    const { clientX: x, clientY: y, timeStamp: time } = event as PointerEvent;
+    // The page may still be moving under a finger that is not. Only the screen stays in place.
+    const { screenX: x, screenY: y, timeStamp: time } = event as PointerEvent;
     press = { x, y, time, hadSelection: hasSelection() };
   };
 
   const onClick = (event: Event) => {
-    const { clientX, clientY, button, detail, timeStamp } = event as MouseEvent;
+    const { clientX, clientY, screenX, screenY, button, detail, timeStamp } = event as MouseEvent;
     const start = press;
     press = null;
     const isOnImage = (event.target as Element | null)?.closest('img, svg');
@@ -53,7 +54,7 @@ export function detectTaps(
     if (event.defaultPrevented || button !== 0 || hasSelection()) return;
     if ((event.target as Element | null)?.closest(INTERACTIVE)) return;
     if (start) {
-      const drift = Math.hypot(clientX - start.x, clientY - start.y);
+      const drift = Math.hypot(screenX - start.x, screenY - start.y);
       if (start.hadSelection || drift > MAX_DRIFT_PX) return;
       if (timeStamp - start.time > MAX_PRESS_MS) return;
     }

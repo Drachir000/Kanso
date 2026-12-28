@@ -262,6 +262,8 @@ last change: Android's handles send nothing when the finger is lifted. With a mo
   when a button is touched.
 - The box moves along while scrolling. A selection that is completely out of sight is given up. Page turns alone do not
   remove one in foliate-js.
+- While a page turns, its frame moves under the finger. So `detectTaps` measures in screen coordinates how far the finger
+  moved. In those of the frame, a finger that keeps still seems to be dragging, and the tap is lost.
 - `selectionchange` arrives up to a frame later than the tap that caused it. So `detectTaps` asks the browser whether
   something is selected and never relies on the last report.
 

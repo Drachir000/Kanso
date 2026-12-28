@@ -56,10 +56,26 @@ No change to the SQLite schema, and none to Android files.
 
 An earlier complete run had one failure: `storage.spec.ts`, "explains when another tab has the library open". The app waits 3 seconds
 for the other tab, and the test allows 5 in total, which was too little with all tests running at once. The message takes 3.30 seconds
-with and without this slice, so it is not caused by it. The test is unchanged and may fail again on a busy computer.
+with and without this slice, so it is not caused by it. It has more time since the fix below.
 
 **Not checked on the phone.** The APK was built but not installed. Nobody has tried yet: indexing on Android's SQLCipher, how
 long that takes there, and the new menu and panels by touch.
+
+## Fix afterwards: CI
+
+The CI run of this slice was cancelled twice, by the 20-minute limit of the job. No test hung or failed. The runners have two cores, so
+Playwright runs one test at a time, and 278 tests took a little more than the 18 minutes that were left. The run of slice 08
+had already taken 19 minutes and 46 seconds.
+
+- The browser tests run in five parallel jobs: three for the dev server, two for the production bundle. Types, lint, unit tests and
+  build are a job of their own. Each publishes its own report. Every test still runs exactly once.
+- Playwright stops after 12 minutes on CI. Unlike a cancelled job, that still leaves a report.
+- The storage test waits up to 15 seconds for the message about the other tab. What it checks is the same.
+- If a job comes close to 12 minutes, add a shard to the matrix in `ci.yml`.
+
+While checking this, "reading goes on while a long book is being prepared" failed once. The cause was a real bug, older than this
+slice: a tap during a page turn was often ignored, because the moving page made the finger look as if it had been dragged. Fixed in
+`section-gestures.ts`, with a new test in `reader.spec.ts` that failed every time before. There are 280 browser tests now.
 
 ## Run
 

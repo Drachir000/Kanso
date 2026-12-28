@@ -12,6 +12,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: isCi,
   retries: 0,
+  // CI cancels a job that takes too long, and then nobody learns which test was the reason. This
+  // ends the run before that, with a report. Must stay below `timeout-minutes` in ci.yml.
+  globalTimeout: isCi ? 12 * 60_000 : 0,
   reporter: [['list'], ['junit', { outputFile: 'test-results/playwright-junit.xml' }]],
   use: { trace: 'retain-on-failure' },
   projects: [

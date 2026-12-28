@@ -105,7 +105,9 @@ test('explains when another tab has the library open, and recovers', async ({ pa
 
   const second = await context.newPage();
   await second.goto('/');
-  await expect(second.getByText('Kanso is open in another tab')).toBeVisible();
+  // The app waits 3 seconds for the other tab before it says so. On a busy computer, starting up
+  // takes most of the 2 seconds that the usual limit would leave.
+  await expect(second.getByText('Kanso is open in another tab')).toBeVisible({ timeout: 15_000 });
 
   await page.close();
   await second.getByRole('button', { name: 'Try again' }).click();

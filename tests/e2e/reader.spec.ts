@@ -12,6 +12,7 @@ import {
   waitForPage,
 } from './book-helpers';
 import { BOOK_TRACE, expect, test } from './fixtures';
+import { touch } from './touch-helpers';
 
 const TITLE = 'The Quiet Harbour';
 
@@ -96,6 +97,17 @@ test('shows controls on a centre tap without moving the text', async ({ page }) 
   await tapPage(page, 0.5);
   await controls(page).click();
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+});
+
+test('a tap counts while the page is still turning', async ({ page }) => {
+  await openBook(page);
+  await expect(controls(page)).toBeHidden();
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  const finger = { x: width / 2, y: height / 2 };
+  await tapPage(page, 0.9);
+  // The finger stays where it is, but the text moves on below it.
+  await touch(page, [[finger], [finger]], 80);
+  await expect(controls(page)).toBeVisible();
 });
 
 test('turns pages by tap, arrow key and swipe', async ({ page }) => {

@@ -14,9 +14,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  checks:
+    name: Types, lint, unit tests, build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -32,8 +33,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test:unit
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
       - run: pnpm build
 
       - name: Publish unit test report
@@ -45,11 +44,44 @@ jobs:
           reporter: jest-junit
           use-actions-summary: 'false'
 
+  # The runners have two cores, so Playwright runs one test at a time. Several runners share the
+  # tests instead. If they get slow again, raise the number of shards of a project here.
+  browser:
+    name: Browser tests (${{ matrix.project }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    # Has to stay well above `globalTimeout` in playwright.config.ts. A job that is cancelled
+    # publishes no report.
+    timeout-minutes: 20
+    strategy:
+      # One failure must not hide those of the other jobs.
+      fail-fast: false
+      matrix:
+        include:
+          - { project: dev-server, shard: 1/3 }
+          - { project: dev-server, shard: 2/3 }
+          - { project: dev-server, shard: 3/3 }
+          - { project: built-bundle, shard: 1/2 }
+          - { project: built-bundle, shard: 2/2 }
+    steps:
+      - uses: actions/checkout@v7
+
+      # Reads the pnpm version from package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e --project=${{ matrix.project }} --shard=${{ matrix.shard }}
+
       - name: Publish browser test report
         uses: dorny/test-reporter@v3
         if: ${{ !cancelled() && hashFiles('test-results/playwright-junit.xml') != '' }}
         with:
-          name: Browser tests
+          name: Browser test report (${{ matrix.project }} ${{ matrix.shard }})
           path: test-results/playwright-junit.xml
           reporter: java-junit
           use-actions-summary: 'false'
