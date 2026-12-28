@@ -41,6 +41,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/chapter-text.ts`                        | Paragraphs of a chapter with exact positions, for the indexer and the reader                             |
 | `src/core/epub-package.ts`                        | Chapters and titles of an EPUB, without rendering                                                        |
 | `src/core/search-text.ts`                         | Search terms, matches, sentences, excerpts                                                               |
+| `src/core/japanese-text.ts`                       | Kana, kanji, sentences; which word is meant and its base form                                            |
 | `src/core/spoiler-guard.ts`                       | What may be shown at a place in the story                                                                |
 | `src/core/series-parser.ts`                       | Which series a book belongs to: EPUB metadata, `ComicInfo.xml`, title and file name                      |
 | `src/core/library-filter.ts`                      | Filters and orders of the library; names of languages                                                    |
@@ -70,6 +71,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/workers/sqlite.worker.ts`                    | Owns the web database (OPFS works only in workers)                                                       |
 | `src/workers/archive.worker.ts`, `archive/`       | Unpacks comics with fflate, libarchive and UnRAR                                                         |
 | `src/workers/indexer.worker.ts`, `indexer/`       | Reads the text of EPUB files for the search                                                              |
+| `src/workers/kuromoji.worker.ts`, `kuromoji/`     | Splits Japanese sentences into words, offline. Starts only on request                                    |
 | `src/engines/comic/`                              | Comics: archive, metadata, images, preloader. See [modules/comic-engine.md](modules/comic-engine.md)     |
 | `src/engines/pinch.ts`                            | Two fingers that spread. Used by both readers                                                            |
 | `src/engines/epub/`                               | Ebook rendering. See [modules/epub-engine.md](modules/epub-engine.md)                                    |
@@ -86,6 +88,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/index-service.ts`                   | `bookIndexer`: fills the search index in the background; `deleteText()`                                  |
 | `src/services/search-service.ts`                  | Search and first mentions. See [modules/search-and-series.md](modules/search-and-series.md)              |
 | `src/services/glossary-service.ts`                | Glossary of a series                                                                                     |
+| `src/services/japanese-service.ts`                | Readings and base forms of words. See [modules/japanese-nlp.md](modules/japanese-nlp.md)                 |
 | `src/services/progress-service.ts`                | Reading position; `ProgressSaver` saves it in time                                                       |
 | `src/services/font-service.ts`                    | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
 | `src/services/system-service.ts`                  | System bars, selected text, app shown and hidden, launched files                                         |
@@ -100,6 +103,7 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/store/annotation-store.ts`                   | Bookmarks, highlights and selected text of the open book; undo                                           |
 | `src/store/search-store.ts`                       | Term, results and progress of the search in the open book                                                |
 | `src/store/glossary-store.ts`                     | Cards of a series; undo                                                                                  |
+| `src/store/hint-store.ts`                         | The reading on the screen; whether taps ask for one                                                      |
 | `src/store/ui-store.ts`                           | Pages, sections and panels in the history; image, toast, places to return to                             |
 | `src/pages/`                                      | `LibraryPage`, `ExplorerPage`, `ReaderPage`, `SettingsPage`                                              |
 | `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
@@ -186,6 +190,15 @@ Details are in [modules/search-and-series.md](modules/search-and-series.md). Wha
 - `LookupPanel` is the drawer with search, first mention and glossary. All tabs share one term.
 - A look into another volume saves neither its position nor that it was opened, until the reader taps "Stay here".
 
+## Kanji hints
+
+```text
+SelectionMenu "Hint", FoliateWrapper.onKanjiTap -> hint-store -> japanese-service -> kuromoji.worker.ts
+  -> FoliateWrapper.followPassage() -> panel `kanji-hint` -> KanjiHint
+```
+
+Off in every book, one word at a time, gone with the next tap. Details: [modules/japanese-nlp.md](modules/japanese-nlp.md).
+
 ## Android
 
 | Path                                                               | Purpose                                                           |
@@ -234,15 +247,15 @@ method that could. If it is gone, the reader says so, and importing it from its 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer, comic import, comic viewer, annotations, search, series, shelves and explorer on the production build, where workers, WASM, fonts and code loaded on
-demand can break).
+settings, image viewer, comic import, comic viewer, annotations, search, series, shelves, explorer and kanji hints on the production
+build, where workers, WASM, fonts, the dictionary and code loaded on demand can break).
 
 ## Invariants
 
 - Layers import downward only: UI and stores -> services and engines -> adapters and workers -> core.
 - `@capacitor/*`, `@capgo/*` and `@sqlite.org/*` are imported only in `src/adapters` and `src/workers`.
 - `foliate-js` is imported only in `src/engines/epub`. Comics never go through it.
-- `fflate`, `libarchive.js` and `node-unrar-js` are imported only in `src/workers`.
+- `fflate`, `libarchive.js`, `node-unrar-js` and `@patdx/kuromoji` are imported only in `src/workers`.
 - A comic archive that is cut off or encrypted is refused, never imported with a part of its pages.
 - Only positions with `reason: 'navigation'` are saved, and nothing may resize the page while reading.
 - In comics, only `ComicScroller` events `onMove` are saved. Opening, rotating and other settings never are.
@@ -252,7 +265,8 @@ demand can break).
 - Styles that move text go into `BookStyles.layout`, all others into `paint`. Nobody checks where the text
   went after a change of `paint`.
 - Theme colours are defined in `core/themes.ts` only. The app uses `var(--kanso-…)`, chapters get values.
-- The engine styles `<ruby>` of the publisher, but never adds any.
+- The engine styles `<ruby>` of the publisher, but never adds any. Readings of Kanso float over the page.
+- Nothing loads the Japanese dictionary before the reader asks for a reading. It is unloaded with the book.
 - Object URLs are revoked by whoever created them.
 - What the reader has decided about a series is never undone by an import, a scan or "Find series".
 - Files outside of the app's own folder are only ever read.

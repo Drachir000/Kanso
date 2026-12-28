@@ -31,6 +31,10 @@ const ARCHIVE_LIBRARIES = [
   'node-unrar-js',
   'node-unrar-js/**',
 ];
+/** Only `src/workers` may use it. Its dictionary would freeze the UI and stay in its memory. */
+const JAPANESE_ANALYZER = ['@patdx/kuromoji', '@patdx/kuromoji/**'];
+/** What belongs into workers. */
+const WORKER_LIBRARIES = [...ARCHIVE_LIBRARIES, ...JAPANESE_ANALYZER];
 
 /**
  * @param {string} message
@@ -75,7 +79,7 @@ export default defineConfig(
           ...REACT,
           ...NATIVE_PLUGINS,
           ...BOOK_RENDERER,
-          ...ARCHIVE_LIBRARIES,
+          ...WORKER_LIBRARIES,
           ...folderPatterns(['adapters', 'workers', 'engines', 'services', ...PRESENTATION]),
         ],
       ),
@@ -105,7 +109,7 @@ export default defineConfig(
       'no-restricted-imports': forbid('Adapters may only import src/core.', [
         ...REACT,
         ...BOOK_RENDERER,
-        ...ARCHIVE_LIBRARIES,
+        ...WORKER_LIBRARIES,
         ...folderPatterns(['engines', 'services', ...PRESENTATION]),
       ]),
     },
@@ -125,7 +129,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': forbid(
         'Engines reach the platform through src/adapters and never import UI.',
-        [...REACT, ...NATIVE_PLUGINS, ...ARCHIVE_LIBRARIES, ...folderPatterns(PRESENTATION)],
+        [...REACT, ...NATIVE_PLUGINS, ...WORKER_LIBRARIES, ...folderPatterns(PRESENTATION)],
       ),
     },
   },
@@ -138,7 +142,7 @@ export default defineConfig(
           ...REACT,
           ...NATIVE_PLUGINS,
           ...BOOK_RENDERER,
-          ...ARCHIVE_LIBRARIES,
+          ...WORKER_LIBRARIES,
           ...folderPatterns(PRESENTATION),
         ],
       ),
@@ -155,7 +159,7 @@ export default defineConfig(
       'no-restricted-imports': forbid('UI and stores talk to src/services or src/engines only.', [
         ...NATIVE_PLUGINS,
         ...BOOK_RENDERER,
-        ...ARCHIVE_LIBRARIES,
+        ...WORKER_LIBRARIES,
         ...folderPatterns(['adapters', 'workers']),
         // Relative form used by files directly inside src/.
         './adapters',

@@ -19,7 +19,7 @@
   - EPUB2/EPUB3 (+ MOBI, AZW3, FB2): `foliate-js` (MIT) wrapped behind `src/engines/epub/`.
   - Comics/Manga (CBZ, CBR incl. RAR4/RAR5, CB7): Dedicated image-first viewer + `fflate` (ZIP) + `libarchive.js` WASM inside `src/workers/archive.worker.ts`.
   - Database & Full-Text Search: SQLite (WAL mode, `PRAGMA foreign_keys = ON`, FTS5 `trigram` tokenizer) via `@capgo/capacitor-fast-sql@^9.0.0` in SQLCipher mode on Android (the system SQLite has no FTS5) and `@sqlite.org/sqlite-wasm` + OPFS in `src/workers/sqlite.worker.ts` on Web.
-  - Japanese NLP & Offline Dictionary: `kuromoji-es` (Web Worker) + local SQLite JMdict & KANJIDIC2 databases.
+  - Japanese NLP & Offline Dictionary: `@patdx/kuromoji` (Web Worker) + local SQLite JMdict & KANJIDIC2 databases.
 - **Testing & Quality**: Vitest (with JUnit XML reporter), React Testing Library, Playwright (web E2E with JUnit XML reporter), ESLint, Prettier, `tsc --noEmit`.
 
 ## Non-Negotiable Domain & Architectural Invariants

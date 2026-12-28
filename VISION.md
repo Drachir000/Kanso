@@ -68,7 +68,7 @@ A dedicated image-first engine (never routed through the EPUB renderer) designed
 - **On-Demand Contextual Kanji Hints**:
   - **Off by default** (zero automatic ruby injection).
   - Triggered explicitly via text selection or an optional quick-toggle **"Kanji Hint Tap"** mode.
-  - Passes the surrounding sentence to `kuromoji-es` (Web Worker) to disambiguate context-dependent readings (e.g., 行 as *i(ku)* vs *okona(u)*), converts Katakana reading to Hiragana, and displays a temporary floating ruby hint strictly on that word. Disappears immediately on tap-away or page turn.
+  - Passes the surrounding sentence to `@patdx/kuromoji` (Web Worker) to disambiguate context-dependent readings (e.g., 行 as *i(ku)* vs *okona(u)*), converts Katakana reading to Hiragana, and displays a temporary floating ruby hint strictly on that word. Disappears immediately on tap-away or page turn.
 - **Text Selection Action Bar**: Selecting a word or passage reveals a clean floating bar: **Hint / Dict | Translate | Highlight | First Mention | Search | Copy**.
 - **Instant Offline SQLite Dictionary**:
   - **Japanese**: Local SQLite database built from **JMdict** (~190,000 entries) + **KANJIDIC2** (kanji meanings, radicals, on'yomi/kun'yomi). Kuromoji automatically de-conjugates verbs/adjectives (`食べられなかった` → `食べる`) before sub-5ms SQLite lookup.

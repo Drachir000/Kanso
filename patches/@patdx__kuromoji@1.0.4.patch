@@ -1,0 +1,14 @@
+diff --git a/package.json b/package.json
+index 757db36cba1b114323e0fb83f776ad93935be0e3..2650e560e6a052d2884108b43234b032d9d81b12 100644
+--- a/package.json
++++ b/package.json
+@@ -17,7 +17,8 @@
+ 	"exports": {
+ 		".": "./build/index.mjs",
+ 		"./node": "./build/node.mjs",
+-		"./browser": "./build/browser.mjs"
++		"./browser": "./build/browser.mjs",
++		"./dict/*": "./dict/*"
+ 	},
+ 	"devDependencies": {
+ 		"@arethetypeswrong/cli": "^0.17.0",

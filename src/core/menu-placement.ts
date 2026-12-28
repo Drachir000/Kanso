@@ -6,7 +6,14 @@ export interface Box {
   readonly bottom: number;
 }
 
-export type MenuSide = 'above' | 'below';
+export type MenuSide = 'above' | 'below' | 'left' | 'right';
+
+const OPPOSITE = {
+  above: 'below',
+  below: 'above',
+  left: 'right',
+  right: 'left',
+} as const satisfies Record<MenuSide, MenuSide>;
 
 interface MenuPlacement {
   /** What the menu belongs to. */
@@ -20,31 +27,38 @@ interface MenuPlacement {
 }
 
 /**
- * Places a menu next to selected text, centred and completely inside of `bounds`. If neither side
- * has enough room, it covers a part of the text.
+ * Places a menu next to a piece of text, centred and completely inside of `bounds`. If neither the
+ * preferred side nor the opposite one has enough room, it covers a part of the text.
  */
 export function placeMenu({ anchor, menu, bounds, prefer, gap }: MenuPlacement): {
   left: number;
   top: number;
   side: MenuSide;
 } {
-  const tops = { above: anchor.top - gap - menu.height, below: anchor.bottom + gap };
-  const fits = {
-    above: tops.above >= bounds.top,
-    below: tops.below + menu.height <= bounds.bottom,
+  const centred = {
+    left: (anchor.left + anchor.right - menu.width) / 2,
+    top: (anchor.top + anchor.bottom - menu.height) / 2,
   };
-  const other = prefer === 'above' ? 'below' : 'above';
+  const places = {
+    above: { ...centred, top: anchor.top - gap - menu.height },
+    below: { ...centred, top: anchor.bottom + gap },
+    left: { ...centred, left: anchor.left - gap - menu.width },
+    right: { ...centred, left: anchor.right + gap },
+  };
+  const fits = {
+    above: places.above.top >= bounds.top,
+    below: places.below.top + menu.height <= bounds.bottom,
+    left: places.left.left >= bounds.left,
+    right: places.right.left + menu.width <= bounds.right,
+  };
+  const other = OPPOSITE[prefer];
   const side = !fits[prefer] && fits[other] ? other : prefer;
 
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   return {
     side,
-    left: clamp(
-      (anchor.left + anchor.right - menu.width) / 2,
-      bounds.left,
-      bounds.right - menu.width,
-    ),
-    top: clamp(tops[side], bounds.top, bounds.bottom - menu.height),
+    left: clamp(places[side].left, bounds.left, bounds.right - menu.width),
+    top: clamp(places[side].top, bounds.top, bounds.bottom - menu.height),
   };
 }
 

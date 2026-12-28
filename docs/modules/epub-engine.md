@@ -18,6 +18,7 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | `chapter-offsets.ts`  | Positions in characters, the same as in the search index            |
 | `text-selection.ts`   | Reports selected text once the reader pauses                        |
 | `text-range.ts`       | Text and boxes of a range, without readings                         |
+| `text-context.ts`     | The sentence around a selection or a tapped word                    |
 | `visible-area.ts`     | Boxes in a chapter as coordinates of the app; what is visible       |
 | `foliate-js.d.ts`     | Types for the part of foliate-js that is used                       |
 
@@ -43,6 +44,7 @@ ReaderPage -> EpubViewport (host element, safe areas)
            onImageActivate -> ui-store.openLightbox()
            onSelectionChange -> annotation-store.selection -> SelectionMenu
            onHighlightActivate -> HighlightEditor
+           onKanjiTap -> hint-store, only while Kanji Hint Tap is on
            onKeydown  -> arrow keys
 
 SettingsSheet -> settings-store (theme, presets, fonts, flow, furigana), reader-store.setWritingMode()
@@ -191,7 +193,8 @@ wrapper asks for one tier and turns pages without sliding, which would go up ins
 
 ## Furigana
 
-Only `<ruby>` that the publisher wrote is styled. The engine never adds any.
+Only `<ruby>` that the publisher wrote is styled. The engine never adds any. Readings that the reader asks for float over the
+page, see [japanese-nlp.md](japanese-nlp.md).
 
 - `ruby-position: over` means above horizontal and to the right of vertical lines.
 - Japanese text gets a line height of 1.75, unless the book sets one. Below that, lines with and without
@@ -267,8 +270,10 @@ last change: Android's handles send nothing when the finger is lifted. With a mo
 - `selectionchange` arrives up to a frame later than the tap that caused it. So `detectTaps` asks the browser whether
   something is selected and never relies on the last report.
 
-**A tap does one thing**, in this order: remove a selection, follow a link, open an image, open a highlight, and only then turn
-the page or show the controls. If the selection menu or the highlight editor is open, the tap only closes it
+`context` is the sentence around the selection, in the characters of `ChapterTextBuilder`.
+
+**A tap does one thing**, in this order: remove a selection, follow a link, open an image, explain a kanji (only if
+`setKanjiTapMode()` is on), open a highlight, and only then turn the page or show the controls. If the selection menu or the highlight editor is open, the tap only closes it
 (`reader-store.onTap`).
 
 ## Jumps
@@ -281,6 +286,12 @@ the jump to `ui-store.returnStack`, unless the reader did not move. `returnFromJ
 `goTo()` and `open()` also accept a `Passage` in characters. `showPassage()` passes a function to `renderer.goTo()`, which
 finds the range once the chapter is there. `AnnotationLayer.setFound()` then draws a frame around it, on the same layer as
 the highlights. It disappears as soon as the passage is no longer on the screen.
+
+## Staying next to a word
+
+`followPassage()` returns where a passage is on the screen, and calls back once as soon as it is somewhere else: after
+scrolling, while a page moves, and after every change of the layout. Of a passage on two lines, it is the place of the first one. In books
+with a fixed design, foliate-js does not say which chapters are shown, so the wrapper remembers their numbers itself.
 
 ## Taps, swipes and keys
 

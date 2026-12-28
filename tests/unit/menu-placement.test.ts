@@ -45,6 +45,18 @@ describe('placing a menu', () => {
     expect(placeMenu({ anchor: page, menu, bounds, prefer: 'above', gap: 8 }).top).toBe(50);
   });
 
+  it('places something next to a vertical word', () => {
+    const reading = { width: 40, height: 100 };
+    const word = (left: number) => ({ left, top: 400, right: left + 24, bottom: 460 });
+    const place = (left: number, prefer: 'left' | 'right') =>
+      placeMenu({ anchor: word(left), menu: reading, bounds, prefer, gap: 6 });
+    expect(place(200, 'right')).toEqual({ side: 'right', left: 230, top: 380 });
+    expect(place(200, 'left')).toEqual({ side: 'left', left: 154, top: 380 });
+    // The first line is at the right edge of the page.
+    expect(place(380, 'right')).toEqual({ side: 'left', left: 334, top: 380 });
+    expect(place(20, 'left')).toEqual({ side: 'right', left: 50, top: 380 });
+  });
+
   it('knows whether boxes overlap', () => {
     expect(boxesOverlap(bounds, line(170, 400))).toBe(true);
     expect(boxesOverlap(bounds, line(500, 400))).toBe(false);

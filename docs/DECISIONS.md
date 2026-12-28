@@ -408,6 +408,40 @@ Whoever changes between Library, Explorer and Settings ten times does not want t
 always leads to the library. The history state holds the number of steps to the first page, since browsers do not tell. Folders,
 series and books are real steps.
 
+## 050: `@patdx/kuromoji` instead of `kuromoji-es`
+
+The planned package `kuromoji-es` does not exist on npm. The original `kuromoji` is CommonJS and loads its files through
+`XMLHttpRequest`. `@patdx/kuromoji` 1.0.4 is the same code as an ES module, without dependencies, with types and with a loader that
+can be replaced. All 12 files of its dictionary are identical to those of the original, by SHA-256. Its main module contains
+neither `eval` nor network access.
+
+The version is exact, not a range: updates have to be read first. `patches/@patdx__kuromoji@1.0.4.patch` adds one line to
+`exports`, because otherwise nobody may import the dictionary files. The code is unchanged.
+
+The price is 17.8 MB in the app. A smaller dictionary would know fewer words, and a download on first use would
+break the promise that everything works offline. The notice of the dictionary has to accompany every copy, but the package
+does not contain it. It is in `public/licenses/japanese.txt`, from the original package.
+
+## 051: Files of the dictionary end with `.bin`
+
+Android's build tools unpack every asset that ends with `.gz` and drop the ending (`MergedAssetWriter`). The app would ask for
+`base.dat.gz`, and there would be none, but only on Android. So `assetFileNames` in `vite.config.ts` renames these files, for the app and
+for workers. They stay packed. The worker looks at their first bytes instead of trusting a name or a header.
+
+## 052: A tap asks the analyzer whether it was about kanji
+
+While Kanji Hint Tap is on, く in `行く` should explain the word, and へ in `学校へ` should turn the page. The characters alone do
+not tell them apart. The engine therefore reports what may be meant, together with a function that does what the tap would have done
+otherwise. The alternative was to ignore kana. But then a tap that misses the kanji by a millimetre would turn the page.
+
+Words that have a reading from the publisher do nothing at all, even if furigana is hidden. Whoever hides it wants to be tested,
+and can show it again in the settings.
+
+## 053: The dictionary is unloaded with the book
+
+In memory it takes about 100 MB, on a phone that Android may need for something else. Loading it again is fast enough to do
+that for every book. While a book is open it stays, because whoever asks once asks again.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the

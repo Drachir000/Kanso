@@ -70,6 +70,33 @@ export const VERTICAL_BOOK = {
   },
 } as const satisfies SyntheticEpubOptions;
 
+/** How the first chapter of `KANJI_BOOK` starts. Only one word of it comes with a reading. */
+const KANJI_SENTENCES = [
+  '学校へ行く。',
+  '式を行う。',
+  '日本語を勉強する。',
+  '食べられなかった。',
+  '<ruby>転生<rt>てんせい</rt></ruby>して旅立つ。',
+  'これはとてもしずかなよるのおはなしです。',
+];
+
+/** Options for a Japanese book with words whose reading depends on the sentence. */
+export const KANJI_BOOK = {
+  ...JAPANESE_BOOK,
+  title: '漢字の旅',
+  chapterTexts: [
+    [...KANJI_SENTENCES, ...Array.from({ length: 24 }, () => JAPANESE_FILLER)],
+    Array.from({ length: 24 }, () => JAPANESE_FILLER),
+  ],
+} as const satisfies SyntheticEpubOptions;
+
+/** The same with vertical lines. */
+export const VERTICAL_KANJI_BOOK = {
+  ...VERTICAL_BOOK,
+  title: KANJI_BOOK.title,
+  chapterTexts: KANJI_BOOK.chapterTexts,
+} as const satisfies SyntheticEpubOptions;
+
 /** Enough for a page or two, so that places in the same chapter are not all visible at once. */
 const QUIET_PAGES = Array.from(
   { length: 14 },

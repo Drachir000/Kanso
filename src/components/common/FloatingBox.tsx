@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { placeMenu, type Box } from '@/core/menu-placement';
+import { placeMenu, type Box, type MenuSide } from '@/core/menu-placement';
 
-/** With fingers, the handles of the selection hang below it, and the hand covers what is there. */
+/** For menus. With fingers, the handles of the selection hang below it, and the hand covers what is there. */
 const GAP_PX = { mouse: 12, touch: 30 };
 
 /**
@@ -13,9 +13,14 @@ export function FloatingBox(props: {
   anchor: Box;
   role: 'toolbar' | 'dialog';
   label: string;
+  /** By default, a menu that is clear of the fingers. */
+  placement?: { prefer: MenuSide; gap: number };
+  /** Appears a moment later, for what may be gone by then. */
+  isDelayed?: boolean;
   children: ReactNode;
 }) {
   const { anchor } = props;
+  const { prefer, gap } = props.placement ?? {};
   const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -29,8 +34,8 @@ export function FloatingBox(props: {
         anchor,
         menu: { width: boxElement.offsetWidth, height: boxElement.offsetHeight },
         bounds,
-        prefer: isTouch ? 'below' : 'above',
-        gap: isTouch ? GAP_PX.touch : GAP_PX.mouse,
+        prefer: prefer ?? (isTouch ? 'below' : 'above'),
+        gap: gap ?? (isTouch ? GAP_PX.touch : GAP_PX.mouse),
       });
       boxElement.style.left = `${left - bounds.left}px`;
       boxElement.style.top = `${top - bounds.top}px`;
@@ -40,7 +45,7 @@ export function FloatingBox(props: {
     resizing.observe(areaElement);
     resizing.observe(boxElement);
     return () => resizing.disconnect();
-  }, [anchor]);
+  }, [anchor, prefer, gap]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 pt-safe-2 pb-safe-2 px-safe-2">
@@ -49,7 +54,9 @@ export function FloatingBox(props: {
           ref={box}
           role={props.role}
           aria-label={props.label}
-          className="pointer-events-auto absolute w-max max-w-full animate-[fade-in_120ms_both] rounded-2xl border border-line bg-bg text-ink shadow-lg"
+          className={`pointer-events-auto absolute w-max max-w-full rounded-2xl border border-line bg-bg text-ink shadow-lg ${
+            props.isDelayed ? 'animate-[fade-in_120ms_150ms_both]' : 'animate-[fade-in_120ms_both]'
+          }`}
         >
           {props.children}
         </div>

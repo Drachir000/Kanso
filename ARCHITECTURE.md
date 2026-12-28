@@ -79,13 +79,13 @@ Kanso/
 │           ├── prompt.md
 │           ├── plan.md
 │           └── done.md
-├── patches/                         # pnpm patches for dependencies (foliate-js)
+├── patches/                         # pnpm patches for dependencies (foliate-js, kuromoji)
 ├── scripts/
 │   └── build-dict-db.ts             # Optional offline tool to compile JMdict/KANJIDIC2 SQLite
 ├── public/
 │   ├── manifest.webmanifest
 │   ├── icons/
-│   └── licenses/                    # License texts of bundled fonts & archive libraries
+│   └── licenses/                    # License texts of bundled fonts, archive libraries & dictionary
 ├── src/
 │   ├── main.tsx
 │   ├── App.tsx
@@ -116,7 +116,7 @@ Kanso/
 │   │   ├── chapter-text.ts          # Paragraphs & character offsets, for indexer and reader
 │   │   ├── markup-tokens.ts         # Tolerant XML/XHTML tokenizer
 │   │   ├── epub-package.ts          # Spine, titles & contents of an EPUB
-│   │   ├── japanese-text.ts         # Katakana->Hiragana, kanji detection, sentence extraction
+│   │   ├── japanese-text.ts         # Kana, kanji, sentence extraction, token matching, base forms
 │   │   ├── book-format.ts           # Book & comic format detection, content before extension
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
 │   │   ├── reading-progress.ts      # Percent, read status thresholds
@@ -164,7 +164,9 @@ Kanso/
 │   │   ├── archive.worker.ts        # fflate (ZIP) + libarchive.js WASM (RAR4/RAR5/7z) + UnRAR WASM
 │   │   ├── archive-messages.ts      # Typed message contract & ArchiveError codes
 │   │   ├── archive/                 # ArchiveHost and one reader per library
-│   │   ├── kuromoji.worker.ts       # kuromoji-es morphological tokenizer
+│   │   ├── kuromoji.worker.ts       # Morphological tokenizer (@patdx/kuromoji + bundled IPAdic)
+│   │   ├── kuromoji-messages.ts     # Typed message contract
+│   │   ├── kuromoji/                # KuromojiHost and unpacking of dictionary files
 │   │   ├── indexer.worker.ts        # EPUB XHTML text extraction for SQLite FTS5
 │   │   ├── indexer-messages.ts      # Typed message contract
 │   │   └── indexer/                 # IndexerHost and the reader of a chapter
@@ -182,6 +184,7 @@ Kanso/
 │   │   │   ├── image-extractor.ts   # Raw unmodified illustration byte extraction
 │   │   │   ├── text-selection.ts    # Reports selected text (mouse, touch handles)
 │   │   │   ├── text-range.ts        # Text & line boxes of a range, without readings
+│   │   │   ├── text-context.ts      # Sentence around a selection, words at a tapped point
 │   │   │   ├── visible-area.ts      # Chapter boxes -> app coordinates, clipping
 │   │   │   ├── chapter-offsets.ts   # Character offsets of a chapter on the page
 │   │   │   └── annotations.ts       # SVG highlight rendering, hit test, found passage
@@ -211,7 +214,8 @@ Kanso/
 │   │   ├── indexer-client.ts        # Lifecycle of the indexer worker
 │   │   ├── search-service.ts        # Book search, First-Mention
 │   │   ├── glossary-service.ts      # Pinned glossary of a series
-│   │   ├── japanese-service.ts      # Kanji hint coordinator + JMdict/KANJIDIC2 queries
+│   │   ├── japanese-service.ts      # Contextual readings & base forms of words
+│   │   ├── kuromoji-client.ts       # Lifecycle of the analyzer worker
 │   │   ├── dictionary-service.ts    # Dictionary pack manager (SQLite packs)
 │   │   ├── translation-service.ts   # Tier 1 ACTION_PROCESS_TEXT + Tier 2 DeepL/LibreTranslate
 │   │   ├── jellyfin-service.ts      # Auth, browse, covers, download, played/bookreader sync
@@ -226,6 +230,7 @@ Kanso/
 │   │   ├── annotation-store.ts      # Bookmarks, highlights & selection of the open book
 │   │   ├── search-store.ts          # Term, results & indexing progress
 │   │   ├── glossary-store.ts        # Glossary cards with undo
+│   │   ├── hint-store.ts            # Kanji Hint Tap mode & the reading on the screen
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -242,7 +247,7 @@ Kanso/
 │       │                            # ComicScroller, ReaderHud, SettingsSheet
 │       │                            # (tabs in settings/),
 │       │                            # SelectionMenu, HighlightEditor, BookmarkLabel,
-│       │                            # PeekReturnPill, BrightnessGesture
+│       │                            # KanjiHint, KanjiHintToggle, PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
 │                                    # LookupPanel (drawer with SearchPanel, FirstMentionPanel,
@@ -290,10 +295,10 @@ Kanso/
 
 ### D. On-Demand Contextual Kanji Hint Pipeline
 1. User selects a kanji word (or taps a word while **Kanji Hint Tap** mode is toggled on).
-2. `EpubViewport` extracts the enclosing sentence text and character offset of the clicked token (ignoring text already wrapped in `<ruby>`).
-3. `JapaneseService` sends the sentence to `kuromoji.worker.ts` (`kuromoji-es`).
-4. Worker tokenizes the sentence in context, matches the target token, converts its Katakana reading to Hiragana (`src/core/japanese-text.ts`), and returns `{ surface, readingHiragana, baseForm }`.
-5. `EpubViewport` renders an ephemeral floating ruby popover anchored to that single DOM Range—cleared immediately upon outside tap or page navigation.
+2. `FoliateWrapper` (`text-context.ts`) finds the word and its enclosing sentence, without the readings of the publisher. Words that already have a publisher `<ruby>` reading are not explained again.
+3. `hint-store` asks `JapaneseService`, which sends the sentence to `kuromoji.worker.ts` (`@patdx/kuromoji`). The worker starts with the first request and ends with the book.
+4. The worker tokenizes the sentence. `src/core/japanese-text.ts` matches the target tokens, converts their Katakana reading to Hiragana, and returns `{ surface, readingHiragana, baseForm, pos }`.
+5. `KanjiHint` floats above the word (beside it in `vertical-rl`), anchored through `FoliateWrapper.followPassage()`. It is a floating panel in `ui-store`, cleared immediately upon outside tap, Back, Escape, scrolling or page navigation. Chapter markup never changes.
 
 ---
 
@@ -349,7 +354,7 @@ Each slice is independently testable, leaves `main` green, updates `docs/` + `de
 
 ### Phase 5 — Japanese Learning Suite, Offline Dictionary & Translation
 - **Slice 11 — On-Demand Contextual Kanji Hints**:
-  - Build `kuromoji.worker.ts` (`kuromoji-es` + local/cached IPAdic dictionary) and `src/core/japanese-text.ts`.
+  - Build `kuromoji.worker.ts` (`@patdx/kuromoji` + bundled IPAdic dictionary) and `src/core/japanese-text.ts`.
   - Add Selection Menu **"Hint"** action and quick-toggle **"Kanji Hint Tap"** mode (strictly off by default), rendering temporary context-aware Hiragana ruby above/beside only the targeted kanji word.
 - **Slice 12 — Offline SQLite Dictionary, Saved Vocab / Anki Export & Two-Tier Translation**:
   - Implement `DictionaryService` (JMdict + KANJIDIC2 SQLite queries with Kuromoji verb/adjective de-conjugation + downloadable/sideloadable EN/DE pack manager + `scripts/build-dict-db.ts` helper).

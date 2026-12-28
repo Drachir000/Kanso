@@ -151,3 +151,23 @@ export function visibleBox(boxes: readonly Box[], bounds: Box): Box | null {
   }
   return result;
 }
+
+/**
+ * The visible part of a text that comes first. Of a word that is split between two lines, that is
+ * its beginning, while a box around both parts would be as wide as the page.
+ */
+export function firstVisibleLine(
+  boxes: readonly Box[],
+  bounds: Box,
+  isVertical: boolean,
+): Box | null {
+  const parts = boxes.map((box) => visibleBox([box], bounds)).filter((box) => box !== null);
+  const [first] = parts;
+  if (!first) return null;
+  const line = parts.filter((box) =>
+    isVertical
+      ? box.left < first.right && box.right > first.left
+      : box.top < first.bottom && box.bottom > first.top,
+  );
+  return visibleBox(line, bounds);
+}

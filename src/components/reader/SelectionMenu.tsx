@@ -1,8 +1,10 @@
-import { Copy, History, NotebookPen, Search, type LucideIcon } from 'lucide-react';
+import { Copy, History, Lightbulb, NotebookPen, Search, type LucideIcon } from 'lucide-react';
 import { FloatingBox } from '@/components/common/FloatingBox';
 import { IconButton } from '@/components/common/IconButton';
+import { canBeJapanese, containsKanji } from '@/core/japanese-text';
 import { termFromSelection } from '@/core/search-text';
 import { useAnnotationStore } from '@/store/annotation-store';
+import { useHintStore } from '@/store/hint-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useUiStore } from '@/store/ui-store';
 import { ColorSwatches } from './ColorSwatches';
@@ -13,6 +15,9 @@ interface SelectionAction {
   run: () => void;
 }
 
+/** Whoever selects more than a few words wants something else than a reading. */
+const MAX_HINT_LENGTH = 40;
+
 /**
  * What can be done with the selected text. Works with what was selected when it opened, because
  * browsers may drop a selection as soon as something else is touched.
@@ -22,12 +27,17 @@ export function SelectionMenu() {
     useAnnotationStore();
   const closePanel = useUiStore((state) => state.closePanel);
   const canSearch = useReaderStore((state) => state.book?.format === 'epub');
+  const isJapanese = useReaderStore((state) => canBeJapanese(state.book?.language ?? ''));
   const lookUp = useReaderStore((state) => state.lookUp);
+  const showHint = useHintStore((state) => state.showSelected);
   if (!selection) return null;
-  const { canHighlight, cfiRange, rect, text } = selection;
+  const { canHighlight, cfiRange, rect, text, context } = selection;
 
   // New features for selected text only need another entry here.
   const actions: SelectionAction[] = [
+    ...(context && isJapanese && text.length <= MAX_HINT_LENGTH && containsKanji(text)
+      ? [{ label: 'Hint', icon: Lightbulb, run: () => void showHint(context) }]
+      : []),
     ...(canHighlight
       ? [
           {

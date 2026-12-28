@@ -37,6 +37,7 @@ export default defineConfig({
         'annotations.spec.ts',
         'search.spec.ts',
         'library-organization.spec.ts',
+        'kanji-hints.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: BUILT_URL },
     },

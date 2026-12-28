@@ -20,7 +20,8 @@ stopped.
 - [x] Bookmarks, highlights and notes
 - [x] Full-text search, spoiler-free "First mention" lookup and series glossary
 - [x] Series, shelves, filters, device file browser with watched folders, and "Open with" on Android
-- [ ] On-demand kanji hints, offline dictionary, vocabulary export, translation
+- [x] Kanji hints: how a word is read in its sentence, offline and only when you ask
+- [ ] Offline dictionary, vocabulary export, translation
 - [ ] Jellyfin client
 - [ ] Volume-key page turns, reading stats, backup and restore
 
@@ -78,6 +79,14 @@ stopped.
 - **First mention**: select a name and tap the clock to see where it came up first, in this book and in earlier volumes
   of its series. Nothing from after your current place is shown. Volumes without a number are left out, because
   nobody can tell whether they come earlier. You can set the number in the actions of the book.
+- **Kanji hints**: how a word is read in its sentence. 行 is い in 学校へ行く, but おこな in 式を行う. Works offline, and never
+  shows anything on its own.
+  - Select a word in an ebook and tap the light bulb.
+  - Or switch on _Kanji Hint Tap_ in the controls of a Japanese book. From then on, a tap on a kanji shows its reading. Words that
+    already have one from the publisher are left alone, and all other taps work as usual. _漢 Hints ×_ at the bottom switches it
+    off. It is off whenever you open a book.
+  - The next tap, page turn, Back or Escape removes the reading. The very first one may take a moment.
+  - Now and then the dictionary picks the wrong reading, mostly for names and numbers.
 - **Series glossary**: pin a name from there, with a description of your own. All volumes of a series share it.
 - **Jump and return**: after a jump, _Return to …_ at the bottom leads back to exactly where you were, even into another
   book. `×` means that you stay. Until then, a look into another volume does not change your place in it.
@@ -149,3 +158,6 @@ The bundled fonts Literata, Source Serif 4 and Atkinson Hyperlegible Next are li
 
 Comic archives are opened with fflate, libarchive.js and node-unrar-js. The latter contains UnRAR, which may not be used
 to build a RAR compatible archiver. [All licenses](public/licenses/archives.txt).
+
+Readings of Japanese words come from kuromoji.js and the IPAdic dictionary of the Nara Institute of Science and Technology.
+[Licenses](public/licenses/japanese.txt).

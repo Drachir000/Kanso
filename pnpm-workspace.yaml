@@ -6,6 +6,8 @@ overrides:
 allowBuilds:
   esbuild: true
 
-# Blocks scripts inside books and removes the PDF and CBZ code. See docs/DECISIONS.md 008.
+# foliate-js: blocks scripts inside books and removes the PDF and CBZ code. See docs/DECISIONS.md 008.
+# kuromoji: only makes its dictionary files importable. See docs/DECISIONS.md 050.
 patchedDependencies:
+  '@patdx/kuromoji@1.0.4': patches/@patdx__kuromoji@1.0.4.patch
   foliate-js@0.0.0: patches/foliate-js@0.0.0.patch

@@ -29,6 +29,7 @@
     "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "@fontsource-variable/literata": "^6.0.0",
     "@fontsource-variable/source-serif-4": "^6.0.0",
+    "@patdx/kuromoji": "1.0.4",
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "fflate": "^0.8.4",
     "foliate-js": "github:johnfactotum/foliate-js#78914aef4466eb960965702401634c2cb348e9b1",

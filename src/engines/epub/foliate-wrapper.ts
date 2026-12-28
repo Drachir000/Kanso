@@ -27,7 +27,15 @@ import {
   type BookStyles,
   type PageMargins,
 } from './style-injector';
-import { readText, textRects, trimToText, visibleBox, wordOfReading } from './text-range';
+import { findTappedWords, readContext, type TappedWord, type TextContext } from './text-context';
+import {
+  firstVisibleLine,
+  readText,
+  textRects,
+  trimToText,
+  visibleBox,
+  wordOfReading,
+} from './text-range';
 import { watchSelection } from './text-selection';
 import { toAppBox, visibleAreaOf } from './visible-area';
 import { expand } from './visible-text';
@@ -79,6 +87,8 @@ export interface TextSelection {
   rect: Box;
   /** False in books with a fixed design, on whose pages nothing can be drawn. */
   canHighlight: boolean;
+  /** What is needed to read it correctly. Null if it spans several paragraphs. */
+  context: TextContext | null;
 }
 
 export interface HighlightActivation {
@@ -86,6 +96,24 @@ export interface HighlightActivation {
   /** Like in `TextSelection`. */
   rect: Box;
 }
+
+/** A tap that may be about a word with kanji. */
+export interface KanjiTap {
+  /** Never empty. The most likely one comes first. */
+  words: readonly TappedWord[];
+  /** Does what the tap would have done otherwise. For when none of the words has any kanji. */
+  passOn: () => void;
+}
+
+/** Where a piece of text is on the screen. */
+export interface TextPlace {
+  /** The box around its first line, in viewport coordinates of the app. */
+  box: Box;
+  isVertical: boolean;
+}
+
+/** Text that has moved less than this is still where it was. */
+const MAX_SHIFT_PX = 2;
 
 /** Key repeats and quick taps may queue up this many page turns; more are dropped. */
 const MAX_PENDING_TURNS = 2;
@@ -160,7 +188,12 @@ export class FoliateWrapper {
     range: Range;
     details: Omit<TextSelection, 'rect'>;
   } | null = null;
-  private isFollowingSelection = false;
+  /** Text that somebody wants to stay next to. */
+  private followed: { doc: Document; range: Range; box: Box; onMove: () => void } | null = null;
+  private isFollowingText = false;
+  private isKanjiTapMode = false;
+  /** Books with a fixed design do not tell which chapters are on the screen. */
+  private readonly chapterIndexes = new WeakMap<Document, number>();
 
   private readonly relocated = new Listeners<RelocateEvent>();
   private readonly tapped = new Listeners<ClientPoint>();
@@ -171,6 +204,7 @@ export class FoliateWrapper {
   private readonly layoutChanged = new Listeners<ReadingLayout>();
   private readonly selectionChanged = new Listeners<TextSelection | null>();
   private readonly highlightActivated = new Listeners<HighlightActivation>();
+  private readonly kanjiTapped = new Listeners<KanjiTap>();
 
   /** Each of these returns a function that removes the listener. */
   readonly onRelocate = this.relocated.add;
@@ -192,6 +226,8 @@ export class FoliateWrapper {
   readonly onSelectionChange = this.selectionChanged.add;
   /** Called when the reader taps a highlight, instead of `onTap`. */
   readonly onHighlightActivate = this.highlightActivated.add;
+  /** Called for taps on or next to kanji, instead of `onTap`. See `setKanjiTapMode()`. */
+  readonly onKanjiTap = this.kanjiTapped.add;
 
   constructor(
     private readonly host: HTMLElement,
@@ -308,6 +344,31 @@ export class FoliateWrapper {
     this.dropSelection();
   }
 
+  /** Whether taps on kanji are something special. They are not, unless this is called. */
+  setKanjiTapMode(enabled: boolean): void {
+    this.isKanjiTapMode = enabled;
+  }
+
+  /**
+   * Where a passage is on the screen. As soon as it is somewhere else, `onMove` is called once.
+   * Null if it cannot be seen. Only one passage is followed at a time.
+   */
+  followPassage(passage: Passage, onMove: () => void): TextPlace | null {
+    this.followed = null;
+    const doc = this.view?.renderer
+      .getContents()
+      .find((chapter) => this.chapterIndexes.get(chapter.doc) === passage.chapterIndex)?.doc;
+    const range = doc && findPassage(doc, passage);
+    const box = range && this.findFirstLine(doc, range);
+    if (!box) return null;
+    this.followed = { doc, range, box, onMove };
+    return { box, isVertical: readChapterLayout(doc).isVertical };
+  }
+
+  unfollowPassage(): void {
+    this.followed = null;
+  }
+
   /** Whether the place that a CFI points to, or the start of its range, is on the screen. */
   isLocationVisible(cfi: string): boolean {
     const { view } = this;
@@ -404,6 +465,7 @@ export class FoliateWrapper {
 
   private closeView(): void {
     this.dropSelection();
+    this.leaveFollowed();
     this.annotations.disconnect();
     this.view?.close();
     this.view?.remove();
@@ -527,7 +589,7 @@ export class FoliateWrapper {
     renderer.addEventListener('relocate', (event) => {
       this.latest = (event as CustomEvent<FoliateRelocateDetail>).detail;
       this.adaptPages(view);
-      this.followSelection();
+      this.followText();
       this.forgetFound();
       // Before the initial position, foliate-js reports the start of the chapter.
       if (this.opening) return;
@@ -537,7 +599,7 @@ export class FoliateWrapper {
       }
     });
 
-    renderer.addEventListener('scroll', () => this.followSelection());
+    renderer.addEventListener('scroll', () => this.followText());
 
     view.addEventListener('load', (event) => {
       const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
@@ -547,6 +609,7 @@ export class FoliateWrapper {
         doc.documentElement.dir = direction;
         doc.body.removeAttribute('dir');
       }
+      this.chapterIndexes.set(doc, index);
       this.fontFaces.addTo(doc);
       this.listenForGestures(doc, index);
       this.listenForPinches(doc, index);
@@ -620,10 +683,21 @@ export class FoliateWrapper {
         // In books with a fixed design, a page usually is one large image. If tapping it did not
         // turn the page, nothing would.
         const image = this.view?.isFixedLayout ? null : illustrationAt(element);
-        if (image && chapterIndex !== null) this.activateImage(image, chapterIndex);
-        else if (chapterIndex === null || !this.activateHighlight(chapterIndex, x, y)) {
-          this.tapped.emit(point);
+        if (image && chapterIndex !== null) {
+          this.activateImage(image, chapterIndex);
+          return;
         }
+        const passOn = () => {
+          if (chapterIndex === null || !this.activateHighlight(chapterIndex, x, y)) {
+            this.tapped.emit(point);
+          }
+        };
+        const words =
+          this.isKanjiTapMode && chapterIndex !== null && 'defaultView' in target
+            ? findTappedWords(target, chapterIndex, x, y)
+            : [];
+        if (words.length > 0) this.kanjiTapped.emit({ words, passOn });
+        else passOn();
       }),
       detectSwipes(target, isOwnSwipe, (fingerMovedTo) => {
         // The finger pulls the next page over from the opposite side.
@@ -665,6 +739,14 @@ export class FoliateWrapper {
     );
   }
 
+  private findFirstLine(doc: Document, range: Range): Box | null {
+    return firstVisibleLine(
+      textRects(range).map((rect) => toAppBox(doc, rect)),
+      visibleAreaOf(doc),
+      readChapterLayout(doc).isVertical,
+    );
+  }
+
   private onSelected(doc: Document, chapterIndex: number, selected: Range | null): void {
     const { view } = this;
     const word = selected && wordOfReading(selected);
@@ -700,6 +782,7 @@ export class FoliateWrapper {
         charOffset: charOffsetOf(range),
         chapterTitle: tocItem?.label?.trim() ?? '',
         canHighlight: !view.isFixedLayout,
+        context: readContext(range, chapterIndex),
       },
     };
     this.reportSelection();
@@ -714,14 +797,32 @@ export class FoliateWrapper {
     else this.clearSelection();
   }
 
-  /** Reports where the selected text is now, at most once per frame. */
-  private followSelection(): void {
-    if (!this.selection || this.isFollowingSelection) return;
-    this.isFollowingSelection = true;
+  /** Checks where the selected and the followed text are now, at most once per frame. */
+  private followText(): void {
+    if ((!this.selection && !this.followed) || this.isFollowingText) return;
+    this.isFollowingText = true;
     requestAnimationFrame(() => {
-      this.isFollowingSelection = false;
+      this.isFollowingText = false;
       this.reportSelection();
+      this.checkFollowed();
     });
+  }
+
+  private checkFollowed(): void {
+    if (!this.followed) return;
+    const { doc, range, box } = this.followed;
+    const now = this.findFirstLine(doc, range);
+    const isSame =
+      now !== null &&
+      Math.abs(now.left - box.left) <= MAX_SHIFT_PX &&
+      Math.abs(now.top - box.top) <= MAX_SHIFT_PX;
+    if (!isSame) this.leaveFollowed();
+  }
+
+  private leaveFollowed(): void {
+    const { followed } = this;
+    this.followed = null;
+    followed?.onMove();
   }
 
   private dropSelection(): void {

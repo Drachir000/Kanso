@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readText, trimToText, visibleBox, wordOfReading } from '@/engines/epub/text-range';
+import {
+  firstVisibleLine,
+  readText,
+  trimToText,
+  visibleBox,
+  wordOfReading,
+} from '@/engines/epub/text-range';
 import { watchSelection } from '@/engines/epub/text-selection';
 
 function show(markup: string): void {
@@ -192,5 +198,31 @@ describe('watching the selection', () => {
     select(0, 7);
     vi.runAllTimers();
     expect(reported()).toEqual([]);
+  });
+});
+
+describe('the first line of a text', () => {
+  const screen = { left: 0, top: 0, right: 400, bottom: 800 };
+  const box = (left: number, top: number, width: number, height: number) => ({
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+  });
+
+  it('contains all parts of a word, but not its rest on the next line', () => {
+    const parts = [box(340, 100, 20, 24), box(360, 98, 20, 26), box(10, 140, 40, 24)];
+    expect(firstVisibleLine(parts, screen, false)).toEqual(box(340, 98, 40, 26));
+  });
+
+  it('is a column in vertical text', () => {
+    const parts = [box(300, 740, 24, 20), box(300, 760, 24, 20), box(260, 10, 24, 40)];
+    expect(firstVisibleLine(parts, screen, true)).toEqual(box(300, 740, 24, 40));
+  });
+
+  it('skips what is on another page', () => {
+    const parts = [box(-60, 700, 40, 24), box(10, 20, 40, 24)];
+    expect(firstVisibleLine(parts, screen, false)).toEqual(box(10, 20, 40, 24));
+    expect(firstVisibleLine(parts.slice(0, 1), screen, false)).toBeNull();
   });
 });

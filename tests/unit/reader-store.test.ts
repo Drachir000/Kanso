@@ -7,7 +7,8 @@ import {
 } from '@/core/reading-mode';
 import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ImageFile } from '@/core/image-file';
-import type { JumpTarget } from '@/core/navigation-history';
+import type { SentenceContext } from '@/core/japanese-text';
+import type { JumpTarget, Passage } from '@/core/navigation-history';
 import {
   DEFAULT_APP_SETTINGS,
   type Bookmark,
@@ -18,6 +19,7 @@ import { DEFAULT_PRESETS } from '@/core/typography';
 import type {
   FoliateWrapper,
   HighlightActivation,
+  KanjiTap,
   RelocateEvent,
   TextSelection,
 } from '@/engines/epub/foliate-wrapper';
@@ -26,6 +28,7 @@ import type * as AnnotationService from '@/services/annotation-service';
 import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { useAnnotationStore } from '@/store/annotation-store';
+import { useHintStore } from '@/store/hint-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSearchStore } from '@/store/search-store';
 import { useSettingsStore } from '@/store/settings-store';
@@ -50,6 +53,15 @@ class FakeEngine {
   onKeydown = vi.fn();
   select!: (selection: TextSelection | null) => void;
   activateHighlight!: (activation: HighlightActivation) => void;
+  tapKanji!: (tap: KanjiTap) => void;
+  setKanjiTapMode = vi.fn<(enabled: boolean) => void>();
+  unfollowPassage = vi.fn();
+  /** Set while something wants to stay next to a passage. */
+  leavePassage: (() => void) | null = null;
+  followPassage = vi.fn((_passage: Passage, onMove: () => void) => {
+    this.leavePassage = onMove;
+    return { box: { left: 0, top: 0, right: 40, bottom: 20 }, isVertical: false };
+  });
   addHighlight = vi.fn<(highlight: Highlight) => void>();
   updateHighlight = vi.fn<(highlight: Highlight) => void>();
   removeHighlight = vi.fn<(id: string) => void>();
@@ -80,6 +92,9 @@ class FakeEngine {
   }
   onHighlightActivate(listener: FakeEngine['activateHighlight']) {
     this.activateHighlight = listener;
+  }
+  onKanjiTap(listener: FakeEngine['tapKanji']) {
+    this.tapKanji = listener;
   }
   onImageActivate(listener: FakeEngine['activateImage']) {
     this.activateImage = listener;
@@ -115,6 +130,13 @@ const annotations = vi.hoisted(() => ({
   deleteHighlight: vi.fn(() => Promise.resolve()),
 }));
 
+const japanese = vi.hoisted(() => ({
+  warmUp: vi.fn<() => Promise<void>>(),
+  getKanjiHint: vi.fn<(context: SentenceContext) => Promise<object | null>>(),
+  dispose: vi.fn(),
+}));
+
+vi.mock('@/services/japanese-service', () => ({ japaneseService: japanese }));
 vi.mock('@/engines/epub/foliate-wrapper', () => ({
   FoliateWrapper: vi.fn(() => new FakeEngine()),
 }));
@@ -573,6 +595,7 @@ describe('annotations', () => {
     chapterTitle: 'Chapter 2',
     rect: { left: 20, top: 300, right: 300, bottom: 340 },
     canHighlight: true,
+    context: null,
   };
   const closing = async (close: () => void) => {
     const arrived = new Promise((resolve) => {
@@ -892,5 +915,245 @@ describe('annotations', () => {
       expect(engine.goTo.mock.calls).toEqual([[mention]]);
       expect(ui().arrival).toBeNull();
     });
+  });
+});
+
+describe('kanji hints', () => {
+  const hints = () => useHintStore.getState();
+  const ui = () => useUiStore.getState();
+  const SENTENCE = '学校へ行く。';
+  /** A character of the sentence, which starts 100 characters into the chapter. */
+  const wordAt = (offset: number, changes: { isKanji?: boolean; isAnnotated?: boolean } = {}) => ({
+    context: {
+      sentence: SENTENCE,
+      offsetInSentence: offset,
+      endInSentence: offset + 1,
+      chapterIndex: 2,
+      sentenceOffset: 100,
+    },
+    isKanji: true,
+    isAnnotated: false,
+    ...changes,
+  });
+  const word = (surface: string, readingHiragana: string) => {
+    const startInSentence = SENTENCE.indexOf(surface);
+    const endInSentence = startInSentence + surface.length;
+    const rest = { baseForm: surface, pos: '動詞' };
+    return { surface, readingHiragana, startInSentence, endInSentence, ...rest };
+  };
+  const GO = word('行く', 'いく');
+  const found = {
+    state: 'found',
+    parts: [
+      { text: '行', reading: 'い' },
+      { text: 'く', reading: null },
+    ],
+  };
+  /** Lets the browser arrive at the page before the panel. */
+  const arrival = () => new Promise((resolve) => setTimeout(resolve, 20));
+  let close: () => void;
+  let engine: FakeEngine;
+  const passOn = vi.fn();
+  const tap = (...words: ReturnType<typeof wordAt>[]) => engine.tapKanji({ words, passOn });
+
+  beforeEach(async () => {
+    window.history.replaceState(null, '', '#/read/b');
+    useUiStore.setState({ panel: null, lightbox: null, toast: null, returnStack: [] });
+    japanese.warmUp.mockResolvedValue();
+    japanese.getKanjiHint.mockResolvedValue(GO);
+    close = open();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    engine = FakeEngine.latest;
+    useReaderStore.setState({ hudVisible: false });
+  });
+  afterEach(async () => {
+    ui().closePanel();
+    await arrival();
+    close();
+  });
+
+  it('are off in every book, and load nothing until they are wanted', async () => {
+    expect(hints()).toMatchObject({ isTapMode: false, shown: null });
+    expect(japanese.warmUp).not.toHaveBeenCalled();
+
+    hints().setTapMode(true);
+    expect(engine.setKanjiTapMode.mock.calls).toEqual([[true]]);
+    expect(japanese.warmUp).toHaveBeenCalledTimes(1);
+    expect(hints().isTapMode).toBe(true);
+
+    close();
+    expect(japanese.dispose).toHaveBeenCalledTimes(1);
+    close = open('c');
+    expect(hints().isTapMode).toBe(false);
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    expect(FakeEngine.latest.setKanjiTapMode).not.toHaveBeenCalled();
+  });
+
+  it('turn themselves off if there is no dictionary', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    japanese.warmUp.mockRejectedValue(new Error('No dictionary'));
+    hints().setTapMode(true);
+    await vi.waitFor(() => expect(hints().isTapMode).toBe(false));
+    expect(engine.setKanjiTapMode).toHaveBeenLastCalledWith(false);
+    expect(ui().toast?.message).toMatch(/dictionary/);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
+  it('wait next to the kanji, and then belong to the whole word', async () => {
+    tap(wordAt(3));
+    expect(ui().panel).toEqual({ kind: 'kanji-hint' });
+    expect(hints().shown?.state).toBe('loading');
+    expect(engine.followPassage.mock.calls[0]?.[0]).toEqual({
+      chapterIndex: 2,
+      charOffset: 103,
+      length: 1,
+    });
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    expect(engine.followPassage.mock.lastCall?.[0]).toEqual({
+      chapterIndex: 2,
+      charOffset: 103,
+      length: 2,
+    });
+    expect(passOn).not.toHaveBeenCalled();
+  });
+
+  it('say so if a word is unknown', async () => {
+    japanese.getKanjiHint.mockResolvedValue(null);
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(hints().shown?.state).toBe('unknown'));
+  });
+
+  it.each([
+    ['a tap somewhere else', () => engine.tap({ clientX: 480, clientY: 0 })],
+    ['a tap on the same word', () => tap(wordAt(4, { isKanji: false }))],
+    ['turning the page', () => engine.relocate(position('navigation', 50))],
+    ['text that moves', () => engine.leavePassage?.()],
+    [
+      'Escape',
+      () => useReaderStore.getState().handleKey(new KeyboardEvent('keydown', { key: 'Escape' })),
+    ],
+    ['Back', () => window.history.back()],
+    ['turning the mode off', () => hints().setTapMode(false)],
+  ])('go away with %s', async (_, act) => {
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    act();
+    await vi.waitFor(() => expect(ui().panel).toBeNull());
+    expect(hints().shown).toBeNull();
+    expect(engine.unfollowPassage).toHaveBeenCalled();
+    // The tap did nothing else.
+    expect(engine.next).not.toHaveBeenCalled();
+    expect(passOn).not.toHaveBeenCalled();
+  });
+
+  it('never appear late', async () => {
+    let answer!: (hint: object) => void;
+    japanese.getKanjiHint.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    tap(wordAt(3));
+    window.history.back();
+    await vi.waitFor(() => expect(ui().panel).toBeNull());
+    answer(GO);
+    await arrival();
+    expect(hints().shown).toBeNull();
+    expect(ui().panel).toBeNull();
+  });
+
+  it('follow the last tap', async () => {
+    let answer!: (hint: object) => void;
+    japanese.getKanjiHint.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    tap(wordAt(0));
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    answer(word('学校', 'がっこう'));
+    await arrival();
+    expect(hints().shown).toMatchObject(found);
+  });
+
+  it('leave words alone that already have a reading, but close the open one', async () => {
+    tap(wordAt(0, { isAnnotated: true }));
+    expect(ui().panel).toBeNull();
+    expect(japanese.getKanjiHint).not.toHaveBeenCalled();
+
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    tap(wordAt(0, { isAnnotated: true }));
+    expect(ui().panel).toBeNull();
+    expect(hints().shown).toBeNull();
+    await arrival();
+
+    // The ending of such a word.
+    tap(wordAt(4, { isKanji: false, isAnnotated: true }));
+    await arrival();
+    expect(ui().panel).toBeNull();
+    expect(passOn).not.toHaveBeenCalled();
+  });
+
+  it('take a tap on kana for a normal one, unless it belongs to a word with kanji', async () => {
+    tap(wordAt(4, { isKanji: false }));
+    // Nobody knows yet, so nothing is shown.
+    expect(ui().panel).toBeNull();
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    ui().closePanel();
+    await arrival();
+
+    japanese.getKanjiHint.mockResolvedValueOnce(null);
+    tap(wordAt(2, { isKanji: false }));
+    await vi.waitFor(() => expect(passOn).toHaveBeenCalledTimes(1));
+    expect(ui().panel).toBeNull();
+
+    // The finger was closer to a particle than to the kanji.
+    japanese.getKanjiHint.mockResolvedValueOnce(null);
+    tap(wordAt(2, { isKanji: false }), wordAt(3));
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+    expect(passOn).toHaveBeenCalledTimes(1);
+  });
+
+  it('wait until the controls are out of the way', async () => {
+    useReaderStore.setState({ hudVisible: true });
+    tap(wordAt(3));
+    expect(useReaderStore.getState().hudVisible).toBe(false);
+    expect(ui().panel).toBeNull();
+    expect(japanese.getKanjiHint).not.toHaveBeenCalled();
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(hints().shown).toMatchObject(found));
+  });
+
+  it('take the place of the menu for the selected text', async () => {
+    const { context } = wordAt(3);
+    engine.select({
+      text: '行',
+      cfiRange: 'cfi',
+      chapterIndex: 2,
+      charOffset: 103,
+      chapterTitle: '',
+      rect: { left: 0, top: 0, right: 20, bottom: 20 },
+      canHighlight: true,
+      context,
+    });
+    expect(ui().panel).toEqual({ kind: 'selection' });
+    await hints().showSelected(context);
+    expect(ui().panel).toEqual({ kind: 'kanji-hint' });
+    expect(hints().shown).toMatchObject(found);
+    expect(engine.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('report a failure once', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    japanese.getKanjiHint.mockRejectedValue(new Error('Crashed'));
+    tap(wordAt(3));
+    await vi.waitFor(() => expect(ui().toast?.message).toMatch(/reading/));
+    expect(ui().panel).toBeNull();
+    expect(log).toHaveBeenCalledTimes(1);
+
+    // Nobody is waiting any more when the book is closed.
+    useUiStore.setState({ toast: null });
+    await arrival();
+    tap(wordAt(3));
+    close();
+    await arrival();
+    expect(ui().toast).toBeNull();
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
 });

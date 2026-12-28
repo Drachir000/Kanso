@@ -1,4 +1,5 @@
 import { ArrowLeft, X } from 'lucide-react';
+import { useHintStore } from '@/store/hint-store';
 import { useUiStore } from '@/store/ui-store';
 
 /**
@@ -12,6 +13,8 @@ export function PeekReturnPill(props: {
 }) {
   const spot = useUiStore((state) => state.returnStack.at(-1));
   const route = useUiStore((state) => state.route);
+  // Shares the line below the text with `KanjiHintChip`.
+  const hasNeighbor = useHintStore((state) => state.isTapMode) && !props.isLifted;
   if (!spot) return null;
   const isOtherBook = route.page === 'reader' && route.bookId !== spot.bookId;
 
@@ -21,7 +24,11 @@ export function PeekReturnPill(props: {
         props.isLifted ? 'bottom-full mb-3' : 'bottom-0 pb-safe-2'
       }`}
     >
-      <div className="pointer-events-auto flex h-10 max-w-full animate-[fade-in_150ms_both] items-center rounded-full border border-line bg-bg/90 text-sm shadow-md backdrop-blur-md">
+      <div
+        className={`pointer-events-auto flex h-10 animate-[fade-in_150ms_both] items-center rounded-full border border-line bg-bg/90 text-sm shadow-md backdrop-blur-md ${
+          hasNeighbor ? 'ml-16 max-w-[calc(100%-4rem)]' : 'max-w-full'
+        }`}
+      >
         <button
           type="button"
           onClick={props.onReturn}

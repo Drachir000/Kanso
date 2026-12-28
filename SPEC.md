@@ -16,7 +16,7 @@
 | **Comic Archives** | `fflate` + `libarchive.js` + `node-unrar-js` | `fflate@^0.8.4`, `libarchive.js@^2.0.2`, `node-unrar-js@^2.0.2` | `fflate` for ZIP; `libarchive.js` WASM for RAR4/RAR5/7z; UnRAR WASM for RAR files that libarchive cannot read, such as solid RAR4 (`docs/DECISIONS.md` 022, 023). All inside `archive.worker.ts` |
 | **SQLite (Android)** | `@capgo/capacitor-fast-sql` + `net.zetetic:sqlcipher-android` | `^9.0.0`, `4.20.0` | Via localhost HTTP. SQLCipher is required because Android's own SQLite has no FTS5 (`docs/DECISIONS.md` 001) |
 | **SQLite (Web)** | `@sqlite.org/sqlite-wasm` | `3.55.0-build1` | Official SQLite WASM in `sqlite.worker.ts`, OPFS SAH pool, no COOP/COEP headers needed |
-| **Japanese NLP** | `kuromoji-es` (or bundled ESM port) | Pure ESM + compressed IPAdic | Runs strictly inside `kuromoji.worker.ts` |
+| **Japanese NLP** | `@patdx/kuromoji` | `1.0.4` (exact) + `patches/` | ES module port of kuromoji.js with IPAdic (12 `.dat.gz` files, 17.8 MB, bundled as `.bin`). Runs strictly inside `kuromoji.worker.ts`. `kuromoji-es` does not exist on npm (`docs/DECISIONS.md` 050, 051) |
 | **Unit & Integration Tests** | Vitest + Testing Library + `jsdom` | Vitest `^3.1.0` | Built-in JUnit XML reporter (`vitest-junit.xml`) |
 | **Web E2E Tests** | Playwright | `@playwright/test@^1.52.0` | Built-in JUnit XML reporter (`playwright-junit.xml`) |
 | **Lint & Format** | ESLint (flat config) + Prettier | ESLint `^9.x` | Strict unused-vars & import-boundary rules |

@@ -67,9 +67,11 @@ type FloatingPanel =
       startsWithNote: boolean;
     }
   /** The bookmark that was just added, or the one on this page. */
-  | { kind: 'bookmark'; id: string };
+  | { kind: 'bookmark'; id: string }
+  /** How a word is read. `hint-store.ts` knows which one. */
+  | { kind: 'kanji-hint' };
 
-const FLOATING: readonly Panel['kind'][] = ['selection', 'highlight', 'bookmark'];
+const FLOATING: readonly Panel['kind'][] = ['selection', 'highlight', 'bookmark', 'kanji-hint'];
 
 export const isFloating = (panel: Panel | null): panel is FloatingPanel =>
   panel !== null && FLOATING.includes(panel.kind);

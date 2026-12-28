@@ -26,6 +26,7 @@ import {
 } from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
+import { useHintStore } from './hint-store';
 import { useLibraryStore } from './library-store';
 import { useSearchStore } from './search-store';
 import { useSettingsStore } from './settings-store';
@@ -209,6 +210,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (!isSame) applyPreferences();
       });
 
+      const closeHints = useHintStore.getState().openHints(reader);
       const closeAnnotations = useAnnotationStore.getState().openAnnotations(bookId);
       const stopWatchingAnnotations = useAnnotationStore.subscribe((now, before) => {
         if (now.highlights !== before.highlights) {
@@ -220,6 +222,9 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         // Closed with Back, or because one of its actions is done.
         const isDone = before.panel?.kind === 'selection' && now.panel?.kind !== 'selection';
         if (isDone) reader.clearSelection();
+        const isHintClosed =
+          before.panel?.kind === 'kanji-hint' && now.panel?.kind !== 'kanji-hint';
+        if (isHintClosed) useHintStore.getState().forget();
         // The selection may be gone by the time its menu can be opened.
         const isLate =
           now.panel?.kind === 'selection' && useAnnotationStore.getState().selection === null;
@@ -240,6 +245,16 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           .openPanel({ kind: 'highlight', id, anchor: rect, startsWithNote: false });
       });
 
+      reader.onKanjiTap((tap) => {
+        if (!get().hudVisible) {
+          void useHintStore.getState().showTapped(tap);
+          return;
+        }
+        // Whoever puts the controls away does not ask for the word that happens to be there.
+        closeFloatingPanel();
+        set({ hudVisible: false });
+      });
+
       reader.onLayout((layout) => {
         set({ layout });
         // Comes before the first page is drawn, so that already has the right preset.
@@ -253,9 +268,12 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (position.reason !== 'navigation') return;
         // What it belongs to is somewhere else now. The engine itself watches the selection.
         if (useUiStore.getState().panel?.kind !== 'selection') closeFloatingPanel();
+        useHintStore.getState().forget();
         if (!isPeeking) savePosition(position);
       });
       reader.onTap(({ clientX }) => {
+        // One that is still on its way would appear in the middle of something else.
+        useHintStore.getState().forget();
         // The first tap only closes what is in the way. A new bookmark is not.
         const closedPanel = closeFloatingPanel();
         if (closedPanel && closedPanel !== 'bookmark') return;
@@ -331,6 +349,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         stopWatchingSettings();
         stopWatchingAnnotations();
         stopWatchingPanels();
+        closeHints();
         closeAnnotations();
         closeSearch();
         if (endPeek === endOwnPeek) endPeek = null;

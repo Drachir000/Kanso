@@ -4,6 +4,15 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import packageJson from './package.json' with { type: 'json' };
 
+/**
+ * Android's build tools unpack every `.gz` asset and drop the ending, so the app would not find the
+ * dictionary for Japanese any more. See docs/DECISIONS.md 051.
+ */
+const assetFileNames = ({ names }: { names: string[] }) =>
+  names.some((name) => name.endsWith('.gz'))
+    ? 'assets/[name]-[hash].bin'
+    : 'assets/[name]-[hash][extname]';
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -18,8 +27,20 @@ export default defineConfig({
   // Pre-bundling would break sqlite-wasm's `new URL('sqlite3.wasm', import.meta.url)` lookup.
   // The others are loaded on demand. Finding them only then would reload the page in development.
   optimizeDeps: {
-    exclude: ['@sqlite.org/sqlite-wasm', 'foliate-js', 'fflate', 'libarchive.js', 'node-unrar-js'],
+    exclude: [
+      '@sqlite.org/sqlite-wasm',
+      'foliate-js',
+      'fflate',
+      'libarchive.js',
+      'node-unrar-js',
+      '@patdx/kuromoji',
+    ],
   },
-  worker: { format: 'es' },
-  build: { target: 'es2022' },
+  worker: { format: 'es', rollupOptions: { output: { assetFileNames } } },
+  build: {
+    target: 'es2022',
+    // The small files of the dictionary stay files, like the large ones.
+    assetsInlineLimit: (path) => (path.endsWith('.gz') ? false : undefined),
+    rollupOptions: { output: { assetFileNames } },
+  },
 });
