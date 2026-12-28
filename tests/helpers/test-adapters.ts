@@ -1,14 +1,17 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 import type { DatabaseAdapter } from '../../src/adapters/database/types';
+import { WebDictionaries } from '../../src/adapters/database/web-dictionaries';
 import {
   FileUnavailableError,
   type DirectoryEntry,
   type FileSystemAdapter,
   type PickedFile,
 } from '../../src/adapters/filesystem/types';
+import type { HttpAdapter } from '../../src/adapters/http/types';
 import type { NativeHooksAdapter } from '../../src/adapters/native/types';
 import { isBookFilename, sortEntries } from '../../src/core/device-path';
 import type { StorageKind } from '../../src/core/types';
+import { InThreadDictionaryClient } from './in-thread-dictionary-client';
 
 interface DeviceFile {
   bytes: Uint8Array;
@@ -26,9 +29,17 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
   readonly reads: string[] = [];
   /** What the reader picks next. Null cancels. */
   nextFont: PickedFile | null = null;
+  nextDictionary: PickedFile | null = null;
 
   pickFontFile(): Promise<PickedFile | null> {
     return Promise.resolve(this.nextFont);
+  }
+
+  pickDictionaryFile() {
+    const file = this.nextDictionary;
+    return Promise.resolve(
+      file && { name: file.name, read: () => Promise.resolve(file.bytes.slice()) },
+    );
   }
 
   async readFileBytes(path: string, storageKind: StorageKind): Promise<Uint8Array> {
@@ -96,6 +107,10 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
 export interface TestAdapters {
   database: DatabaseAdapter;
   fileSystem: MemoryFileSystem;
+  /** The real ones, with SQLite in the same thread. */
+  dictionaries: WebDictionaries;
+  /** Fails unless a test says what a server answers. */
+  http: { [Method in keyof HttpAdapter]: Mock<HttpAdapter[Method]> };
   nativeHooks: Pick<
     NativeHooksAdapter,
     | 'isNativeAndroid'
@@ -104,6 +119,7 @@ export interface TestAdapters {
     | 'exportTextFile'
     | 'copyText'
     | 'setSelectionToolbar'
+    | 'invokeNativeTranslate'
   >;
   /** Acts as if the app left the screen. */
   hideApp: () => void;
@@ -113,9 +129,13 @@ export interface TestAdapters {
 /** Stand-in for `getAdapters()`. Tests pass a real SQLite database. */
 export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
   const hiddenListeners = new Set<() => void>();
+  const fileSystem = new MemoryFileSystem();
+  const noNetwork = () => Promise.reject(new Error('Network access is disabled in tests'));
   return {
     database,
-    fileSystem: new MemoryFileSystem(),
+    fileSystem,
+    dictionaries: new WebDictionaries(fileSystem, () => new InThreadDictionaryClient()),
+    http: { post: vi.fn(noNetwork), download: vi.fn(noNetwork) },
     nativeHooks: {
       isNativeAndroid: () => false,
       setImmersiveMode: vi.fn(() => Promise.resolve()),
@@ -124,6 +144,7 @@ export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
       ),
       copyText: vi.fn(() => Promise.resolve()),
       setSelectionToolbar: vi.fn(() => Promise.resolve()),
+      invokeNativeTranslate: vi.fn(() => Promise.resolve(false)),
       onAppHidden: (listener) => {
         hiddenListeners.add(listener);
         return Promise.resolve(() => void hiddenListeners.delete(listener));

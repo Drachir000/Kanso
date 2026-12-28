@@ -1,0 +1,35 @@
+diff --git a/android/src/main/java/app/capgo/capacitor/fastsql/SQLHTTPServer.java b/android/src/main/java/app/capgo/capacitor/fastsql/SQLHTTPServer.java
+index 4e0c8cc03aa5574740326345cb92b1b9d3014751..fa89ea7f3d8c07e6650417a5a696f90e47992117 100644
+--- a/android/src/main/java/app/capgo/capacitor/fastsql/SQLHTTPServer.java
++++ b/android/src/main/java/app/capgo/capacitor/fastsql/SQLHTTPServer.java
+@@ -6,6 +6,9 @@ import fi.iki.elonen.NanoHTTPD; // Note: org.nanohttpd:nanohttpd:2.3.1 still use
+ import java.io.ByteArrayInputStream;
+ import java.io.DataInputStream;
+ import java.io.IOException;
++import java.io.InputStream;
++import java.net.Socket;
++import java.net.SocketException;
+ import java.nio.charset.StandardCharsets;
+ import java.security.SecureRandom;
+ import java.util.Map;
+@@ -71,6 +74,20 @@ public class SQLHTTPServer extends NanoHTTPD {
+         return BinaryFrame.CONTENT_TYPE.equals(response.getMimeType()) || super.useGzipWhenAccepted(response);
+     }
+ 
++    /**
++     * NanoHTTPD sends the headers and the body of a response separately. Without this, the body waits
++     * until the WebView has confirmed the headers, which adds about 40 ms to almost every request.
++     */
++    @Override
++    protected ClientHandler createClientHandler(Socket finalAccept, InputStream inputStream) {
++        try {
++            finalAccept.setTcpNoDelay(true);
++        } catch (SocketException ignored) {
++            // Only slower.
++        }
++        return super.createClientHandler(finalAccept, inputStream);
++    }
++
+     @Override
+     public void stop() {
+         super.stop();

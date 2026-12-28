@@ -37,6 +37,14 @@ describe('settings service', () => {
       'preset:comic': DEFAULT_COMIC_PRESET,
       comicReadingModes: {},
       libraryFilters: { format: 'all', status: 'all', language: null, sort: 'added_at' },
+      translation: {
+        preferredTier: 'native-first',
+        provider: 'none',
+        targetLanguage: 'en',
+        deeplApiKey: '',
+        libreTranslateUrl: '',
+        libreTranslateApiKey: '',
+      },
     });
   });
 

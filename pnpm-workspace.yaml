@@ -6,8 +6,10 @@ overrides:
 allowBuilds:
   esbuild: true
 
+# fast-sql: sends every answer at once instead of 40 ms later. See docs/DECISIONS.md 055.
 # foliate-js: blocks scripts inside books and removes the PDF and CBZ code. See docs/DECISIONS.md 008.
 # kuromoji: only makes its dictionary files importable. See docs/DECISIONS.md 050.
 patchedDependencies:
+  '@capgo/capacitor-fast-sql@9.0.2': patches/@capgo__capacitor-fast-sql@9.0.2.patch
   '@patdx/kuromoji@1.0.4': patches/@patdx__kuromoji@1.0.4.patch
   foliate-js@0.0.0: patches/foliate-js@0.0.0.patch

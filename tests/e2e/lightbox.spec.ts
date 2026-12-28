@@ -374,7 +374,8 @@ test('leaves links, small images and text selection alone', async ({ page }) => 
   await dragMouse(page, [line.x, line.y], [plate.x, plate.y]);
   expect(await selection()).not.toBe('');
   await expect(viewer(page)).toHaveCount(0);
-  const text = await positionInBook(page, '[1.2]');
+  // Below the menu for the selected text.
+  const text = await positionInBook(page, '[1.3]');
   await page.mouse.click(text.x, text.y);
   expect(await selection()).toBe('');
   // Neither does the tap that removes a selection. Only the next one does.

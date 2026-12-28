@@ -22,6 +22,7 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   listBooks: () => Promise.resolve([]),
 }));
 const system = vi.hoisted(() => ({
+  isAndroid: () => false,
   applySystemBarsTheme: vi.fn(() => Promise.resolve()),
   onAppHidden: vi.fn<(listener: () => void) => Promise<() => void>>(() =>
     Promise.resolve(() => undefined),
@@ -42,6 +43,9 @@ const saveSetting = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
 vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting }));
+vi.mock('@/services/dictionary-service', () => ({
+  dictionaryService: { listPacks: () => Promise.resolve([]) },
+}));
 
 beforeEach(() => {
   saveSetting.mockClear();

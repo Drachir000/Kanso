@@ -21,7 +21,7 @@ stopped.
 - [x] Full-text search, spoiler-free "First mention" lookup and series glossary
 - [x] Series, shelves, filters, device file browser with watched folders, and "Open with" on Android
 - [x] Kanji hints: how a word is read in its sentence, offline and only when you ask
-- [ ] Offline dictionary, vocabulary export, translation
+- [x] Offline dictionary, saved words with Anki export, and translation
 - [ ] Jellyfin client
 - [ ] Volume-key page turns, reading stats, backup and restore
 
@@ -87,6 +87,12 @@ stopped.
     off. It is off whenever you open a book.
   - The next tap, page turn, Back or Escape removes the reading. The very first one may take a moment.
   - Now and then the dictionary picks the wrong reading, mostly for names and numbers.
+- **Dictionary**: select a word and tap the book with the letter, or tap it next to a kanji hint. Kanso finds the dictionary form
+  (食べられなかった → 食べる) and explains every kanji. Works offline, after you have [added a dictionary](#dictionaries).
+- **Saved words**: "Save word" keeps the word with its meaning and the sentence from the book. The list is in the library, in
+  the settings and in the dictionary. _Export Anki_ makes a file that Anki imports as it is, _Export (.csv)_ one for spreadsheets.
+- **Translate**: select a passage and tap the letters. On Android, this opens an app such as Google Translate. Everywhere else, or if
+  you prefer it, Kanso asks [the service you have set up](#translation).
 - **Series glossary**: pin a name from there, with a description of your own. All volumes of a series share it.
 - **Jump and return**: after a jump, _Return to …_ at the bottom leads back to exactly where you were, even into another
   book. `×` means that you stay. Until then, a look into another volume does not change your place in it.
@@ -113,6 +119,47 @@ stopped.
 - **Remove a book**: open its menu with ⋮, a long press or a right click. The file you imported it from
   is not touched.
 
+## Dictionaries
+
+Kanso comes without a dictionary, because a good one is larger than the whole app. You can build one in a few seconds, with Node.js 24:
+
+1. Download [`JMdict_e.gz`](http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz) and
+   [`kanjidic2.xml.gz`](http://www.edrdg.org/kanjidic/kanjidic2.xml.gz) (12 MB together).
+2. Build the pack, about 53 MB with 220,000 entries:
+
+   ```sh
+   pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
+   ```
+
+3. Bring `dict-packs/dict_jmdict-en.db` to the device: `adb push dict-packs/dict_jmdict-en.db /sdcard/Download/`
+4. In Kanso, open Settings → Dictionaries → _Import dictionary (.db)_. Kanso keeps its own copy, so you can delete the file.
+
+_Download from an address_ takes a pack from a server instead. Kanso never downloads one by itself.
+
+Other languages work with a list of words, one per line. The columns are separated by tabs, either `word, meanings` or
+`word, reading, part of speech, meanings, rank`, and several meanings by `|`. `.jsonl` files work as well, also the extracts of
+Wiktionary from [kaikki.org](https://kaikki.org).
+
+```sh
+pnpm dict:build --words words.tsv --id en-de --name "English – German" --language en
+```
+
+JMdict and KANJIDIC2 are the property of the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/), and are
+used in conformance with its [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0). Whoever passes a pack on has to say so, too.
+See also the pages about [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) and
+[KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project).
+
+## Translation
+
+Settings → Translation. Only what you select is sent, and only when you tap _Translate_.
+
+- **DeepL API Free** needs a key from your DeepL account. In a browser, it only works while `./kanso web` runs, because DeepL
+  refuses requests from web pages. Kanso's own server passes them on.
+- **LibreTranslate** needs the address of a server, such as `http://192.168.1.20:5000` at home. Without `https`, others in the same
+  network could read what you translate. Android asks once whether Kanso may use the local network.
+
+Keys stay on your device. They are not encrypted there.
+
 ## Requirements
 
 | For        | You need                                                       |
@@ -134,6 +181,7 @@ one by itself. Plain `pnpm` commands need Node 24 on your `PATH`.
 ./kanso apk              # build dist-apk/kanso-debug.apk
 ./kanso apk --install    # build, install and start it
 ./kanso test             # type check, lint, unit tests, browser tests
+pnpm dict:build          # build a dictionary, see above
 ```
 
 - Port taken? `env KANSO_PORT=5180 ./kanso web` (also works for `phone`).

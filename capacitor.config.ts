@@ -7,6 +7,9 @@ const config: CapacitorConfig = {
   appId: 'app.kanso.reader',
   appName: 'Kanso',
   webDir: 'dist',
+  // Otherwise debug builds write every message to a plugin into the log of the phone, together with
+  // the key of a translation service. The console stays available through chrome://inspect.
+  loggingBehavior: 'none',
   plugins: {
     SystemBars: {
       insetsHandling: 'native',
@@ -15,7 +18,7 @@ const config: CapacitorConfig = {
     },
   },
   android: {
-    // Loopback is allowed separately in res/xml/network_security_config.xml.
+    // Keeps books from loading anything over HTTP. See res/xml/network_security_config.xml.
     allowMixedContent: false,
   },
   ...(liveReloadUrl && { server: { url: liveReloadUrl } }),

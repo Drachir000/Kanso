@@ -26,6 +26,7 @@ import {
 } from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
+import { useDictionaryStore } from './dictionary-store';
 import { useHintStore } from './hint-store';
 import { useLibraryStore } from './library-store';
 import { useSearchStore } from './search-store';
@@ -311,6 +312,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       });
 
       let closeSearch = () => {};
+      let closeDictionary = () => {};
       const load = async () => {
         const book = await getBookById(bookId);
         if (isClosed()) return;
@@ -320,6 +322,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         }
         set({ book });
         closeSearch = useSearchStore.getState().openSearch(book);
+        closeDictionary = useDictionaryStore.getState().openDictionary(book);
         // Comics have a store and an engine of their own. This one must never get to see them.
         if (isComicFormat(book.format)) throw new Error('A comic is no ebook');
         applyPreferences();
@@ -352,6 +355,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         closeHints();
         closeAnnotations();
         closeSearch();
+        closeDictionary();
         if (endPeek === endOwnPeek) endPeek = null;
         reader.destroy();
         fonts.close();

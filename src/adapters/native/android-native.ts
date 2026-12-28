@@ -90,8 +90,8 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
   }
 
   async invokeNativeTranslate(text: string): Promise<boolean> {
-    return (await orFallback(KansoNative.invokeProcessText({ text }), { launched: false }))
-      .launched;
+    return (await orFallback(KansoNative.invokeProcessText({ text }), { available: false }))
+      .available;
   }
 
   async getLaunchIntentFile(): Promise<LaunchFile | null> {

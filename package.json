@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
+    "dict:build": "node scripts/build-dict-db.ts",
     "test:unit": "vitest run",
     "test:e2e": "playwright test"
   },

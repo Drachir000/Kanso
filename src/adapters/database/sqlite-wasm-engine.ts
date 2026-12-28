@@ -14,6 +14,23 @@ export async function loadSqlite(): Promise<Sqlite3Static> {
   return initSqlite();
 }
 
+/** Opens the content of a database file from memory. Nothing can be written to it. */
+export function openReadOnly(sqlite: Sqlite3Static, bytes: Uint8Array): SqliteWasmEngine {
+  const { capi, wasm, oo1 } = sqlite;
+  const db = new oo1.DB(':memory:');
+  try {
+    // SQLite frees this memory together with the connection, also if opening fails.
+    const data = wasm.allocFromTypedArray(bytes);
+    const flags = capi.SQLITE_DESERIALIZE_FREEONCLOSE | capi.SQLITE_DESERIALIZE_READONLY;
+    const { length } = bytes;
+    db.checkRc(capi.sqlite3_deserialize(db, 'main', data, length, length, flags));
+    return new SqliteWasmEngine(sqlite, db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
 /** Thin synchronous wrapper around one sqlite-wasm connection. */
 export class SqliteWasmEngine {
   constructor(

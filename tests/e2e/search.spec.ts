@@ -90,7 +90,7 @@ async function openSearch(page: Page) {
 async function lookUpFirstMention(page: Page, text: string) {
   await selectInBook(page, text);
   const menu = page.getByRole('toolbar', { name: 'Selected text' });
-  await expect(menu.getByRole('button')).toHaveCount(9);
+  await expect(menu.getByRole('button')).toHaveCount(11);
   const box = await menu.boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(0);
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(PHONE.width);

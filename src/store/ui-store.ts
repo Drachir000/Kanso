@@ -15,6 +15,9 @@ export interface Crumb {
   path: string;
 }
 
+/** Parts of the settings that other places lead to. */
+export type SettingsSection = 'dictionaries' | 'translation';
+
 export type Route =
   /** All books. */
   | { page: 'library' }
@@ -23,7 +26,7 @@ export type Route =
   | { page: 'shelves'; shelfId?: string }
   /** The start of the explorer, or a folder with everything above it. */
   | { page: 'explorer'; trail: readonly Crumb[] }
-  | { page: 'settings' }
+  | { page: 'settings'; section?: SettingsSection }
   | { page: 'reader'; bookId: string };
 
 /** What the main navigation leads to. */
@@ -43,6 +46,11 @@ export type Panel =
   | { kind: 'first-mention' }
   | { kind: 'glossary' }
   | { kind: 'reader-settings' }
+  /** What a word means. `dictionary-store.ts` knows which one. */
+  | { kind: 'dictionary' }
+  /** What a passage means. `translation-store.ts` knows which one. */
+  | { kind: 'translation' }
+  | { kind: 'vocabulary' }
   | { kind: 'book-actions'; bookId: string }
   | {
       kind: 'rename-series' | 'merge-series' | 'delete-series' | 'add-to-series';
@@ -93,6 +101,10 @@ const DIALOGS: readonly Panel['kind'][] = [
 export const isDialog = (panel: Panel | null): boolean =>
   panel !== null && DIALOGS.includes(panel.kind);
 
+/** Whether it is about words or passages. These panels show messages by themselves. */
+export const isWordPanel = (panel: Panel | null): boolean =>
+  panel !== null && ['dictionary', 'translation', 'vocabulary'].includes(panel.kind);
+
 export interface ToastAction {
   label: string;
   run: () => void;
@@ -131,7 +143,9 @@ function toHash(route: Route): string {
         ? route.seriesId
         : route.page === 'shelves'
           ? route.shelfId
-          : undefined;
+          : route.page === 'settings'
+            ? route.section
+            : undefined;
   return id === undefined ? base : `${base}/${encodeURIComponent(id)}`;
 }
 
@@ -148,7 +162,9 @@ function readRoute(): Route {
     case 'explorer':
       return { page: 'explorer', trail: readHistoryState().trail ?? [] };
     case 'settings':
-      return { page: 'settings' };
+      return id === 'dictionaries' || id === 'translation'
+        ? { page: 'settings', section: id }
+        : { page: 'settings' };
     default:
       return { page: 'library' };
   }

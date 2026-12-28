@@ -124,21 +124,35 @@ export function extractEnclosingSentence(
 ): SentenceContext {
   const targetFrom = Math.max(0, Math.min(targetStart, paragraphText.length));
   const targetTo = Math.max(targetFrom, Math.min(targetEnd, paragraphText.length));
-  let start = findSentenceStart(paragraphText, targetFrom);
-  let end = findSentenceEnd(paragraphText, targetTo);
+  return clipSentence(
+    paragraphText,
+    {
+      start: findSentenceStart(paragraphText, targetFrom),
+      end: findSentenceEnd(paragraphText, targetTo),
+    },
+    { start: targetFrom, end: targetTo },
+  );
+}
 
+/** A sentence as the context of a part of it. If it is very long, only what is close to that. */
+export function clipSentence(
+  text: string,
+  sentence: { start: number; end: number },
+  target: { start: number; end: number },
+): SentenceContext {
+  let { start, end } = sentence;
   if (end - start > MAX_SENTENCE_LENGTH) {
-    const room = Math.max(MAX_SENTENCE_LENGTH - (targetTo - targetFrom), 0);
-    start = Math.max(start, targetFrom - Math.floor(room / 2));
-    end = Math.max(targetTo, Math.min(end, start + MAX_SENTENCE_LENGTH));
+    const room = Math.max(MAX_SENTENCE_LENGTH - (target.end - target.start), 0);
+    start = Math.max(start, target.start - Math.floor(room / 2));
+    end = Math.max(target.end, Math.min(end, start + MAX_SENTENCE_LENGTH));
     // Neither side may be cut in the middle of a character.
-    if (isLowSurrogate(paragraphText[start]) && start < targetFrom) start += 1;
-    if (isLowSurrogate(paragraphText[end]) && end > targetTo) end -= 1;
+    if (isLowSurrogate(text[start]) && start < target.start) start += 1;
+    if (isLowSurrogate(text[end]) && end > target.end) end -= 1;
   }
   return {
-    sentence: paragraphText.slice(start, end),
-    offsetInSentence: targetFrom - start,
-    endInSentence: targetTo - start,
+    sentence: text.slice(start, end),
+    offsetInSentence: target.start - start,
+    endInSentence: target.end - start,
   };
 }
 

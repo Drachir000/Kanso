@@ -442,11 +442,70 @@ and can show it again in the settings.
 In memory it takes about 100 MB, on a phone that Android may need for something else. Loading it again is fast enough to do
 that for every book. While a book is open it stays, because whoever asks once asks again.
 
+## 054: Dictionary packs are plain files that are only read
+
+A pack is an ordinary SQLite file, so everybody can build one. It needs no full-text index, and therefore no SQLCipher.
+
+- **Android** opens it with the SQLite of the system, next to `kanso.db`. fast-sql only finds databases directly in `files/`, so
+  packs are `files/dict_<id>.db` there, and not `dicts/<id>.db` like on the web. Checked on a Pixel 10 Pro: both are open at the
+  same time, the indexes are used, and writing is refused.
+- **Web** keeps them as app files and opens them from memory with `sqlite3_deserialize()`. The storage of `kanso.db` is managed by
+  SQLite and belongs to that database alone. Files that were last used with a write-ahead log cannot be opened from memory, so
+  `toReadOnlyDatabase()` resets the two marks for that in the copy of Kanso.
+
+A new pack is stored under a name of its own, checked, and only then takes the place of an older one. The file of the reader is
+never opened, because SQLite may create other files next to it.
+
+## 055: A patch makes the database on Android about seven times faster
+
+Every query on the Pixel took 50 to 60 ms, although SQLite needed less than one. fast-sql answers over HTTP, and its server sends the
+headers and the content separately. The second part then waited until the WebView had confirmed the first one, about 40 ms later.
+`patches/@capgo__capacitor-fast-sql@9.0.2.patch` turns that off with `setTcpNoDelay(true)`. Now a query takes 7 to 11 ms.
+
+Without it, no lookup could stay below 20 ms. All other queries profit as well. When fast-sql is updated, check whether the patch is
+still needed: `NanoHTTPD` would have to set the option by itself.
+
+## 056: Dictionaries have a worker of their own on the web
+
+It is the same `sqlite.worker.ts`, started a second time. A pack of 53 MB lies in memory while it is in use, and ending the
+worker is the only sure way to get that back (like decision 053). Looking up a word also never waits for the search index, which
+may be writing thousands of rows at that moment.
+
+## 057: Requests to services go through an adapter, and DeepL through a relay
+
+DeepL refuses requests from web pages, and says so in its documentation. That is not a mistake that can be worked around in the page.
+
+- **Android** sends them natively with `CapacitorHttp`, where the rules for web pages do not apply. Packs are downloaded with
+  `Filesystem.downloadFile()`, straight to the disk. It is deprecated in favour of a separate plugin that does the same. Change that
+  when Capacitor removes it.
+- **Web**: the server that `./kanso web` starts passes `/relay/deepl/v2/translate` on to DeepL, and nothing else. It keeps `Origin`,
+  `Referer` and cookies to itself. If Kanso comes from another server, it says that DeepL needs Kanso's own server. The
+  alternatives were a public proxy, which would see every key, or no DeepL on the desktop.
+- **LibreTranslate** allows requests from every page, so the browser asks it directly.
+
+`HttpError` only has a reason. The original errors contain addresses, and must not be shown or logged.
+
+## 058: Capacitor writes nothing into the log of the phone
+
+Debug builds log every call of a plugin with all its arguments. For a translation, that includes the key of the reader and the passage.
+`loggingBehavior: 'none'` turns it off, for all builds. `console` still works in `chrome://inspect`.
+
+## 059: Plain HTTP is allowed on Android
+
+Servers at home rarely have a certificate. Android can allow plain HTTP for names that are known in advance, but not for "the local
+network", so it is allowed for everything. What keeps that safe:
+
+- Kanso only contacts addresses that the reader has typed, and only when asked.
+- The settings say if an address is not encrypted and leaves the device.
+- Books still cannot load anything over HTTP. Their pages belong to `https://localhost`, and `allowMixedContent` is off.
+
+Since Android 17, addresses in the local network also need `ACCESS_LOCAL_NETWORK`. `requestLocalNetworkAccess()` asks for it when the
+first request goes there, and never for servers on the internet.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the
   book is being read. Blocking them needs a content security policy for the chapter documents.
 
-- **Jellyfin on the local network**: apps targeting Android 17 must declare and request
-  `ACCESS_LOCAL_NETWORK` at runtime. Plain HTTP servers also need an exception in
-  `network_security_config.xml`.
+- **Jellyfin on the local network**: permission and plain HTTP are solved (decision 059). Requests should go through
+  `HttpAdapter`, which asks for the permission by itself. It only knows `POST` and downloads so far.

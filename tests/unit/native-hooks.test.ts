@@ -49,6 +49,15 @@ describe('AndroidNativeHooks', () => {
     await expect(hooks.setScreenBrightness(0.5)).resolves.toBeUndefined();
   });
 
+  it('hands a text to other apps, and says if there is one', async () => {
+    plugin.invokeProcessText
+      .mockResolvedValueOnce({ available: true })
+      .mockResolvedValueOnce({ available: false });
+    expect(await hooks.invokeNativeTranslate('海は静かだった。')).toBe(true);
+    expect(plugin.invokeProcessText).toHaveBeenCalledExactlyOnceWith({ text: '海は静かだった。' });
+    expect(await hooks.invokeNativeTranslate('海')).toBe(false);
+  });
+
   it('hands over the file that the app was opened with', async () => {
     const file = { path: 'content://downloads/17', name: 'Slime 3.cbz', storageKind: 'saf_uri' };
     plugin.getInitialIntentFile.mockResolvedValueOnce({ file }).mockResolvedValue({ file: null });

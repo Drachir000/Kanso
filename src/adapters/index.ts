@@ -1,12 +1,16 @@
 import { Capacitor } from '@capacitor/core';
 import { runMigrations } from './database/migrations';
-import type { DatabaseAdapter, DatabasePersistence } from './database/types';
+import type { DatabaseAdapter, DatabasePersistence, DictionaryDbAdapter } from './database/types';
 import type { FileSystemAdapter } from './filesystem/types';
+import type { HttpAdapter } from './http/types';
 import type { NativeHooksAdapter } from './native/types';
 
 export interface PlatformAdapters {
   readonly database: DatabaseAdapter;
+  /** Opens nothing before the first question. */
+  readonly dictionaries: DictionaryDbAdapter;
   readonly fileSystem: FileSystemAdapter;
+  readonly http: HttpAdapter;
   readonly nativeHooks: NativeHooksAdapter;
   /** `memory` means that nothing is kept after closing the app. */
   readonly persistence: DatabasePersistence;
@@ -41,12 +45,16 @@ export function getAdapters(): PlatformAdapters {
 async function createAndroid(): Promise<PlatformAdapters> {
   const [
     { AndroidDatabase },
+    { AndroidDictionaries },
     { AndroidFileSystem },
+    { AndroidHttp },
     { AndroidNativeHooks },
     { installBackButtonHandler },
   ] = await Promise.all([
     import('./database/android-db'),
+    import('./database/android-dictionaries'),
     import('./filesystem/android-fs'),
+    import('./http/android-http'),
     import('./native/android-native'),
     import('./native/android-back-button'),
   ]);
@@ -56,24 +64,32 @@ async function createAndroid(): Promise<PlatformAdapters> {
   await openDatabase(database);
   return {
     database,
+    dictionaries: new AndroidDictionaries(),
     fileSystem: new AndroidFileSystem(),
+    http: new AndroidHttp(),
     nativeHooks: new AndroidNativeHooks(),
     persistence: 'persistent',
   };
 }
 
 async function createWeb(): Promise<PlatformAdapters> {
-  const [{ WebDatabase }, { WebFileSystem }, { WebNativeHooks }] = await Promise.all([
-    import('./database/web-db'),
-    import('./filesystem/web-fs'),
-    import('./native/web-native'),
-  ]);
+  const [{ WebDatabase }, { WebDictionaries }, { WebFileSystem }, { WebHttp }, { WebNativeHooks }] =
+    await Promise.all([
+      import('./database/web-db'),
+      import('./database/web-dictionaries'),
+      import('./filesystem/web-fs'),
+      import('./http/web-http'),
+      import('./native/web-native'),
+    ]);
 
   const database = new WebDatabase();
   await openDatabase(database);
+  const fileSystem = new WebFileSystem();
   return {
     database,
-    fileSystem: new WebFileSystem(),
+    dictionaries: new WebDictionaries(fileSystem),
+    fileSystem,
+    http: new WebHttp(fileSystem),
     nativeHooks: new WebNativeHooks(),
     persistence: database.persistence,
   };

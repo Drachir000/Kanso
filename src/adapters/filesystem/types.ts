@@ -75,6 +75,8 @@ export interface FileSystemAdapter {
   pickBookFiles(): Promise<(PickedBookFile & { externalPath?: string })[]>;
   /** Resolves to null when the user cancels. */
   pickFontFile(): Promise<PickedFile | null>;
+  /** A dictionary pack, or null when the user cancels. The same rules as for books apply. */
+  pickDictionaryFile(): Promise<(PickedBookFile & { externalPath?: string }) | null>;
   /** False in browsers that cannot open folders. */
   canPickDirectory(): boolean;
   /**

@@ -79,9 +79,9 @@ Kanso/
 │           ├── prompt.md
 │           ├── plan.md
 │           └── done.md
-├── patches/                         # pnpm patches for dependencies (foliate-js, kuromoji)
+├── patches/                         # pnpm patches for dependencies (foliate-js, kuromoji, fast-sql)
 ├── scripts/
-│   └── build-dict-db.ts             # Optional offline tool to compile JMdict/KANJIDIC2 SQLite
+│   └── build-dict-db.ts             # Compiles JMdict/KANJIDIC2 or word lists into dictionary packs
 ├── public/
 │   ├── manifest.webmanifest
 │   ├── icons/
@@ -117,6 +117,10 @@ Kanso/
 │   │   ├── markup-tokens.ts         # Tolerant XML/XHTML tokenizer
 │   │   ├── epub-package.ts          # Spine, titles & contents of an EPUB
 │   │   ├── japanese-text.ts         # Kana, kanji, sentence extraction, token matching, base forms
+│   │   ├── sentence.ts              # Sentence around a word, for every language
+│   │   ├── dictionary.ts            # Lookup candidates, ranking & pack metadata
+│   │   ├── vocab.ts                 # Filter for saved words
+│   │   ├── translation.ts           # DeepL / LibreTranslate requests, answers & settings
 │   │   ├── book-format.ts           # Book & comic format detection, content before extension
 │   │   ├── book-text.ts             # Sort titles & metadata normalization
 │   │   ├── reading-progress.ts      # Percent, read status thresholds
@@ -137,7 +141,7 @@ Kanso/
 │   │   ├── menu-placement.ts        # Places menus next to selected text
 │   │   ├── file-name.ts             # Safe, dated names for exported files
 │   │   ├── date-format.ts           # Dates for people
-│   │   ├── anki-export.ts           # Saved vocab -> Anki TSV
+│   │   ├── anki-export.ts           # Saved vocab -> Anki TSV / CSV
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
 │   │   ├── index.ts                 # Runtime adapter registry / singleton factory
@@ -148,12 +152,20 @@ Kanso/
 │   │   │   ├── android-fs.ts        # Capacitor + KansoNativePlugin (All Files / SAF)
 │   │   │   ├── web-fs.ts            # OPFS / IndexedDB store for app files
 │   │   │   ├── web-folders.ts       # Folders of the computer (File System Access API)
-│   │   │   └── indexed-db.ts        # Small key-value store
+│   │   │   ├── indexed-db.ts        # Small key-value store
+│   │   │   └── app-file-location.ts # Where app files are on Android
 │   │   ├── database/
 │   │   │   ├── types.ts             # DatabaseAdapter interface
 │   │   │   ├── migrations.ts        # Versioned single-statement SQLite migrations
 │   │   │   ├── android-db.ts        # @capgo/capacitor-fast-sql native SQLite adapter
-│   │   │   └── web-db.ts            # SQLite WASM + OPFS (with in-memory test mode)
+│   │   │   ├── web-db.ts            # SQLite WASM + OPFS (with in-memory test mode)
+│   │   │   ├── sqlite-worker-client.ts # Messages to sqlite.worker.ts
+│   │   │   ├── android-dictionaries.ts # Read-only dictionary packs (system SQLite)
+│   │   │   └── web-dictionaries.ts  # Read-only dictionary packs (in memory, own worker)
+│   │   ├── http/
+│   │   │   ├── types.ts             # HttpAdapter interface & HttpError
+│   │   │   ├── android-http.ts      # Native requests & downloads
+│   │   │   └── web-http.ts          # fetch, DeepL through the relay in vite.config.ts
 │   │   └── native/
 │   │       ├── types.ts             # NativeHooksAdapter interface
 │   │       ├── clipboard.ts         # Copying text, with a fallback
@@ -216,7 +228,8 @@ Kanso/
 │   │   ├── glossary-service.ts      # Pinned glossary of a series
 │   │   ├── japanese-service.ts      # Contextual readings & base forms of words
 │   │   ├── kuromoji-client.ts       # Lifecycle of the analyzer worker
-│   │   ├── dictionary-service.ts    # Dictionary pack manager (SQLite packs)
+│   │   ├── dictionary-service.ts    # Dictionary packs & lookups
+│   │   ├── vocab-service.ts         # Saved words & their export
 │   │   ├── translation-service.ts   # Tier 1 ACTION_PROCESS_TEXT + Tier 2 DeepL/LibreTranslate
 │   │   ├── jellyfin-service.ts      # Auth, browse, covers, download, played/bookreader sync
 │   │   └── backup-service.ts        # Full JSON export/import & merge
@@ -231,6 +244,10 @@ Kanso/
 │   │   ├── search-store.ts          # Term, results & indexing progress
 │   │   ├── glossary-store.ts        # Glossary cards with undo
 │   │   ├── hint-store.ts            # Kanji Hint Tap mode & the reading on the screen
+│   │   ├── dictionary-store.ts      # What the dictionary sheet shows
+│   │   ├── pack-store.ts            # Installed dictionary packs
+│   │   ├── translation-store.ts     # Translation sheet & connection test
+│   │   ├── vocab-store.ts           # Saved words with undo
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -248,14 +265,15 @@ Kanso/
 │       │                            # (tabs in settings/),
 │       │                            # SelectionMenu, HighlightEditor, BookmarkLabel,
 │       │                            # KanjiHint, KanjiHintToggle, PeekReturnPill, BrightnessGesture
+│       ├── settings/                # DictionarySettings, TranslationSettings
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
 │                                    # LookupPanel (drawer with SearchPanel, FirstMentionPanel,
-│                                    # GlossaryPanel), DictSheet, VocabPanel
+│                                    # GlossaryPanel), DictSheet, TranslateSheet, VocabPanel
 ├── android/                         # Capacitor 9 Android project (generated in Slice 01)
 │   └── app/src/main/
 │       ├── AndroidManifest.xml      # Intent filters (.epub/.cbz/.cbr/.cb7), permissions
-│       ├── res/xml/network_security_config.xml  # Allow localhost loopback for Fast SQL
+│       ├── res/xml/network_security_config.xml  # Plain HTTP for servers at home & Fast SQL
 │       ├── res/layout/capacitor_bridge_layout_main.xml  # Uses KansoWebView
 │       └── java/app/kanso/reader/
 │           ├── MainActivity.java    # Registers KansoNativePlugin + volume-key hook

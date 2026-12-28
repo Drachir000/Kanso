@@ -55,7 +55,10 @@ export interface KansoNativePlugin {
   }): Promise<{ savedPath: string }>;
   /** Android's own toolbar above selected text, for the whole app. */
   setSelectionToolbar(options: { enabled: boolean }): Promise<void>;
-  invokeProcessText(options: { text: string }): Promise<{ launched: boolean }>;
+  /** Lets the user choose an app for a text, such as a translator. `available` is false without one. */
+  invokeProcessText(options: { text: string }): Promise<{ available: boolean }>;
+  /** Asks the user if `host` is in the local network and Android protects that. */
+  requestLocalNetworkAccess(options: { host: string }): Promise<{ granted: boolean }>;
 }
 
 export const KansoNative = registerPlugin<KansoNativePlugin>('KansoNative');

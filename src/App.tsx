@@ -7,6 +7,7 @@ import { Toast } from '@/components/common/Toast';
 import { ImageLightbox } from '@/components/lightbox/ImageLightbox';
 import { bookPanelTab } from '@/components/panels/BookPanel';
 import { lookupPanelTab } from '@/components/panels/LookupPanel';
+import { VocabPanel } from '@/components/panels/VocabPanel';
 import { resolveTheme } from '@/core/themes';
 import { ExplorerPage } from '@/pages/ExplorerPage';
 import { LibraryPage } from '@/pages/LibraryPage';
@@ -17,7 +18,7 @@ import { applySystemBarsTheme, onAppHidden } from '@/services/system-service';
 import { watchDevice } from '@/store/launch';
 import { useLibraryStore } from '@/store/library-store';
 import { useSettingsStore } from '@/store/settings-store';
-import { isDialog, useUiStore } from '@/store/ui-store';
+import { isDialog, isWordPanel, useUiStore } from '@/store/ui-store';
 
 type Startup =
   | { phase: 'loading' }
@@ -38,8 +39,12 @@ function AppContent() {
   // Messages have to be inside of the dialog that covers the page.
   const showsOwnToast = useUiStore(
     ({ panel }) =>
-      isDialog(panel) || bookPanelTab(panel) !== null || lookupPanelTab(panel) !== null,
+      isDialog(panel) ||
+      isWordPanel(panel) ||
+      bookPanelTab(panel) !== null ||
+      lookupPanelTab(panel) !== null,
   );
+  const hasVocabulary = useUiStore((state) => state.panel?.kind === 'vocabulary');
   const closePanel = useUiStore((state) => state.closePanel);
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');
@@ -51,6 +56,7 @@ function AppContent() {
     <>
       <CurrentPage savesData={startup.savesData} />
       <BottomNav />
+      {hasVocabulary && <VocabPanel />}
       {lightbox && <ImageLightbox image={lightbox} onClose={closePanel} />}
       {!lightbox && !showsOwnToast && <Toast />}
     </>
@@ -60,7 +66,9 @@ function AppContent() {
 function CurrentPage({ savesData }: { savesData: boolean }) {
   const route = useUiStore((state) => state.route);
   if (route.page === 'reader') return <ReaderPage key={route.bookId} bookId={route.bookId} />;
-  if (route.page === 'settings') return <SettingsPage savesData={savesData} />;
+  if (route.page === 'settings') {
+    return <SettingsPage savesData={savesData} section={route.section} />;
+  }
   if (route.page === 'explorer') return <ExplorerPage trail={route.trail} />;
   return <LibraryPage route={route} savesData={savesData} />;
 }

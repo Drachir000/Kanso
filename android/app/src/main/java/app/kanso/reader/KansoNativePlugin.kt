@@ -11,19 +11,26 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import androidx.activity.result.ActivityResult
 import androidx.annotation.RequiresApi
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /**
@@ -33,7 +40,12 @@ import org.json.JSONObject
  * Contract methods missing here need no stub: Capacitor rejects them with `UNIMPLEMENTED`, and the
  * TypeScript adapters fall back.
  */
-@CapacitorPlugin(name = "KansoNative")
+@CapacitorPlugin(
+    name = "KansoNative",
+    permissions = [
+        Permission(alias = KansoNativePlugin.LOCAL_NETWORK, strings = ["android.permission.ACCESS_LOCAL_NETWORK"]),
+    ],
+)
 class KansoNativePlugin : Plugin() {
     private lateinit var deviceFiles: DeviceFiles
 
@@ -193,6 +205,79 @@ class KansoNativePlugin : Plugin() {
     }
 
     /**
+     * Lets the reader choose one of the apps that can do something with a text, such as a translator.
+     * Resolves with `available: false` if there is none. Without <queries> in the manifest, Android
+     * would say that every time.
+     */
+    @PluginMethod
+    fun invokeProcessText(call: PluginCall) {
+        val text = call.getString("text")
+        if (text == null) {
+            call.reject("text is required")
+            return
+        }
+        val intent = Intent(Intent.ACTION_PROCESS_TEXT)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        val isAvailable = try {
+            val hasApp = context.packageManager.queryIntentActivities(intent, 0).isNotEmpty()
+            if (hasApp) activity.startActivity(Intent.createChooser(intent, null))
+            hasApp
+        } catch (error: RuntimeException) {
+            // The text may be too long to be handed over. The error does not contain it.
+            Log.w(TAG, "No app could be opened for a text", error)
+            false
+        }
+        call.resolve(JSObject().put("available", isAvailable))
+    }
+
+    /**
+     * Since Android 17, other devices in the same network can only be reached with the permission of
+     * the reader. Asks for it if `host` is one of them, and resolves at once for everything else.
+     */
+    @PluginMethod
+    fun requestLocalNetworkAccess(call: PluginCall) {
+        val host = call.getString("host")
+        if (host == null) {
+            call.reject("host is required")
+            return
+        }
+        // Looking up a name can take many seconds.
+        thread(name = "kanso-host") {
+            val isGranted = Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK ||
+                getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED ||
+                !isInLocalNetwork(host)
+            if (isGranted) {
+                call.resolve(JSObject().put("granted", true))
+            } else {
+                requestPermissionForAlias(LOCAL_NETWORK, call, "onLocalNetworkDecided")
+            }
+        }
+    }
+
+    @PermissionCallback
+    private fun onLocalNetworkDecided(call: PluginCall) {
+        call.resolve(JSObject().put("granted", getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED))
+    }
+
+    /** An unknown name is none of our business. The request itself will report that. */
+    private fun isInLocalNetwork(host: String): Boolean = try {
+        InetAddress.getAllByName(host).any { address ->
+            val bytes = address.address
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            address.isSiteLocalAddress ||
+                address.isLinkLocalAddress ||
+                // Private addresses of IPv6, and those that are shared by the customers of a provider.
+                (bytes.size == 16 && first and 0xfe == 0xfc) ||
+                (bytes.size == 4 && first == 100 && second in 64..127)
+        }
+    } catch (_: UnknownHostException) {
+        false
+    }
+
+    /**
      * Called for every launch, also for the first one. Keeps the file until somebody asks for it, or
      * reports it at once if the app is already listening.
      */
@@ -331,9 +416,12 @@ class KansoNativePlugin : Plugin() {
     private fun PluginCall.require(name: String): String =
         getString(name) ?: throw IllegalArgumentException("$name is required")
 
-    private companion object {
-        val GALLERY_FOLDER = "${Environment.DIRECTORY_PICTURES}/Kanso"
-        const val LAUNCH_EVENT = "launchIntentFile"
-        const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
+    internal companion object {
+        const val LOCAL_NETWORK = "localNetwork"
+        private const val LOCAL_NETWORK_SDK = 37
+        private const val TAG = "KansoNative"
+        private val GALLERY_FOLDER = "${Environment.DIRECTORY_PICTURES}/Kanso"
+        private const val LAUNCH_EVENT = "launchIntentFile"
+        private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
     }
 }

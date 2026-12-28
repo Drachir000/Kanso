@@ -246,7 +246,8 @@ test('a highlight with a note survives a reload and continuous scrolling', async
   const start = await readerPosition(page);
   await selectText(page, PASSAGE);
   await expectOnScreen(page, selectionMenu(page));
-  await expect(selectionMenu(page).getByRole('button')).toHaveCount(7);
+  // Five colours, a translation, a note and a copy. This is too long for a dictionary or a search.
+  await expect(selectionMenu(page).getByRole('button')).toHaveCount(8);
   await selectionMenu(page).getByRole('button', { name: 'Highlight and add note' }).click();
 
   const editor = dialog(page, 'Highlight');

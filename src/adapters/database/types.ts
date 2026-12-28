@@ -19,6 +19,41 @@ export interface DatabaseAdapter {
   close(): Promise<void>;
 }
 
+export type DictionaryQuery = <T = Record<string, unknown>>(
+  statement: string,
+  params?: SQLValue[],
+) => Promise<T[]>;
+
+/** A new pack that can be looked at before it replaces anything. Has to end in one of two ways. */
+export interface StagedDictionary {
+  query: DictionaryQuery;
+  /** Installs it under this id, instead of an older version. */
+  commit(packId: string): Promise<void>;
+  discard(): Promise<void>;
+}
+
+/**
+ * Dictionary packs: SQLite files of their own, which are only ever read. Contract from SPEC.md §4.
+ * Ids have to be safe in file names, see `packIdFrom()`.
+ */
+export interface DictionaryDbAdapter {
+  /**
+   * Takes over a file that was written with the `FileSystemAdapter`. Only one at a time. Rejects if
+   * it is no database. A damaged one may only be noticed by a query.
+   */
+  stage(appFile: string): Promise<StagedDictionary>;
+  /** Runs exactly ONE SQL statement. Opens the pack on first use. */
+  query<T = Record<string, unknown>>(
+    packId: string,
+    statement: string,
+    params?: SQLValue[],
+  ): Promise<T[]>;
+  /** Closes the pack before its file is deleted. Succeeds if it is already gone. */
+  remove(packId: string): Promise<void>;
+  /** Closes all packs and frees their memory. The next query opens them again. */
+  release(): Promise<void>;
+}
+
 /** Whether data survives closing the app. */
 export type DatabasePersistence = 'persistent' | 'memory';
 

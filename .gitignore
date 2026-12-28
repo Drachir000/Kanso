@@ -77,3 +77,6 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# Dictionary packs built with `pnpm dict:build`
+dict-packs/

@@ -1,7 +1,10 @@
-# Japanese: readings on demand
+# Words: readings, dictionary, translation
 
-How Kanso tells the reader how a kanji is read, and nothing more. There is no reading without a request, only one at a
-time, and it never becomes a part of the page (invariant 6 in `AGENTS.md`).
+What Kanso can tell about a text, and always only on request. The first half is about readings, the second one about
+[meanings](#the-dictionary), [saved words](#saved-words) and [translation](#translation).
+
+A reading is never shown without a request, only one at a time, and never becomes a part of the page (invariant 6 in
+`AGENTS.md`).
 
 | File                                    | Purpose                                                                     |
 | --------------------------------------- | --------------------------------------------------------------------------- |
@@ -72,8 +75,7 @@ A selection across paragraphs has no context, and no hint.
 - **People**: the dictionary reads 一人 and 二人 as いちにん and ににん. `joinPeople()` corrects these two, but not 十一人.
 - `splitReading()` assigns the reading to the kanji, so that the popover can show okurigana in a muted colour.
 
-`analyzeSelection()` returns the same with all tokens, and also for words without kanji or reading. It is meant for looking
-words up in a dictionary.
+`analyzeSelection()` returns the same with all tokens, and also for words without kanji or reading. The dictionary uses it.
 
 ## Tapping kanji
 
@@ -110,7 +112,87 @@ words up in a dictionary.
 **Who gets it**: "Hint" is offered for up to 40 selected characters with kanji in them, unless the book is Chinese. The mode is
 offered in books that are Japanese, of unknown language, or vertical (`isLikelyJapanese()`).
 
+## The dictionary
+
+```text
+SelectionMenu, KanjiHint -> dictionary-store.ask() -> DictionaryService.lookupWord()
+  -> japaneseService.analyzeSelection()     only if the text has kana or kanji
+  -> buildLookupCandidates()                食べられなかった, 食べる, たべる; kanji: 食
+  -> DictionaryDbAdapter.query()            one query per pack for all candidates, one for the kanji
+  -> rankEntries()                          best candidate, reading in this sentence, how common
+  -> panel `dictionary` -> DictSheet
+```
+
+| File                              | Purpose                                                         |
+| --------------------------------- | --------------------------------------------------------------- |
+| `core/dictionary.ts`              | Candidates, order of results, what a pack looks like, safe ids  |
+| `adapters/database/*dictionaries` | Opens packs ([decision 054](../DECISIONS.md)). Always read-only |
+| `services/dictionary-service.ts`  | Adds, lists, switches off and deletes packs; looks words up     |
+| `store/pack-store.ts`             | Packs in the settings, with progress and messages               |
+| `store/dictionary-store.ts`       | What the sheet shows. Belongs to the open book                  |
+| `scripts/build-dict-db.ts`        | Builds packs                                                    |
+
+- **Packs** are listed in the setting `dictPacks`. The file is written first and the list last, so a listed pack always has its
+  file. Kanso never downloads one by itself.
+- **A pack with the same id** replaces the older one in its place, and is switched on.
+- **Order**: packs in the language of the text come first, then in the order in which they were added.
+- **Homophones** only appear if the word was written in kana, or if nothing else was found. For 行く, nobody wants to see 逝く.
+- **Without the analyzer**, for example after a crash, the text is looked up as it is.
+- **Never** search with `LIKE '%…%'`. Lookups use the two indexes on `headword` and `reading`.
+- Everything is closed together with the book: `release()`.
+
+Measured with JMdict and KANJIDIC2 of 2026-12-28 (336,973 rows): at most 0.2 ms for the queries in Node.js. On a Pixel 10 Pro, a word
+is there about 50 ms after the 200 ms that the search field waits for more letters. The first one in a book takes 0.6 s, because
+the analyzer has to be loaded.
+
+### Building a pack
+
+```sh
+pnpm dict:build --jmdict JMdict_e.gz --kanjidic kanjidic2.xml.gz
+pnpm dict:build --words words.tsv --id en-de --name "English – German" --language en
+```
+
+The [README](../../README.md#dictionaries) says where to get the files. The schema is in `SPEC.md` §3. Decisions of the compiler:
+
+- **One row for every valid pair** of spelling and reading. `re_restr` and `re_nokanji` are respected.
+- **Words usually written in kana** also get a row with the kana as the headword. Otherwise する would lead to rare words
+  with the same sound before it leads to 為る.
+- **`frequency_rank`** comes from the priority marks of JMdict (`news1`, `nf01` and so on).
+- **JLPT levels** in KANJIDIC2 are those from before 2010, with 4 levels. The sheet says so.
+- **53 MB** for the complete JMdict, built in 4 s. About a third of that are the two indexes.
+- Node runs the script without compiling it. So it may only import files that import nothing else.
+
+## Saved words
+
+`vocab-service.ts` is the only code that uses `saved_vocab`.
+
+- Every entry in the sheet has its own button, so for 生 the reader picks the meaning that fits.
+- The sentence comes from the book. Japanese is cut by `extractEnclosingSentence()`, everything else by `sentenceAround()` with
+  `Intl.Segmenter`, because `.` does not always end a sentence.
+- The same word in the same sentence of the same book is stored once. Saving it again updates its meaning.
+- Deleting a book keeps its words. `book_id` becomes `NULL`, and `book_title` stays.
+- **Anki**: `core/anki-export.ts` starts the file with `#separator:tab`, `#html:false` and `#columns:…`. Anki reads these lines
+  as instructions, so the header never becomes a card. Tabs and line breaks inside of a field become spaces.
+
+## Translation
+
+```text
+SelectionMenu -> translation-store.translate() -> translatePassage()
+  1. "Apps on this device" on Android: invokeNativeTranslate() -> Android's chooser. Done if an app is there
+  2. otherwise the service in the settings: DeepL API Free or LibreTranslate, shown in TranslateSheet
+```
+
+- Requests and answers are built and checked in `core/translation.ts`, and sent by the `HttpAdapter`.
+- **DeepL in the browser** only works through Kanso's own server ([decision 057](../DECISIONS.md)). LibreTranslate works from everywhere.
+- **Keys** are stored on the device, and only sent to their service. They are in no message, no error and no log
+  ([decision 058](../DECISIONS.md)). A test in `translation-service.test.ts` searches for them.
+- "No service set up" is a normal result with a way to the settings, not an error.
+
 ## Testing
+
+- `synthetic-dictionary.ts` builds small packs with the real compiler. There is no pack in the repository.
+- `in-thread-dictionary-client.ts` replaces the worker for dictionaries, with the real SQLite.
+- `dictionary-and-translate.spec.ts` covers the whole way in the browser. All services are mocked.
 
 - `tests/helpers/in-thread-kuromoji-worker.ts` runs the real analyzer with the real dictionary in Node.js, or made-up answers.
 - `kuromoji-worker.test.ts` checks readings, `japanese-service.test.ts` the lifecycle, `reader-store.test.ts` how hints
@@ -122,6 +204,7 @@ offered in books that are Japanese, of unknown language, or vertical (`isLikelyJ
 
 ## Known limits
 
+- The dictionary only knows what stands in the selection. It does not look for longer words around it.
 - IPAdic is good but not perfect. 日本 alone is にっぽん, 三百 is さん + ひゃく, and names are often guessed.
 - Vertical text needs a font that is made for it. If Linux only has WenQuanYi Zen Hei, kanji have no height: they lie on
   top of each other, and can be neither read nor tapped. Noto CJK, which Android uses as well, is fine.

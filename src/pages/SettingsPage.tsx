@@ -1,9 +1,22 @@
+import { useEffect } from 'react';
 import { SafeAreaFrame } from '@/components/common/SafeAreaFrame';
 import { ThemePicker } from '@/components/common/ThemePicker';
+import { DictionarySettings } from '@/components/settings/DictionarySettings';
+import { TranslationSettings } from '@/components/settings/TranslationSettings';
 import { useSettingsStore } from '@/store/settings-store';
+import type { SettingsSection } from '@/store/ui-store';
 
-export function SettingsPage({ savesData }: { savesData: boolean }) {
+export function SettingsPage(props: {
+  savesData: boolean;
+  /** Where to start, for those who come from another page to change something. */
+  section?: SettingsSection | undefined;
+}) {
+  const { savesData, section } = props;
   const unsaved = useSettingsStore((state) => state.unsaved);
+  useEffect(() => {
+    // Every section has a heading with its name as the id. Focusing it also scrolls there.
+    if (section) document.getElementById(section)?.focus();
+  }, [section]);
 
   return (
     <SafeAreaFrame header={<h1 className="font-serif text-2xl">Settings</h1>}>
@@ -15,6 +28,8 @@ export function SettingsPage({ savesData }: { savesData: boolean }) {
           </p>
         )}
       </div>
+      <DictionarySettings />
+      <TranslationSettings />
       <section aria-labelledby="about-heading" className="mt-10">
         <h2 id="about-heading" className="font-medium">
           About

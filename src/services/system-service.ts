@@ -4,6 +4,9 @@ import type { ResolvedTheme } from '@/core/themes';
 
 export type { LaunchFile } from '@/adapters/native/types';
 
+/** Whether there are other apps that Kanso can hand something to. */
+export const isAndroid = (): boolean => getAdapters().nativeHooks.isNativeAndroid();
+
 /**
  * Hides or shows Android's system bars. Does nothing in a browser, where it would switch the
  * whole window in and out of fullscreen each time the reading controls appear.

@@ -10,4 +10,4 @@ include ':capacitor-filesystem'
 project(':capacitor-filesystem').projectDir = new File('../node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.1/node_modules/@capacitor/filesystem/android')
 
 include ':capgo-capacitor-fast-sql'
-project(':capgo-capacitor-fast-sql').projectDir = new File('../node_modules/.pnpm/@capgo+capacitor-fast-sql@9.0.2_@capacitor+core@9.2.1/node_modules/@capgo/capacitor-fast-sql/android')
+project(':capgo-capacitor-fast-sql').projectDir = new File('../node_modules/.pnpm/@capgo+capacitor-fast-sql@9.0.2_patch_hash=575681cc2cbfeb6afdf287519d35ffdd2a40e4253ae7_cdcb80a52d29c37c62fd0f815cb5a7a8/node_modules/@capgo/capacitor-fast-sql/android')

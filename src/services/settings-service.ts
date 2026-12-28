@@ -4,6 +4,7 @@ import { comicPresetSchema, comicReadingModesSchema } from '@/core/comic-setting
 import { customFontsSchema } from '@/core/fonts';
 import { libraryFiltersSchema } from '@/core/library-filter';
 import { customThemeSchema, THEME_IDS } from '@/core/themes';
+import { translationSettingsSchema } from '@/core/translation';
 import {
   DEFAULT_APP_SETTINGS,
   FURIGANA_MODES,
@@ -28,6 +29,7 @@ const SETTING_SCHEMAS: { [K in keyof AppSettings]: Schema<AppSettings[K]> } = {
   'preset:comic': comicPresetSchema,
   comicReadingModes: comicReadingModesSchema,
   libraryFilters: libraryFiltersSchema,
+  translation: translationSettingsSchema,
 };
 
 /** Loads all settings. Missing or unreadable values fall back to their default. */
@@ -52,6 +54,7 @@ export async function loadSettings(): Promise<AppSettings> {
     'preset:comic': readSetting(stored, 'preset:comic'),
     comicReadingModes: readSetting(stored, 'comicReadingModes'),
     libraryFilters: readSetting(stored, 'libraryFilters'),
+    translation: readSetting(stored, 'translation'),
   };
 }
 

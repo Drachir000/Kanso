@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type ProxyOptions } from 'vite';
 import packageJson from './package.json' with { type: 'json' };
 
 /**
@@ -13,6 +13,23 @@ const assetFileNames = ({ names }: { names: string[] }) =>
     ? 'assets/[name]-[hash].bin'
     : 'assets/[name]-[hash][extname]';
 
+/**
+ * Browsers may not talk to DeepL directly, so the desktop app asks its own server to do that. Only
+ * translating is passed on. See `src/adapters/http/web-http.ts`.
+ */
+const relays: Record<string, ProxyOptions> = {
+  '^/relay/deepl/v2/translate$': {
+    target: 'https://api-free.deepl.com',
+    changeOrigin: true,
+    rewrite: (path) => path.replace('/relay/deepl', ''),
+    configure: (proxy) => {
+      proxy.on('proxyReq', (request) => {
+        for (const header of ['origin', 'referer', 'cookie']) request.removeHeader(header);
+      });
+    },
+  },
+};
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -22,8 +39,8 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },
   // Bound to loopback only. `./kanso phone` reaches it through `adb reverse`.
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
-  preview: { host: '127.0.0.1', port: 4173, strictPort: true },
+  server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy: relays },
+  preview: { host: '127.0.0.1', port: 4173, strictPort: true, proxy: relays },
   // Pre-bundling would break sqlite-wasm's `new URL('sqlite3.wasm', import.meta.url)` lookup.
   // The others are loaded on demand. Finding them only then would reload the page in development.
   optimizeDeps: {

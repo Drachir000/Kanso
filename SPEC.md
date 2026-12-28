@@ -268,6 +268,11 @@ CREATE TABLE IF NOT EXISTS kanji_entries (
   grade INTEGER
 );
 ```
+- **`dict_meta` keys**: `id` (`a-z`, `0-9` and `-`), `name`, `language` (language of the headwords, such as `ja`), `version`, `attribution` (shown in the settings, required by most licences), `entry_count`, `kanji_count`. All are optional: Kanso derives what is missing from the file. `kanji_entries` is optional as well. The two indexes are not, because lookups would be slow without them.
+- **Kana headwords**: JMdict words that are usually written in kana (`uk`) also have a row with the reading as the headword, so that する finds `為る` before rare words with the same sound.
+- **Files**: packs are plain, unencrypted SQLite files. Web: `dicts/<pack_id>.db` in the app files. Android: `files/dict_<pack_id>.db`, because fast-sql opens files in no other folder. Kanso only ever opens its own copy, and read-only.
+- **Registration**: `app_settings.dictPacks` lists the installed packs: `{ id, name, language, version, attribution, entryCount, kanjiCount, fileSize, enabled, importedAt }[]`. The file comes first and the list last.
+- **Translation settings**: `app_settings.translation`: `{ preferredTier: 'native-first' | 'in-app', provider: 'none' | 'deepl-free' | 'libretranslate', targetLanguage, deeplApiKey, libreTranslateUrl, libreTranslateApiKey }`.
 
 ---
 
@@ -282,6 +287,29 @@ export interface DatabaseAdapter {
   query<T = Record<string, unknown>>(statement: string, params?: SQLValue[]): Promise<T[]>;
   transaction<T>(fn: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
+}
+
+type DictionaryQuery = <T = Record<string, unknown>>(statement: string, params?: SQLValue[]) => Promise<T[]>;
+
+// Dictionary packs: separate SQLite files, read-only. One statement per call, as everywhere.
+export interface DictionaryDbAdapter {
+  stage(appFile: string): Promise<{ // takes over a file from the app files, without touching the installed packs
+    query: DictionaryQuery;
+    commit(packId: string): Promise<void>; // replaces an older version
+    discard(): Promise<void>;
+  }>;
+  query<T>(packId: string, statement: string, params?: SQLValue[]): Promise<T[]>; // opens the pack on first use
+  remove(packId: string): Promise<void>; // closes it before deleting the file
+  release(): Promise<void>; // closes all packs and frees their memory
+}
+
+// `reason` is 'unreachable', 'blocked' (the browser does not allow it), 'timeout', 'no-local-access' or 'not-found'.
+export class HttpError extends Error { readonly reason: HttpProblem }
+
+// The only way to the network. Errors never contain headers or the body, because those hold API keys.
+export interface HttpAdapter {
+  post(request: { url: string; headers: Record<string, string>; body: string }): Promise<{ status: number; body: string }>;
+  download(url: string, appFile: string, onProgress: (received: number, total: number | null) => void): Promise<void>; // into the app files
 }
 
 export interface DirectoryEntry {
@@ -308,6 +336,7 @@ export interface FileSystemAdapter {
   listDirectory(path: string): Promise<DirectoryEntry[]>; // folders and supported files, folders first
   pickBookFiles(): Promise<Array<{ name: string; read(): Promise<Uint8Array>; externalPath?: string }>>; // read one at a time
   pickFontFile(): Promise<{ name: string; bytes: Uint8Array } | null>;
+  pickDictionaryFile(): Promise<{ name: string; read(): Promise<Uint8Array>; externalPath?: string } | null>;
   canPickDirectory(): boolean; // false in browsers without showDirectoryPicker()
   pickDirectory(): Promise<StorageRoot | null>; // Android: SAF tree with a persisted grant; web: showDirectoryPicker()
   releaseDirectory(path: string): Promise<void>;
@@ -346,13 +375,14 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 4. `exportImageToGallery({ cachePath, filename, mimeType })` → `{ savedPath }` — copies a file from the app's cache folder unmodified via `MediaStore.Images.Media` into `Pictures/Kanso/` (`RELATIVE_PATH`, `IS_PENDING`), zero re-encoding. The caller writes the cache file first and deletes it afterwards. Requires Android 10; older versions reject with `UNAVAILABLE`.
 5. `setVolumeKeyInterception({ enabled })` + `volumeKeyPressed` Capacitor event (`{ direction: 'up' | 'down' }`) — wired via `MainActivity.dispatchKeyEvent()`.
 6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread.
-7. `invokeProcessText({ text })` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly.
+7. `invokeProcessText({ text })` → `{ available }` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly. `available` is false if no app handles it, and nothing opens. Requires the `<queries>` element in the manifest.
 8. `getInitialIntentFile()` + `launchIntentFile` Capacitor event — the file of an Android `"Open With"`. Every file is handed over exactly once: as the event if somebody listens, otherwise through the method. Relaunches from the recent apps are ignored.
 9. `setSelectionToolbar({ enabled })` — hides or shows Android's own floating toolbar for selected text. Hidden while a book is open, where Kanso has its own actions, and shown for text fields. Implemented in `KansoWebView`, because only the web view can change that toolbar.
 10. `statFile({ path })` → `{ file: { size, modifiedAt } | null }`; `copyToAppFiles({ path, destination })` — copies a file into the app's private storage, stream to stream.
 11. `pickFiles()` — the system's file picker for any number of books. `pickDirectory()` — `ACTION_OPEN_DOCUMENT_TREE` with a persisted read permission. `releaseDirectory({ path })` gives that up.
+12. `requestLocalNetworkAccess({ host })` → `{ granted }` — asks for `ACCESS_LOCAL_NETWORK` if `host` is in the local network and Android 17 or newer requires it. Everything else is granted without a question.
 
-`AndroidManifest.xml` declares `MANAGE_EXTERNAL_STORAGE` and three `ACTION_VIEW` filters: the MIME types of §2, `application/octet-stream` for `content://`, and file name suffixes.
+`AndroidManifest.xml` declares `MANAGE_EXTERNAL_STORAGE` and three `ACTION_VIEW` filters: the MIME types of §2, `application/octet-stream` for `content://`, and file name suffixes. It also declares `ACCESS_LOCAL_NETWORK`, and `<queries>` for `ACTION_PROCESS_TEXT` with `text/plain`.
 
 ---
 
@@ -394,8 +424,9 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
   - Opt-in toggle per server. Gracefully checks endpoint availability (`GET /books/{itemId}/progress` / `POST /books/{itemId}/progress`); if server returns 404, silently falls back to Standard Mode with a subtle status note in server settings.
 
 ### B. Optional Tier-2 In-App Translation APIs
-- **DeepL API Free**: `POST https://api-free.deepl.com/v2/translate` (`Authorization: DeepL-Auth-Key <key>`), user-supplied key stored locally in `app_settings`.
-- **LibreTranslate**: `POST <userBaseUrl>/translate` (`{ q, source: 'auto', target, api_key? }`).
+- **DeepL API Free**: `POST https://api-free.deepl.com/v2/translate` (`Authorization: DeepL-Auth-Key <key>`), user-supplied key stored locally in `app_settings`. Body `{ text: [passage], target_lang }` → `{ translations: [{ detected_source_language, text }] }`. 403: key refused, 413: too long, 429: too many requests, 456: quota used up.
+- **LibreTranslate**: `POST <userBaseUrl>/translate` (`{ q, source: 'auto', target, api_key? }`) → `{ translatedText, detectedLanguage: { language, confidence } }`. Errors are `{ error }` with 400, 403, 429 or 500.
+- **Transport**: natively on Android, where neither CORS nor mixed content applies. In browsers, LibreTranslate allows direct requests. DeepL does not, so its requests go to `/relay/deepl/v2/translate` on Kanso's own server (`vite.config.ts`), which passes them on.
 
 ---
 

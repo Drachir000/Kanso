@@ -1,6 +1,9 @@
 /**
  * Owns the web database. SQLite's OPFS storage only works inside a dedicated worker,
  * which also keeps queries off the UI thread.
+ *
+ * Dictionary packs use a second instance of this worker. They stay in memory while they are open, and
+ * ending the worker is the only way to give that back.
  */
 import type { Database, Sqlite3Static } from '@sqlite.org/sqlite-wasm';
 import type {
@@ -8,7 +11,7 @@ import type {
   SqliteRequest,
   SqliteResponse,
 } from '@/adapters/database/sqlite-messages';
-import { loadSqlite, SqliteWasmEngine } from '@/adapters/database/sqlite-wasm-engine';
+import { loadSqlite, openReadOnly, SqliteWasmEngine } from '@/adapters/database/sqlite-wasm-engine';
 import { DatabaseOpenError } from '@/adapters/database/types';
 
 const DATABASE_LOCK = 'kanso-database';
@@ -19,6 +22,7 @@ const POOL_DIRECTORY = '/kanso-database';
 
 let engine: SqliteWasmEngine | null = null;
 let releaseLock: (() => void) | null = null;
+const dictionaries = new Map<string, SqliteWasmEngine>();
 
 /** Holds a lock for as long as this worker lives, so two tabs never share the files. */
 function acquireDatabaseLock(): Promise<() => void> {
@@ -82,6 +86,11 @@ function requireEngine(): SqliteWasmEngine {
   return engine;
 }
 
+function closeDictionary(name: string): void {
+  dictionaries.get(name)?.close();
+  dictionaries.delete(name);
+}
+
 async function handle(request: SqliteRequest): Promise<unknown> {
   switch (request.type) {
     case 'open':
@@ -95,6 +104,20 @@ async function handle(request: SqliteRequest): Promise<unknown> {
       engine = null;
       releaseLock?.();
       releaseLock = null;
+      return undefined;
+    case 'open-dictionary': {
+      const sqlite = await loadSqlite();
+      closeDictionary(request.name);
+      dictionaries.set(request.name, openReadOnly(sqlite, request.bytes));
+      return undefined;
+    }
+    case 'query-dictionary': {
+      const dictionary = dictionaries.get(request.name);
+      if (!dictionary) throw new Error('The dictionary is not open');
+      return dictionary.query(request.statement, request.params);
+    }
+    case 'close-dictionary':
+      closeDictionary(request.name);
       return undefined;
   }
 }

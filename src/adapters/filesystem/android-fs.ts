@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Filesystem } from '@capacitor/filesystem';
 import { base64ToBytes } from '@/adapters/base64';
 import { writeInChunks } from '@/adapters/chunked-write';
 import { errorCode, KansoNative, orFallback } from '@/adapters/native/kanso-native';
@@ -7,6 +7,7 @@ import { readWithSize } from '@/adapters/read-response';
 import { normalizeAppPath } from '@/core/app-path';
 import { encodePath, isOwnFile, sortEntries } from '@/core/device-path';
 import type { StorageKind } from '@/core/types';
+import { appFileLocation as locate } from './app-file-location';
 import { pickFile } from './file-input';
 import {
   FileUnavailableError,
@@ -17,15 +18,8 @@ import {
   type StorageRoot,
 } from './types';
 
-const APP_FOLDER = 'app-files';
-
 /** What a message to the app can carry without trouble. The native side allows no more. */
 export const READ_CHUNK_BYTES = 4 * 1024 * 1024;
-
-const locate = (path: string) => ({
-  path: `${APP_FOLDER}/${normalizeAppPath(path)}`,
-  directory: Directory.Data,
-});
 
 /** Turns the errors of the native side into the ones that the rest of the app knows. */
 async function reachable<T>(path: string, call: Promise<T>): Promise<T> {
@@ -88,6 +82,12 @@ export class AndroidFileSystem implements FileSystemAdapter {
   async listDirectory(path: string): Promise<DirectoryEntry[]> {
     const { entries } = await reachable(path, KansoNative.listDirectory({ path }));
     return sortEntries(entries);
+  }
+
+  /** The picker shows every file, because Android knows no type for these. */
+  async pickDictionaryFile(): Promise<(PickedBookFile & { externalPath: string }) | null> {
+    const [file] = await this.pickBookFiles();
+    return file ?? null;
   }
 
   async pickBookFiles(): Promise<(PickedBookFile & { externalPath: string })[]> {

@@ -15,7 +15,7 @@
 - Plugin methods run on a thread of their own. File access is fine there, but anything about the window has to go
   through `activity.runOnUiThread`.
 - Release builds run R8, which cannot see that Capacitor calls the methods. `proguard-rules.pro` keeps them. To check:
-  `./gradlew :app:assembleRelease`, then look for the method with `dexdump`.
+  `./gradlew :app:assembleRelease`, then look for the method with `dexdump`. Callbacks such as `onLocalNetworkDecided` count, too.
 - `orFallback()` is only for features the reader can do without. Saving must not use it, or a failure would look like
   success.
 
@@ -55,6 +55,27 @@ effect, it empties the menu of the toolbar and turns off the text classifier, wh
 
 `useOwnSelectionMenu()` turns it off while an ebook is open, and on again while a text field has the focus, because pasting
 into a note needs it. After an update of Capacitor, compare the layout file with the one of `@capacitor/android`.
+
+## Handing a text to another app
+
+`invokeProcessText()` opens Android's chooser with all apps that can do something with a text, such as Google Translate or DeepL.
+It resolves with `available: false` if there is none, and `translation-service.ts` then translates in Kanso.
+
+- **`<queries>` in the manifest is essential.** Without it, Android hides all other apps, and the answer is always "none".
+- Kanso does not learn which app was chosen, or whether the reader closed the chooser.
+- To see which apps answer: `adb shell cmd package query-activities -a android.intent.action.PROCESS_TEXT -t text/plain`.
+
+## The local network
+
+`requestLocalNetworkAccess({ host })` shows Android's dialog the first time a request goes to a private address. Older versions,
+public addresses and the phone itself need nothing. It is called by `android-http.ts` only, so nothing else has to think about it.
+Plain HTTP is allowed for the app, but not for books ([decision 059](../DECISIONS.md)).
+
+Capacitor logs nothing, because it would log keys ([decision 058](../DECISIONS.md)).
+
+## Dictionary packs
+
+They lie next to `kanso.db` in `files/`, and are opened without a key: [database.md](database.md#dictionary-packs).
 
 ## Browser fallbacks
 

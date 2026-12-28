@@ -1,11 +1,11 @@
 import {
   characterAt,
-  extractEnclosingSentence,
   findKanjiBefore,
   isKanjiChar,
   type SentenceContext,
 } from '@/core/japanese-text';
 import { findOrigin } from '@/core/chapter-text';
+import { sentenceAround } from '@/core/sentence';
 import { charOffsetOf, readChapterText } from './chapter-offsets';
 import { wordOfReading } from './text-range';
 
@@ -61,7 +61,7 @@ function contextAt(
   );
   if (!paragraph || end - paragraph.charOffset > paragraph.text.length) return null;
   const from = start - paragraph.charOffset;
-  const context = extractEnclosingSentence(paragraph.text, from, end - paragraph.charOffset);
+  const context = sentenceAround(paragraph.text, from, end - paragraph.charOffset);
   return { ...context, chapterIndex, sentenceOffset: start - context.offsetInSentence };
 }
 

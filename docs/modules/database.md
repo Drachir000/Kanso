@@ -51,10 +51,26 @@ has no transaction handle:
   a row through a call that SQLCipher rejects, so connecting fails. Use `query()` for such PRAGMAs.
 - `BEGIN` and `COMMIT` must go through the plugin's transaction methods, which track their own state.
 - fast-sql talks HTTP over loopback, hence `network_security_config.xml`.
+- fast-sql is patched, because every query took 40 ms longer than necessary ([decision 055](../DECISIONS.md)).
+
+## Dictionary packs
+
+They are databases of their own, behind `DictionaryDbAdapter`, and never touch `kanso.db`. All of them are plain SQLite and
+read-only ([decision 054](../DECISIONS.md)).
+
+|          | Web                                                | Android                             |
+| -------- | -------------------------------------------------- | ----------------------------------- |
+| Class    | `WebDictionaries`                                  | `AndroidDictionaries`               |
+| Opened   | in memory, in a second worker `kanso-dictionaries` | by fast-sql with `encrypted: false` |
+| File     | app file `dicts/<id>.db`                           | `files/dict_<id>.db`                |
+| New file | opened as `#staged`                                | moved to `files/dict-staged.db`     |
+
+`stage()` opens a file for checking. Then either `commit(id)` or `discard()` has to follow. `remove()` closes a pack before it
+deletes the file. [japanese-nlp.md](japanese-nlp.md#the-dictionary) says what the packs are used for.
 
 ## Bookmarks and highlights
 
-`annotation-service.ts` is the only code that uses these tables.
+`annotation-service.ts` is the only code that uses these tables. `saved_vocab` belongs to `vocab-service.ts`.
 
 - A bookmark has either `location_cfi` (ebooks) or `page_index` (comics). The service refuses both and neither.
 - `label` and `note` are empty strings, never NULL.

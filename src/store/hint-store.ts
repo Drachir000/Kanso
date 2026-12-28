@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { splitReading, type ReadingPart } from '@/core/japanese-text';
+import { splitReading, type ReadingPart, type SentenceContext } from '@/core/japanese-text';
 import type { Passage } from '@/core/navigation-history';
 import type { FoliateWrapper, KanjiTap, TextPlace } from '@/engines/epub/foliate-wrapper';
 import type { TappedWord, TextContext } from '@/engines/epub/text-context';
@@ -18,7 +18,11 @@ type HintContent =
   | { state: 'found'; parts: ReadingPart[] };
 
 /** How a word is read, next to that word. */
-export type ShownHint = HintContent & { place: TextPlace };
+export type ShownHint = HintContent & {
+  place: TextPlace;
+  /** The word in its sentence, to look it up. */
+  word: SentenceContext;
+};
 
 interface HintData {
   /** Whether a tap on a kanji shows how it is read. Off whenever a book is opened. */
@@ -73,7 +77,8 @@ export const useHintStore = create<HintState>()((set, get) => {
     if (panel?.kind === 'kanji-hint') closePanel();
   };
 
-  const show = (passage: Passage, content: HintContent) => {
+  const show = (word: TextContext, content: HintContent) => {
+    const passage = targetOf(word);
     // The hint belongs to this word, so it goes together with it.
     const place = book?.followPassage(passage, close);
     if (!place) {
@@ -81,7 +86,7 @@ export const useHintStore = create<HintState>()((set, get) => {
       return;
     }
     shownPassage = passage;
-    set({ shown: { place, ...content } });
+    set({ shown: { place, word, ...content } });
     const { panel, openPanel } = useUiStore.getState();
     if (panel?.kind !== 'kanji-hint') openPanel({ kind: 'kanji-hint' });
   };
@@ -97,7 +102,7 @@ export const useHintStore = create<HintState>()((set, get) => {
           closeFloatingPanel();
           return true;
         }
-        if (isKanji) show(targetOf(context), { state: 'loading' });
+        if (isKanji) show(context, { state: 'loading' });
         // It may not be on the screen any more.
         if (isOutdated()) return true;
         const hint = await japaneseService.getKanjiHint(context);
@@ -107,17 +112,13 @@ export const useHintStore = create<HintState>()((set, get) => {
           return true;
         }
         if (hint) {
-          const { surface, readingHiragana, startInSentence } = hint;
-          const passage = {
-            chapterIndex: context.chapterIndex,
-            charOffset: context.sentenceOffset + startInSentence,
-            length: surface.length,
-          };
-          show(passage, { state: 'found', parts: splitReading(surface, readingHiragana) });
+          const { surface, readingHiragana, startInSentence, endInSentence } = hint;
+          const word = { ...context, offsetInSentence: startInSentence, endInSentence };
+          show(word, { state: 'found', parts: splitReading(surface, readingHiragana) });
           return true;
         }
         if (isKanji) {
-          show(targetOf(context), { state: 'unknown' });
+          show(context, { state: 'unknown' });
           return true;
         }
       }

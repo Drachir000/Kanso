@@ -1,18 +1,12 @@
 import { GuardedDatabase, type ExecuteResult } from './guarded-database';
-import type { SqliteCommand, SqliteOpenResult, SqliteResponse } from './sqlite-messages';
+import type { SqliteOpenResult } from './sqlite-messages';
+import { SqliteWorkerClient } from './sqlite-worker-client';
 import { loadSqlite, SqliteWasmEngine } from './sqlite-wasm-engine';
-import { DatabaseOpenError, type DatabasePersistence, type SQLValue } from './types';
-
-interface PendingCall {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-}
+import type { DatabasePersistence, SQLValue } from './types';
 
 /** SQLite WASM in a worker, stored in the browser's private file system (OPFS). */
 export class WebDatabase extends GuardedDatabase {
-  private worker: Worker | null = null;
-  private readonly pending = new Map<number, PendingCall>();
-  private nextId = 1;
+  private client: SqliteWorkerClient | null = null;
   private storage: DatabasePersistence = 'persistent';
 
   constructor(private readonly name = 'kanso') {
@@ -25,19 +19,13 @@ export class WebDatabase extends GuardedDatabase {
   }
 
   async init(): Promise<void> {
-    this.worker = new Worker(new URL('../../workers/sqlite.worker.ts', import.meta.url), {
-      type: 'module',
-      name: 'kanso-sqlite',
-    });
-    this.worker.addEventListener('message', (event: MessageEvent<SqliteResponse>) =>
-      this.settle(event.data),
-    );
-    this.worker.addEventListener('error', (event) =>
-      this.failAll(new DatabaseOpenError('open-failed', event.message || 'Database worker failed')),
-    );
-
+    const client = new SqliteWorkerClient('kanso-sqlite');
+    this.client = client;
     try {
-      const { persistence } = await this.send<SqliteOpenResult>({ type: 'open', name: this.name });
+      const { persistence } = await client.send<SqliteOpenResult>({
+        type: 'open',
+        name: this.name,
+      });
       this.storage = persistence;
       await this.applyConnectionPragmas(persistence === 'persistent' ? 'wal' : 'memory');
     } catch (error) {
@@ -47,53 +35,27 @@ export class WebDatabase extends GuardedDatabase {
   }
 
   async close(): Promise<void> {
-    if (!this.worker) return;
-    await this.send({ type: 'close' });
+    if (!this.client) return;
+    await this.client.send({ type: 'close' });
     this.terminate();
   }
 
   protected runExecute(statement: string, params: SQLValue[]): Promise<ExecuteResult> {
-    return this.send({ type: 'execute', statement, params });
+    return this.requireClient().send({ type: 'execute', statement, params });
   }
 
   protected runQuery(statement: string, params: SQLValue[]): Promise<Record<string, unknown>[]> {
-    return this.send({ type: 'query', statement, params });
+    return this.requireClient().send({ type: 'query', statement, params });
   }
 
-  /** The result type follows the command, as defined by the handler in `sqlite.worker.ts`. */
-  private send<T>(command: SqliteCommand): Promise<T> {
-    const { worker } = this;
-    if (!worker) return Promise.reject(new Error('The database is not open'));
-
-    const id = this.nextId++;
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
-      worker.postMessage({ ...command, id });
-    });
-  }
-
-  private settle(response: SqliteResponse): void {
-    const call = this.pending.get(response.id);
-    if (!call) return;
-    this.pending.delete(response.id);
-
-    if (response.ok) {
-      call.resolve(response.value);
-      return;
-    }
-    const { message, code } = response.error;
-    call.reject(code ? new DatabaseOpenError(code, message) : new Error(message));
-  }
-
-  private failAll(error: Error): void {
-    for (const call of this.pending.values()) call.reject(error);
-    this.pending.clear();
+  private requireClient(): SqliteWorkerClient {
+    if (!this.client) throw new Error('The database is not open');
+    return this.client;
   }
 
   private terminate(): void {
-    this.worker?.terminate();
-    this.worker = null;
-    this.failAll(new Error('The database was closed'));
+    this.client?.terminate('The database was closed');
+    this.client = null;
   }
 }
 

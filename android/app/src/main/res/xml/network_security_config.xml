@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Unencrypted HTTP stays blocked except on the device itself:
-    fast-sql serves the database to the WebView through a local HTTP server.
+    Unencrypted HTTP is allowed because servers at home rarely speak anything else, and Android cannot
+    limit it to addresses in the local network. Only addresses that the reader has typed are ever
+    used, and the settings say when one of them is not encrypted.
+
+    fast-sql also serves the database to the WebView through a local HTTP server.
+
+    Books cannot use this: their pages belong to an encrypted origin, and the WebView loads nothing
+    unencrypted into those. That is what `allowMixedContent` in capacitor.config.ts is about, which has
+    to stay off.
 -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

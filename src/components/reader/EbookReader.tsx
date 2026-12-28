@@ -1,7 +1,9 @@
 import { ALargeSmall, Bookmark, Search, TableOfContents } from 'lucide-react';
 import { IconButton } from '@/components/common/IconButton';
 import { BookPanel, bookPanelTab } from '@/components/panels/BookPanel';
+import { DictSheet } from '@/components/panels/DictSheet';
 import { LookupPanel, lookupPanelTab } from '@/components/panels/LookupPanel';
+import { TranslateSheet } from '@/components/panels/TranslateSheet';
 import { formatPercent } from '@/core/reading-progress';
 import { useReaderStore } from '@/store/reader-store';
 import { isFloating, useUiStore } from '@/store/ui-store';
@@ -86,6 +88,8 @@ export function EbookReader({ bookId }: { bookId: string }) {
           {book && tab && <BookPanel book={book} tab={tab} />}
           {lookupTab && <LookupPanel tab={lookupTab} />}
           {panel?.kind === 'reader-settings' && <SettingsSheet />}
+          {panel?.kind === 'dictionary' && <DictSheet />}
+          {panel?.kind === 'translation' && <TranslateSheet />}
           {panel?.kind === 'selection' && <SelectionMenu />}
           {panel?.kind === 'highlight' && <HighlightEditor key={panel.id} {...panel} />}
           {panel?.kind === 'bookmark' && <BookmarkLabel key={panel.id} id={panel.id} />}

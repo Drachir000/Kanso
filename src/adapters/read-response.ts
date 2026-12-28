@@ -4,10 +4,13 @@
  * The local server of Capacitor does not say how long a file is. Without that, `arrayBuffer()` has
  * to guess and copies everything whenever its buffer is full, which takes several times the memory
  * of a large comic. A wrong `size` only costs that advantage, and so does 0 if nobody knows it.
+ *
+ * `onProgress` hears how many bytes have arrived.
  */
 export async function readWithSize(
   response: Response,
   size: number,
+  onProgress?: (received: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (!response.body) return new Uint8Array(await response.arrayBuffer());
   const reader = response.body.getReader();
@@ -23,6 +26,7 @@ export async function readWithSize(
     }
     bytes.set(value, length);
     length += value.length;
+    onProgress?.(length);
   }
   return length === bytes.length ? bytes : bytes.slice(0, length);
 }

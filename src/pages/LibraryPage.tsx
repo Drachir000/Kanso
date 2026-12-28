@@ -1,4 +1,4 @@
-import { LayoutGrid, List, Plus } from 'lucide-react';
+import { BookMarked, LayoutGrid, List, Plus } from 'lucide-react';
 import { useEffect } from 'react';
 import { IconButton } from '@/components/common/IconButton';
 import { SafeAreaFrame } from '@/components/common/SafeAreaFrame';
@@ -46,6 +46,7 @@ type Tab = (typeof TABS)[number]['value'];
 function Overview({ tab, savesData }: { tab: Tab; savesData: boolean }) {
   const { books, view, activity, importBooks, setView } = useLibraryStore();
   const openSection = useUiStore((state) => state.openSection);
+  const openPanel = useUiStore((state) => state.openPanel);
   const hasBooks = books !== null && books.length > 0;
 
   return (
@@ -62,6 +63,11 @@ function Overview({ tab, savesData }: { tab: Tab; savesData: boolean }) {
                   onClick={() => void setView(view === 'grid' ? 'list' : 'grid')}
                 />
               )}
+              <IconButton
+                icon={BookMarked}
+                label="Saved words"
+                onClick={() => openPanel({ kind: 'vocabulary' })}
+              />
               <IconButton
                 icon={Plus}
                 label="Import book"
