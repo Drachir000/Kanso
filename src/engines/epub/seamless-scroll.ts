@@ -1,6 +1,8 @@
+import type { Overlayer } from 'foliate-js/overlayer.js';
 import type {
   FoliateAnchor,
   FoliateBook,
+  FoliateChapter,
   FoliateRenderer,
   FoliateSection,
   FoliateTarget,
@@ -16,6 +18,8 @@ interface Chapter {
   frame: HTMLIFrameElement;
   doc: Document;
   styles: HTMLStyleElement;
+  /** Transparent image on top of the text, for highlights. Belongs to the view. */
+  overlayer?: Overlayer;
   height: number;
 }
 
@@ -114,8 +118,8 @@ export class SeamlessScrollController extends HTMLElement implements FoliateRend
     this.sizeObserver.observe(this);
   }
 
-  getContents(): { index: number; doc: Document }[] {
-    return this.chapters.map(({ index, doc }) => ({ index, doc }));
+  getContents(): FoliateChapter[] {
+    return this.chapters.map(({ index, doc, overlayer }) => ({ index, doc, overlayer }));
   }
 
   /** Jumps to a place in the book and resolves once it is on the screen. */
@@ -367,6 +371,11 @@ export class SeamlessScrollController extends HTMLElement implements FoliateRend
       box.style.cssText = 'position:relative;width:100%;overflow:hidden';
       this.fit(chapter);
     });
+    const attach = (overlayer: Overlayer) => {
+      chapter.overlayer = overlayer;
+      box.append(overlayer.element);
+    };
+    this.dispatchEvent(new CustomEvent('create-overlayer', { detail: { doc, index, attach } }));
     this.chapterObserver.observe(doc.body);
   }
 
@@ -410,6 +419,7 @@ export class SeamlessScrollController extends HTMLElement implements FoliateRend
     chapter.height = contentHeight(doc);
     frame.style.height = `${chapter.height}px`;
     if (this.chapters.includes(chapter)) box.style.height = `${chapter.height}px`;
+    chapter.overlayer?.redraw();
   }
 
   // --- Keeping the text in place ----------------------------------------------------------------

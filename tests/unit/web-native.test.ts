@@ -50,7 +50,46 @@ describe('WebNativeHooks', () => {
     expect(colors).toEqual(['#123456', '#123456']);
   });
 
-  describe('exporting an image', () => {
+  describe('copying text', () => {
+    const setClipboard = (clipboard: unknown) =>
+      Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, 'clipboard');
+      Reflect.deleteProperty(document, 'execCommand');
+    });
+
+    it('uses the clipboard of the browser', async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      setClipboard({ writeText });
+      await hooks.copyText('灯台');
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('灯台');
+    });
+
+    it('has another way for browsers that refuse, and cleans up after it', async () => {
+      setClipboard({ writeText: () => Promise.reject(new Error('not focused')) });
+      const copied: string[] = [];
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: () => copied.push((document.activeElement as HTMLTextAreaElement).value) > 0,
+      });
+      await hooks.copyText('灯台');
+      expect(copied).toEqual(['灯台']);
+      expect(document.querySelector('textarea')).toBeNull();
+    });
+
+    it('reports that nothing worked', async () => {
+      setClipboard({ writeText: () => Promise.reject(new Error('not focused')) });
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
+      await expect(hooks.copyText('灯台')).rejects.toThrow('not focused');
+    });
+  });
+
+  it('has no system toolbar to hide', async () => {
+    await expect(hooks.setSelectionToolbar()).resolves.toBeUndefined();
+  });
+
+  describe('exporting files', () => {
     const image = { bytes: PLATE.bytes, filename: 'plate.png', mimeType: 'image/png' };
 
     /** jsdom has no object URLs, and does not download anything. */
@@ -84,6 +123,15 @@ describe('WebNativeHooks', () => {
       expect(exported.type).toBe('image/png');
       expect(exported.size).toBe(PLATE.bytes.length);
       expect(sha256Of(new Uint8Array(await exported.arrayBuffer()))).toBe(PLATE.sha256);
+    });
+
+    it('downloads text as well', async () => {
+      const { blobs, links } = watchDownloads();
+      const file = { text: '# 灯台\n', filename: 'notes.md', mimeType: 'text/markdown' };
+      expect(await hooks.exportTextFile(file)).toEqual({ savedPath: 'notes.md' });
+      expect(links).toEqual([{ href: 'blob:test-1', download: 'notes.md' }]);
+      expect(blobs[0]?.type).toBe('text/markdown');
+      expect(await blobs[0]?.text()).toBe('# 灯台\n');
     });
 
     it('frees the memory, but only after the browser has read it', async () => {

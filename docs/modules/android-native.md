@@ -1,6 +1,6 @@
 # Android native code
 
-`KansoNativePlugin.kt` is the only Kotlin code of Kanso. The contract is in `SPEC.md` section 5, the TypeScript side in
+`KansoNativePlugin.kt` has the plugin methods, `KansoWebView.kt` changes the WebView itself. The contract is in `SPEC.md` section 5, the TypeScript side in
 `src/adapters/native/`. Everything above that layer uses `NativeHooksAdapter` and works in a browser as well.
 
 | File                | Purpose                                                          |
@@ -34,7 +34,30 @@ ImageLightbox -> media-service.exportImage() -> AndroidNativeHooks.exportImageLo
 - The path in the message comes from MediaStore, because of that.
 - No permission is needed from Android 10 on. Older versions reject with `UNAVAILABLE`.
 
-In a browser, `web-native.ts` downloads a `Blob` with the same bytes, and frees its URL after 10 s.
+## Saving a text
+
+`exportTextFile()` writes the Markdown of a notebook to `Documents/Kanso/<title> <date> <time>.md`, with the Filesystem
+plugin of Capacitor. File managers and editors such as Obsidian find it there.
+
+- No permission is needed from Android 11 on. Older versions refuse to write there (`OS-PLUG-FILE-0007`), which becomes an
+  `ExportUnavailableError` and a message for the reader. Kanso does not ask for access to the whole storage.
+- The time in the name keeps earlier exports, which the reader may have edited ([decision 037](../DECISIONS.md)).
+
+In a browser, the same file is a download.
+
+## Selected text
+
+Android shows its own toolbar above selected text and would cover the menu of the app. `KansoWebView` replaces the WebView
+of Capacitor through the app's own copy of `capacitor_bridge_layout_main.xml`. While `setSelectionToolbar(false)` is in
+effect, it empties the menu of the toolbar and turns off the text classifier, which would otherwise still offer "Define".
+[Decision 033](../DECISIONS.md) says why the toolbar is not simply refused.
+
+`useOwnSelectionMenu()` turns it off while an ebook is open, and on again while a text field has the focus, because pasting
+into a note needs it. After an update of Capacitor, compare the layout file with the one of `@capacitor/android`.
+
+## Browser fallbacks
+
+For images, `web-native.ts` downloads a `Blob` with the same bytes, and frees its URL after 10 s.
 
 ## Reading large files
 

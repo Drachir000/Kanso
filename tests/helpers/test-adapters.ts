@@ -32,7 +32,15 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
 export interface TestAdapters {
   database: DatabaseAdapter;
   fileSystem: MemoryFileSystem;
-  nativeHooks: Pick<NativeHooksAdapter, 'isNativeAndroid' | 'setImmersiveMode' | 'onAppHidden'>;
+  nativeHooks: Pick<
+    NativeHooksAdapter,
+    | 'isNativeAndroid'
+    | 'setImmersiveMode'
+    | 'onAppHidden'
+    | 'exportTextFile'
+    | 'copyText'
+    | 'setSelectionToolbar'
+  >;
   /** Acts as if the app left the screen. */
   hideApp: () => void;
   hiddenListeners: Set<() => void>;
@@ -47,6 +55,11 @@ export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
     nativeHooks: {
       isNativeAndroid: () => false,
       setImmersiveMode: vi.fn(() => Promise.resolve()),
+      exportTextFile: vi.fn(({ filename }: { filename: string }) =>
+        Promise.resolve({ savedPath: filename }),
+      ),
+      copyText: vi.fn(() => Promise.resolve()),
+      setSelectionToolbar: vi.fn(() => Promise.resolve()),
       onAppHidden: (listener) => {
         hiddenListeners.add(listener);
         return Promise.resolve(() => void hiddenListeners.delete(listener));

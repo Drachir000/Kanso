@@ -23,6 +23,8 @@ export interface KansoNativePlugin {
     filename: string;
     mimeType: string;
   }): Promise<{ savedPath: string }>;
+  /** Android's own toolbar above selected text, for the whole app. */
+  setSelectionToolbar(options: { enabled: boolean }): Promise<void>;
   invokeProcessText(options: { text: string }): Promise<{ launched: boolean }>;
 }
 

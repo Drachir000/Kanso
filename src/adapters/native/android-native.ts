@@ -1,12 +1,18 @@
 import { App } from '@capacitor/app';
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { writeInChunks } from '@/adapters/chunked-write';
+import { copyToClipboard } from './clipboard';
 import { KansoNative, orFallback } from './kanso-native';
 import { onPageHidden } from './page-hidden';
-import type { NativeHooksAdapter } from './types';
+import { ExportUnavailableError, type NativeHooksAdapter } from './types';
 
 const SYSTEM_BRIGHTNESS = -1;
+/** Older versions of Android would need a permission for the whole storage. */
+const PERMISSION_DENIED = 'OS-PLUG-FILE-0007';
+
+const isPermissionProblem = (error: unknown) =>
+  error instanceof Error && 'code' in error && error.code === PERMISSION_DENIED;
 
 /** Bridges `KansoNativePlugin.kt` and Capacitor's system bar control. */
 export class AndroidNativeHooks implements NativeHooksAdapter {
@@ -40,6 +46,35 @@ export class AndroidNativeHooks implements NativeHooksAdapter {
       // Fails if there never was a file. If it stays for another reason, Android clears the cache.
       await Filesystem.deleteFile(cacheFile).catch(() => undefined);
     }
+  }
+
+  /**
+   * Android 11 and newer let apps create files in this folder without a permission. They can only
+   * replace files of the same installation, so the name must be new.
+   */
+  async exportTextFile(params: { text: string; filename: string }): Promise<{ savedPath: string }> {
+    const path = `Kanso/${params.filename}`;
+    try {
+      await Filesystem.writeFile({
+        path,
+        data: params.text,
+        directory: Directory.Documents,
+        encoding: Encoding.UTF8,
+        recursive: true,
+      });
+    } catch (error) {
+      if (!isPermissionProblem(error)) throw error;
+      throw new ExportUnavailableError('Saving files requires Android 11', { cause: error });
+    }
+    return { savedPath: `Documents/${path}` };
+  }
+
+  copyText(text: string): Promise<void> {
+    return copyToClipboard(text);
+  }
+
+  async setSelectionToolbar(enabled: boolean): Promise<void> {
+    await orFallback(KansoNative.setSelectionToolbar({ enabled }), undefined);
   }
 
   /** The native key hook does not exist yet, so the volume keys keep changing the volume. */

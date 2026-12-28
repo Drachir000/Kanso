@@ -2,6 +2,7 @@
 import type * as CapacitorCore from '@capacitor/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidNativeHooks } from '@/adapters/native/android-native';
+import { ExportUnavailableError } from '@/adapters/native/types';
 import { WRITE_CHUNK_BYTES } from '@/adapters/chunked-write';
 
 const { plugin, systemBars, app, filesystem } = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const { plugin, systemBars, app, filesystem } = vi.hoisted(() => ({
     getInitialIntentFile: vi.fn(),
     exportImageToGallery: vi.fn(),
     invokeProcessText: vi.fn(),
+    setSelectionToolbar: vi.fn(),
   },
   systemBars: { hide: vi.fn(), show: vi.fn(), setStyle: vi.fn() },
   app: { addListener: vi.fn() },
@@ -25,7 +27,8 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
 vi.mock('@capacitor/app', () => ({ App: app }));
 vi.mock('@capacitor/filesystem', () => ({
   Filesystem: filesystem,
-  Directory: { Cache: 'CACHE', Data: 'DATA' },
+  Directory: { Cache: 'CACHE', Data: 'DATA', Documents: 'DOCUMENTS' },
+  Encoding: { UTF8: 'utf8' },
 }));
 
 describe('AndroidNativeHooks', () => {
@@ -104,6 +107,43 @@ describe('AndroidNativeHooks', () => {
       await expect(hooks.exportImageLossless(image)).rejects.toThrow('cache is full');
       expect(plugin.exportImageToGallery).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe('exporting text', () => {
+    const file = {
+      text: '# 灯台',
+      filename: '灯台 2026-12-28 143005.md',
+      mimeType: 'text/markdown',
+    };
+
+    it('creates a file that other apps can open', async () => {
+      expect(await hooks.exportTextFile(file)).toEqual({
+        savedPath: 'Documents/Kanso/灯台 2026-12-28 143005.md',
+      });
+      expect(filesystem.writeFile).toHaveBeenCalledExactlyOnceWith({
+        path: 'Kanso/灯台 2026-12-28 143005.md',
+        data: '# 灯台',
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+        recursive: true,
+      });
+    });
+
+    it('tells a missing permission from other problems', async () => {
+      const denied = Object.assign(new Error('denied'), { code: 'OS-PLUG-FILE-0007' });
+      filesystem.writeFile.mockRejectedValue(denied);
+      await expect(hooks.exportTextFile(file)).rejects.toBeInstanceOf(ExportUnavailableError);
+      filesystem.writeFile.mockRejectedValue(new Error('no space left'));
+      await expect(hooks.exportTextFile(file)).rejects.toThrow('no space left');
+    });
+  });
+
+  it("switches Android's toolbar for selected text", async () => {
+    // Older installations of the app do not know this method.
+    await expect(hooks.setSelectionToolbar(false)).resolves.toBeUndefined();
+    plugin.setSelectionToolbar.mockResolvedValue(undefined);
+    await hooks.setSelectionToolbar(true);
+    expect(plugin.setSelectionToolbar).toHaveBeenLastCalledWith({ enabled: true });
   });
 
   it('also reports when Android moves the app to the background', async () => {

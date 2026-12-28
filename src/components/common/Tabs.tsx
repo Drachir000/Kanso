@@ -6,6 +6,8 @@ export function Tabs<T extends string>(props: {
   tabs: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
+  /** For lists that reach from edge to edge. */
+  isFlush?: boolean;
   /** The panel that belongs to `value`. */
   children: ReactNode;
 }) {
@@ -61,7 +63,7 @@ export function Tabs<T extends string>(props: {
         id={`${id}-panel`}
         aria-labelledby={`${id}-${value}`}
         // `relative` keeps visually hidden inputs beside their labels when this scrolls.
-        className="relative min-h-0 grow overflow-y-auto overscroll-contain px-safe-4 pt-4 pb-safe-4"
+        className={`relative min-h-0 grow overflow-y-auto overscroll-contain pb-safe-4 ${props.isFlush ? 'pt-2' : 'px-safe-4 pt-4'}`}
       >
         {props.children}
       </div>

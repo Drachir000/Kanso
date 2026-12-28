@@ -44,7 +44,13 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/core/display-copy.ts`                        | How an image above 4096 px is shown, also long strips                                                    |
 | `src/core/image-file.ts`                          | `ImageFile`: original bytes with name and type; what the viewer shows                                    |
 | `src/core/lightbox-transform.ts`                  | Zoom, pan and dismiss rules of the image viewer, without a DOM                                           |
-| `src/core/book-text.ts`                           | Sort titles, authors and languages from messy metadata                                                   |
+| `src/core/book-text.ts`                           | Sort titles, authors and languages from messy metadata; `shorten()`                                      |
+| `src/core/highlight-colors.ts`                    | The five highlight colours, fitted to every theme                                                        |
+| `src/core/cfi.ts`                                 | Which of two CFIs comes first                                                                            |
+| `src/core/annotation-export.ts`                   | Order of bookmarks and highlights; a notebook as Markdown                                                |
+| `src/core/navigation-history.ts`                  | Places to return to after a jump                                                                         |
+| `src/core/menu-placement.ts`                      | Where a menu next to selected text goes                                                                  |
+| `src/core/file-name.ts`, `date-format.ts`         | Safe names with a date for exported files; dates for people                                              |
 | `src/core/reading-progress.ts`                    | Clamping, `formatPercent()`, `readStatusFor()` (finished from 99 %)                                      |
 | `src/adapters/index.ts`                           | Platform registry: `initAdapters()`, `getAdapters()`                                                     |
 | `src/adapters/database/`                          | SQLite on both platforms. See [modules/database.md](modules/database.md)                                 |
@@ -60,15 +66,17 @@ Startup errors become a `StartupFailure` and a full-page message. They never sho
 | `src/services/app-startup.ts`                     | Startup sequence and failure reasons                                                                     |
 | `src/services/settings-service.ts`                | Reads and writes `app_settings`, validated with Zod                                                      |
 | `src/services/library-service.ts`                 | Import, list, delete; book and cover files                                                               |
+| `src/services/annotation-service.ts`              | Bookmarks, highlights, notes; copying and Markdown export                                                |
 | `src/services/progress-service.ts`                | Reading position; `ProgressSaver` saves it in time                                                       |
 | `src/services/font-service.ts`                    | Imports and deletes fonts; `FontLoader` serves them to a book                                            |
-| `src/services/system-service.ts`                  | System bars: hidden while reading, icons that fit the theme                                              |
+| `src/services/system-service.ts`                  | System bars, Android's toolbar for selected text, last chance to save                                    |
 | `src/services/media-service.ts`                   | `exportImage()`: saves the exact bytes of an image                                                       |
 | `src/store/settings-store.ts`                     | Current settings; `change()` saves at once, `adjust()` after a slider rests                              |
 | `src/store/library-store.ts`                      | Books, import, grid or list                                                                              |
 | `src/store/reader-store.ts`                       | The open ebook: engine, saver, controls, position, mode, styles, fonts                                   |
 | `src/store/comic-store.ts`                        | The open comic: preloader, saver, controls, position, mode                                               |
-| `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast                          |
+| `src/store/annotation-store.ts`                   | Bookmarks, highlights and selected text of the open book; undo                                           |
+| `src/store/ui-store.ts`                           | Page (`#/`, `#/settings`, `#/read/<id>`) and panel in the history; image, toast, places to return to     |
 | `src/pages/`                                      | `LibraryPage`, `ReaderPage`, `SettingsPage`                                                              |
 | `src/components/`                                 | `common/`, `library/`, `reader/` (`SettingsSheet`, tabs in `settings/`), `panels/`, `lightbox/`          |
 | `src/styles/reader-themes.css`                    | Colours until the saved theme is known                                                                   |
@@ -105,21 +113,39 @@ it is the same one for both readers. Ebooks call it through `FoliateWrapper.onIm
 - It is a modal dialog, which covers the app's `<Toast>`. So it renders its own, and `App.tsx` leaves the other out.
 - The image is never dimmed, and never drawn on a canvas.
 
+## Annotations
+
+```text
+FoliateWrapper.onSelectionChange -> annotation-store.selection -> SelectionMenu -> highlightSelection()
+  -> annotation-service (database first) -> store.highlights -> reader-store -> FoliateWrapper.addHighlight()
+```
+
+- `annotation-store` belongs to the open book. `reader-store` and `comic-store` open and close it, and only
+  `reader-store` tells the engine what to draw.
+- `SelectionMenu`, `HighlightEditor` and `BookmarkLabel` float over a page that stays usable. They are panels in
+  `ui-store` like all others (`isFloating()`), so Back and Escape close them. They are gone after a reload.
+- To add an action for selected text, add an entry to `actions` in `SelectionMenu.tsx`.
+- `BookPanel` is the drawer with contents, bookmarks and notebook. Comics only have `ComicBookmarksPanel`.
+- Every jump goes through `readerStore.jumpTo()` or `comicStore.jumpToBookmark()`, which remember the place before it.
+  `PeekReturnPill` shows the newest one.
+
 ## Android
 
-| Path                                                              | Purpose                                                           |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt` | Custom plugin `KansoNative`                                       |
-| `android/app/src/main/java/app/kanso/reader/MainActivity.java`    | Registers the plugin                                              |
-| `src/adapters/native/kanso-native.ts`                             | TypeScript side of the plugin, `orFallback()`                     |
-| `src/adapters/native/android-back-button.ts`                      | Android Back: history first, then leaves the app                  |
-| `android/app/src/main/res/xml/network_security_config.xml`        | Allows HTTP to loopback only                                      |
-| `capacitor.config.ts`                                             | App id, system bars; live-reload URL from `KANSO_LIVE_RELOAD_URL` |
+| Path                                                               | Purpose                                                           |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `android/app/src/main/java/app/kanso/reader/KansoNativePlugin.kt`  | Custom plugin `KansoNative`                                       |
+| `android/app/src/main/java/app/kanso/reader/KansoWebView.kt`       | Hides Android's toolbar for selected text inside books            |
+| `android/app/src/main/res/layout/capacitor_bridge_layout_main.xml` | Puts that WebView in the place of Capacitor's                     |
+| `android/app/src/main/java/app/kanso/reader/MainActivity.java`     | Registers the plugin                                              |
+| `src/adapters/native/kanso-native.ts`                              | TypeScript side of the plugin, `orFallback()`                     |
+| `src/adapters/native/android-back-button.ts`                       | Android Back: history first, then leaves the app                  |
+| `android/app/src/main/res/xml/network_security_config.xml`         | Allows HTTP to loopback only                                      |
+| `capacitor.config.ts`                                              | App id, system bars; live-reload URL from `KANSO_LIVE_RELOAD_URL` |
 
 `capacitor.settings.gradle` and `capacitor.build.gradle` are generated by `cap sync` but committed.
 
 Implemented in Kotlin so far: `hasAllFilesAccess`, `getBrightness`, `getInitialIntentFile`,
-`exportImageToGallery`. Calls to
+`exportImageToGallery`, `setSelectionToolbar`. Calls to
 other SPEC §5 methods reject with `UNIMPLEMENTED`, and `orFallback()` turns that into a fallback.
 `exportImageLossless` deliberately does not fall back, so a failed save is never reported as saved.
 
@@ -148,7 +174,7 @@ knows no MIME type for most comic formats. Picked books are read one at a time, 
 | `tests/e2e/`                           | Playwright. Fails on any console warning, error or outside request |
 
 Playwright runs two projects: `dev-server` (everything) and `built-bundle` (boot, theme, reader, modes,
-settings, image viewer, comic import and comic viewer on the production build, where workers, WASM, fonts and code loaded on
+settings, image viewer, comic import, comic viewer and annotations on the production build, where workers, WASM, fonts and code loaded on
 demand can break).
 
 ## Invariants
@@ -168,6 +194,8 @@ demand can break).
 - Theme colours are defined in `core/themes.ts` only. The app uses `var(--kanso-…)`, chapters get values.
 - The engine styles `<ruby>` of the publisher, but never adds any.
 - Object URLs are revoked by whoever created them.
+- A tap on selected text, a highlight or a floating panel never turns the page or shows the controls.
+- Highlights are drawn from the app's document. Chapters never get `allow-scripts`.
 - Exported images are the bytes from the book. Nothing on that way may decode and encode them again.
 - One SQL statement per `execute()` or `query()` call. Never nest `transaction()` calls.
 - No internal terms (slice and phase names, spec references) in anything a user can see.

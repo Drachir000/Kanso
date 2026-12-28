@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComicInfo } from '@/core/comic-info';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type { DisplayImage } from '@/engines/comic/image-decoder';
+import type * as AnnotationService from '@/services/annotation-service';
 import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
 import { comicModeFor, useComicStore, type ComicView } from '@/store/comic-store';
@@ -30,6 +31,17 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   ...(await importOriginal<typeof LibraryService>()),
   loadBookBytes: mocks.loadBookBytes,
   listBooks: () => Promise.resolve([]),
+}));
+const annotations = vi.hoisted(() => ({
+  listBookmarks: vi.fn(() => Promise.resolve([])),
+  listHighlights: vi.fn(() => Promise.resolve([])),
+  createBookmark: vi.fn((bookmark: object) =>
+    Promise.resolve({ id: 'new', label: '', locationCfi: null, createdAt: 9, ...bookmark }),
+  ),
+}));
+vi.mock('@/services/annotation-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof AnnotationService>()),
+  ...annotations,
 }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: mocks.saveSetting }));
 vi.mock('@/services/progress-service', () => ({
@@ -84,7 +96,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   document.body.replaceChildren();
   useSettingsStore.getState().hydrate(DEFAULT_APP_SETTINGS);
-  useUiStore.setState({ panel: null, lightbox: null, toast: null });
+  useUiStore.setState({ panel: null, lightbox: null, toast: null, returnStack: [] });
   mocks.loadBookBytes.mockResolvedValue(Uint8Array.of(9));
   mocks.getProgress.mockResolvedValue(null);
   mocks.extractRawPage.mockResolvedValue(ORIGINAL);
@@ -276,5 +288,59 @@ describe('opening a page on the whole screen', () => {
     mocks.extractRawPage.mockRejectedValue(new Error('damaged'));
     await store().openPage(0);
     expect(useUiStore.getState().toast?.message).toBe('Couldn’t open the page.');
+  });
+});
+
+describe('bookmarks', () => {
+  const ui = () => useUiStore.getState();
+
+  it('belong to a page, and count for both pages of a spread', async () => {
+    const close = await open();
+    store().showPages({ first: 4, last: 5 }, true);
+    store().moveTo({ pageIndex: 4, fraction: 0 }, 40);
+    await store().bookmarkPage();
+    expect(annotations.createBookmark.mock.calls).toEqual([
+      [{ bookId: 'c', pageIndex: 4, chapterTitle: '', excerpt: '' }],
+    ]);
+    expect(ui().panel).toEqual({ kind: 'bookmark', id: 'new' });
+
+    const arrived = new Promise((resolve) => {
+      window.addEventListener('popstate', resolve, { once: true });
+    });
+    press('Escape');
+    await arrived;
+    expect(ui().panel).toBeNull();
+    store().showPages({ first: 3, last: 4 }, true);
+    await store().bookmarkPage();
+    expect(annotations.createBookmark).toHaveBeenCalledTimes(1);
+    expect(ui().panel).toEqual({ kind: 'bookmark', id: 'new' });
+
+    // Turning the page closes it.
+    store().moveTo({ pageIndex: 6, fraction: 0 }, 60);
+    expect(ui().panel).toBeNull();
+    close();
+  });
+
+  it('lead back to the exact place on the page before', async () => {
+    const close = await open();
+    const view = attachView();
+    store().showPages({ first: 7, last: 7 }, false);
+    store().moveTo({ pageIndex: 7, fraction: 0.35 }, 70);
+    // Nothing happens on the same page.
+    store().jumpToBookmark(7);
+    expect(ui().returnStack).toEqual([]);
+
+    store().jumpToBookmark(2);
+    expect(view.goTo).toHaveBeenLastCalledWith({ pageIndex: 2, fraction: 0 });
+    expect(ui().returnStack).toEqual([
+      { bookId: 'c', format: 'cbz', pageIndex: 7, scrollFraction: 0.35, label: 'Page 8' },
+    ]);
+    store().returnFromJump();
+    expect(view.goTo).toHaveBeenLastCalledWith({ pageIndex: 7, fraction: 0.35 });
+    expect(ui().returnStack).toEqual([]);
+
+    store().jumpToBookmark(2);
+    close();
+    expect(ui().returnStack).toEqual([]);
   });
 });

@@ -1,17 +1,29 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   resolveReadingLayout,
   type ReadingPreferences,
   type TextLayout,
 } from '@/core/reading-mode';
 import type { ImageFile } from '@/core/image-file';
-import { DEFAULT_APP_SETTINGS, type WritingMode } from '@/core/types';
+import {
+  DEFAULT_APP_SETTINGS,
+  type Bookmark,
+  type Highlight,
+  type WritingMode,
+} from '@/core/types';
 import { DEFAULT_PRESETS } from '@/core/typography';
-import type { FoliateWrapper, RelocateEvent } from '@/engines/epub/foliate-wrapper';
+import type {
+  FoliateWrapper,
+  HighlightActivation,
+  RelocateEvent,
+  TextSelection,
+} from '@/engines/epub/foliate-wrapper';
 import type { BookStyles } from '@/engines/epub/style-injector';
+import type * as AnnotationService from '@/services/annotation-service';
 import type * as LibraryService from '@/services/library-service';
 import type { ProgressUpdate } from '@/services/progress-service';
+import { useAnnotationStore } from '@/store/annotation-store';
 import { useReaderStore } from '@/store/reader-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useUiStore } from '@/store/ui-store';
@@ -33,6 +45,16 @@ class FakeEngine {
   );
   layout!: Parameters<FoliateWrapper['onLayout']>[0];
   onKeydown = vi.fn();
+  select!: (selection: TextSelection | null) => void;
+  activateHighlight!: (activation: HighlightActivation) => void;
+  addHighlight = vi.fn<(highlight: Highlight) => void>();
+  updateHighlight = vi.fn<(highlight: Highlight) => void>();
+  removeHighlight = vi.fn<(id: string) => void>();
+  clearSelection = vi.fn(() => this.select(null));
+  visibleCfi = '';
+  isLocationVisible = (cfi: string) => cfi === this.visibleCfi;
+  getExcerpt = () => 'How the page begins';
+  goTo = vi.fn<(target: string) => Promise<void>>(() => Promise.resolve());
   getToc = () => [];
   constructor() {
     FakeEngine.latest = this;
@@ -49,6 +71,12 @@ class FakeEngine {
   }
   onExternalLink(listener: FakeEngine['link']) {
     this.link = listener;
+  }
+  onSelectionChange(listener: FakeEngine['select']) {
+    this.select = listener;
+  }
+  onHighlightActivate(listener: FakeEngine['activateHighlight']) {
+    this.activateHighlight = listener;
   }
   onImageActivate(listener: FakeEngine['activateImage']) {
     this.activateImage = listener;
@@ -69,6 +97,20 @@ const services = vi.hoisted(() => ({
   ),
   closeFonts: vi.fn(),
 }));
+const annotations = vi.hoisted(() => ({
+  listBookmarks: vi.fn<() => Promise<Bookmark[]>>(),
+  listHighlights: vi.fn<() => Promise<Highlight[]>>(),
+  insertBookmark: vi.fn(() => Promise.resolve()),
+  createBookmark: vi.fn((bookmark: object) =>
+    Promise.resolve({ id: 'new', label: '', pageIndex: null, createdAt: 9, ...bookmark }),
+  ),
+  createHighlight: vi.fn((highlight: object) =>
+    Promise.resolve({ id: 'new', note: '', createdAt: 9, updatedAt: 9, ...highlight }),
+  ),
+  insertHighlight: vi.fn(() => Promise.resolve()),
+  updateHighlight: vi.fn(() => Promise.resolve()),
+  deleteHighlight: vi.fn(() => Promise.resolve()),
+}));
 
 vi.mock('@/engines/epub/foliate-wrapper', () => ({
   FoliateWrapper: vi.fn(() => new FakeEngine()),
@@ -79,6 +121,10 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   saveWritingMode: services.saveWritingMode,
   loadBookBytes: services.loadBookBytes,
   listBooks: () => Promise.resolve([]),
+}));
+vi.mock('@/services/annotation-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof AnnotationService>()),
+  ...annotations,
 }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: services.saveSetting }));
 vi.mock('@/services/font-service', () => ({
@@ -121,6 +167,8 @@ beforeEach(() => {
     writingMode: 'auto',
   });
   services.getProgress.mockResolvedValue({ locationCfi: 'cfi-40' });
+  annotations.listBookmarks.mockResolvedValue([]);
+  annotations.listHighlights.mockResolvedValue([]);
 });
 
 describe('opening a book', () => {
@@ -470,5 +518,247 @@ describe('images in a book', () => {
     await new Promise((resolve) => setTimeout(resolve));
     expect(ui()).toMatchObject({ lightbox: null, panel: null, toast: null });
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe('annotations', () => {
+  const reader = () => useReaderStore.getState();
+  const store = () => useAnnotationStore.getState();
+  const ui = () => useUiStore.getState();
+  const highlight = (id: string, chapterIndex: number, changes: Partial<Highlight> = {}) => ({
+    id,
+    bookId: 'b',
+    cfiRange: `epubcfi(/6/${(chapterIndex + 1) * 2}!/4,/2/1:0,/2/1:9)`,
+    chapterIndex,
+    chapterTitle: `Chapter ${chapterIndex + 1}`,
+    selectedText: `Passage ${id}`,
+    color: 'amber' as const,
+    note: '',
+    createdAt: 1,
+    updatedAt: 1,
+    ...changes,
+  });
+  const selection: TextSelection = {
+    text: 'Rain ran down the window',
+    cfiRange: 'epubcfi(/6/4!/4,/4/1:0,/4/1:24)',
+    chapterIndex: 1,
+    chapterTitle: 'Chapter 2',
+    rect: { left: 20, top: 300, right: 300, bottom: 340 },
+    canHighlight: true,
+  };
+  const closing = async (close: () => void) => {
+    const arrived = new Promise((resolve) => {
+      window.addEventListener('popstate', resolve, { once: true });
+    });
+    close();
+    await arrived;
+  };
+  let close: () => void;
+
+  async function start(): Promise<FakeEngine> {
+    close = open();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    return FakeEngine.latest;
+  }
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '#/read/b');
+    useUiStore.setState({ panel: null, lightbox: null, toast: null, returnStack: [] });
+    // Like the engine, only one after the other.
+    services.close.mockResolvedValue();
+  });
+  afterEach(() => close());
+
+  it('reach the engine when the book opens, and only changes do afterwards', async () => {
+    annotations.listHighlights.mockResolvedValue([highlight('a', 0), highlight('b', 2)]);
+    const engine = await start();
+    await vi.waitFor(() => expect(engine.addHighlight).toHaveBeenCalledTimes(2));
+
+    await store().changeHighlight('a', { color: 'blue' });
+    expect(engine.updateHighlight.mock.calls).toEqual([[expect.objectContaining({ id: 'a' })]]);
+    // Notes are not drawn.
+    await store().changeHighlight('a', { note: 'Why?' });
+    expect(engine.updateHighlight).toHaveBeenCalledTimes(1);
+    expect(store().highlights[0]).toMatchObject({ color: 'blue', note: 'Why?' });
+
+    await store().removeHighlight('b');
+    expect(engine.removeHighlight.mock.calls).toEqual([['b']]);
+    ui().toast?.action?.run();
+    await vi.waitFor(() => expect(engine.addHighlight).toHaveBeenCalledTimes(3));
+    expect(store().highlights.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it('come back with the note that was typed right before deleting', async () => {
+    annotations.listHighlights.mockResolvedValue([highlight('a', 0)]);
+    await start();
+    await vi.waitFor(() => expect(store().highlights).toHaveLength(1));
+    // Closing the editor saves the note once more, when the highlight is already gone.
+    void store().changeHighlight('a', { note: 'Why?' });
+    void store().removeHighlight('a');
+    await store().changeHighlight('a', { note: 'Why?' });
+    expect(annotations.updateHighlight).toHaveBeenCalledTimes(1);
+    expect(store().highlights).toEqual([]);
+    ui().toast?.action?.run();
+    await vi.waitFor(() => expect(store().highlights).toMatchObject([{ id: 'a', note: 'Why?' }]));
+  });
+
+  it('are kept apart from the ones of the next book', async () => {
+    annotations.listHighlights.mockResolvedValue([highlight('a', 0)]);
+    await start();
+    await vi.waitFor(() => expect(store().highlights).toHaveLength(1));
+    close();
+    expect(store()).toMatchObject({ bookId: null, highlights: [], bookmarks: [] });
+  });
+
+  it('selected text opens a menu, and one tap highlights it', async () => {
+    const engine = await start();
+    engine.select(selection);
+    expect(ui().panel).toEqual({ kind: 'selection' });
+    await closing(() => void store().highlightSelection('green'));
+    expect(annotations.createHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'b', selectedText: selection.text, color: 'green' }),
+    );
+    expect(engine.addHighlight).toHaveBeenCalledTimes(1);
+    expect(engine.clearSelection).toHaveBeenCalledTimes(1);
+    expect(ui().panel).toBeNull();
+
+    // The same text once more only gets another colour.
+    engine.select(selection);
+    await closing(() => void store().highlightSelection('pink'));
+    expect(annotations.createHighlight).toHaveBeenCalledTimes(1);
+    expect(store().highlights).toMatchObject([{ id: 'new', color: 'pink' }]);
+  });
+
+  it('a note opens in the place of the menu, in the last colour', async () => {
+    const engine = await start();
+    useAnnotationStore.setState({ lastColor: 'purple' });
+    engine.select(selection);
+    const { length } = window.history;
+    await store().annotateSelection();
+    expect(ui().panel).toEqual({
+      kind: 'highlight',
+      id: 'new',
+      anchor: selection.rect,
+      startsWithNote: true,
+    });
+    expect(window.history.length).toBe(length);
+    expect(store()).toMatchObject({ selection: null, highlights: [{ color: 'purple' }] });
+    await closing(() => ui().closePanel());
+  });
+
+  it('keep the menu open if a highlight cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const engine = await start();
+    engine.select(selection);
+    annotations.createHighlight.mockRejectedValueOnce(new Error('disk full'));
+    await store().highlightSelection('blue');
+    expect(ui().toast?.message).toBe('Couldn’t save the highlight.');
+    expect(ui().panel).toEqual({ kind: 'selection' });
+    expect(engine.addHighlight).not.toHaveBeenCalled();
+    await closing(() => engine.select(null));
+    expect(ui().panel).toBeNull();
+  });
+
+  it('the first tap only closes the menu or the editor', async () => {
+    const engine = await start();
+    engine.activateHighlight({ id: 'a', rect: selection.rect });
+    expect(ui().panel).toMatchObject({ kind: 'highlight', id: 'a', startsWithNote: false });
+    await closing(() => engine.tap({ clientX: 490, clientY: 0 }));
+    expect(engine.next).not.toHaveBeenCalled();
+    expect(reader().hudVisible).toBe(false);
+    engine.tap({ clientX: 490, clientY: 0 });
+    expect(engine.next).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape closes the menu, but not while a Japanese word is typed', async () => {
+    const engine = await start();
+    engine.select(selection);
+    press('Escape', { isComposing: true });
+    expect(ui().panel).toEqual({ kind: 'selection' });
+    await closing(() => expect(press('Escape')).toBe(true));
+    expect(ui().panel).toBeNull();
+    expect(press('Escape')).toBe(false);
+  });
+
+  it('turning the page closes the editor, but a new layout does not', async () => {
+    const engine = await start();
+    engine.activateHighlight({ id: 'a', rect: selection.rect });
+    engine.relocate(position('layout', 20));
+    expect(ui().panel).not.toBeNull();
+    await closing(() => engine.relocate(position('navigation', 21)));
+    expect(ui().panel).toBeNull();
+  });
+
+  it('a bookmark is saved at once, and then belongs to its page', async () => {
+    const engine = await start();
+    engine.relocate(position('open', 40));
+    engine.visibleCfi = 'cfi-40';
+    await reader().bookmarkPage();
+    expect(annotations.createBookmark.mock.calls).toEqual([
+      [
+        {
+          bookId: 'b',
+          locationCfi: 'cfi-40',
+          chapterTitle: 'Chapter 3',
+          excerpt: 'How the page begins',
+        },
+      ],
+    ]);
+    expect(reader().pageBookmarkId).toBe('new');
+    expect(ui().panel).toEqual({ kind: 'bookmark', id: 'new' });
+
+    // Reading on needs no extra tap.
+    await closing(() => engine.tap({ clientX: 490, clientY: 0 }));
+    expect(engine.next).toHaveBeenCalledTimes(1);
+    await reader().bookmarkPage();
+    expect(annotations.createBookmark).toHaveBeenCalledTimes(1);
+    expect(ui().panel).toEqual({ kind: 'bookmark', id: 'new' });
+
+    engine.visibleCfi = '';
+    await closing(() => engine.relocate(position('navigation', 45)));
+    expect(reader().pageBookmarkId).toBeNull();
+  });
+
+  describe('and jumps', () => {
+    const jumpWorks = (engine: FakeEngine) =>
+      engine.goTo.mockImplementation((target) => {
+        engine.relocate(position('navigation', Number(target.slice(4))));
+        return Promise.resolve();
+      });
+
+    it('can be undone one by one', async () => {
+      const engine = await start();
+      jumpWorks(engine);
+      engine.relocate(position('open', 10));
+      await reader().jumpTo('cfi-60');
+      await reader().jumpTo('cfi-80');
+      expect(ui().returnStack).toMatchObject([
+        { bookId: 'b', locationCfi: 'cfi-10', label: 'Ch. 3' },
+        { bookId: 'b', locationCfi: 'cfi-60' },
+      ]);
+      await reader().returnFromJump();
+      expect(reader().position?.cfi).toBe('cfi-60');
+      await reader().returnFromJump();
+      expect(reader().position?.cfi).toBe('cfi-10');
+      expect(ui().returnStack).toEqual([]);
+      await reader().returnFromJump();
+      expect(engine.goTo).toHaveBeenCalledTimes(4);
+    });
+
+    it('leave nothing to return to if they led nowhere', async () => {
+      const engine = await start();
+      engine.relocate(position('open', 10));
+      await reader().jumpTo('missing.xhtml');
+      expect(ui().returnStack).toEqual([]);
+    });
+
+    it('are forgotten when the book is closed', async () => {
+      const engine = await start();
+      jumpWorks(engine);
+      engine.relocate(position('open', 10));
+      await reader().jumpTo('cfi-60');
+      close();
+      expect(ui().returnStack).toEqual([]);
+    });
   });
 });

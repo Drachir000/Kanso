@@ -6,6 +6,13 @@ export interface ClientPoint {
   clientY: number;
 }
 
+/** What was tapped, in the document that it belongs to. */
+export interface TapHit {
+  element: EventTarget | null;
+  x: number;
+  y: number;
+}
+
 /** Elements that react to taps themselves. */
 const INTERACTIVE =
   'a[href], button, input, select, textarea, label, summary, audio, video, [role="button"]';
@@ -22,7 +29,7 @@ const MAX_PRESS_MS = 500;
  */
 export function detectTaps(
   target: Document | HTMLElement,
-  onTap: (point: ClientPoint, element: EventTarget | null) => void,
+  onTap: (point: ClientPoint, hit: TapHit) => void,
 ): () => void {
   const doc = 'defaultView' in target ? target : target.ownerDocument;
   const hasSelection = () => doc.getSelection()?.type === 'Range';
@@ -50,7 +57,8 @@ export function detectTaps(
       if (start.hadSelection || drift > MAX_DRIFT_PX) return;
       if (timeStamp - start.time > MAX_PRESS_MS) return;
     }
-    onTap(toAppCoordinates(doc, clientX, clientY), event.target);
+    const hit = { element: event.target, x: clientX, y: clientY };
+    onTap(toAppCoordinates(doc, clientX, clientY), hit);
   };
 
   target.addEventListener('pointerdown', onPointerDown);
@@ -62,7 +70,7 @@ export function detectTaps(
 }
 
 /** The iframe spans all pages of a chapter side by side, so its own coordinates are not enough. */
-function toAppCoordinates(doc: Document, x: number, y: number): ClientPoint {
+export function toAppCoordinates(doc: Document, x: number, y: number): ClientPoint {
   const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined;
   if (!frame) return { clientX: x, clientY: y };
   const { left, top, width } = frame.getBoundingClientRect();

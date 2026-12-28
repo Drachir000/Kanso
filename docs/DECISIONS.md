@@ -284,6 +284,46 @@ back later, which would flicker and could save a wrong position.
 small choice is no reason for a migration. So the setting `comicReadingModes` maps the id of a book to a mode. Removing
 the book removes the entry.
 
+## 033: Android's toolbar for selected text is emptied, not refused
+
+Its "Copy", "Share" and "Web search" would lie on top of Kanso's own menu. If the WebView is denied the toolbar
+altogether, Chromium may drop the selection with it. So `KansoWebView` lets it start and removes every entry. An empty
+toolbar is invisible, and the handles keep working. The text classifier has to be off as well, or a "Define" button stays.
+Tried on a Pixel 10 Pro with Android 17.
+
+The cost is a copy of a layout file of Capacitor. It is the only way to use another WebView class.
+
+## 034: Highlights blend with the page on the `<svg>` itself
+
+Highlights lie above the text, so an opaque colour would hide it and a translucent one would make it paler. `multiply` on
+light themes and `screen` on dark ones change the background and leave the text nearly as it is. An outermost `<svg>`
+is a layer of its own, so a blend mode on a group inside has no effect on the page. It has to be on the `<svg>`.
+
+## 035: The boxes of a highlight come from text nodes
+
+`Range.getClientRects()` also returns the whole box of every paragraph inside the range, and the readings above kanji.
+A highlight over two paragraphs would fill the margins. `textRects()` therefore asks for the boxes of each text node and
+skips `<rt>`. The same walk collects the text, so quotes and copied text contain no readings.
+
+## 036: One drawer for contents, bookmarks and notebook
+
+Three more buttons would leave about 90 px for the title on a phone. The tabs replace each other in the browser history
+(`replacePanel()`), so Back closes the drawer at once instead of going through the tabs.
+
+`history.back()` takes effect later. A panel that was opened in the meantime would be the one that it closes. So
+`ui-store` waits with opening until the last panel has left the history.
+
+## 037: Exports get the date and time in their name
+
+A notebook may be exported many times. Writing the same file again would silently replace notes that the reader has added
+to it. The file goes to `Documents/Kanso`, not through Android's share menu: that needs another plugin, and sharing is
+possible from any file manager.
+
+## 038: Notes are saved when their field closes
+
+There is no "Cancel". Tapping the page, Back, Escape, turning the page and leaving the app all save what was typed,
+because losing a note is worse than keeping an unwanted change. Deleting can be undone from the message that follows.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the

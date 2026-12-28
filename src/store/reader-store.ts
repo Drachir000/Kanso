@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import { isComicFormat } from '@/core/book-format';
+import { chapterLabel, isSameSpot, type ReturnSpot } from '@/core/navigation-history';
 import { fontStackFor } from '@/core/fonts';
 import { stepTowards, type ReadingLayout, type ReadingPreferences } from '@/core/reading-mode';
 import { resolveTapAction, tapZonesFor } from '@/core/tap-zones';
 import { resolveTheme } from '@/core/themes';
-import type { ReadingFlow, WritingMode } from '@/core/types';
+import type { Highlight, ReadingFlow, WritingMode } from '@/core/types';
 import { presetKey, textProfileFor } from '@/core/typography';
 import { FoliateWrapper, type RelocateEvent, type TocItem } from '@/engines/epub/foliate-wrapper';
 import { buildBookStyles } from '@/engines/epub/style-injector';
@@ -16,9 +17,10 @@ import {
   type LibraryBook,
 } from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
+import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
 import { useSettingsStore } from './settings-store';
-import { useUiStore } from './ui-store';
+import { closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
 
 interface OpenBookOptions {
   bookId: string;
@@ -34,6 +36,8 @@ interface ReaderData {
   book: LibraryBook | null;
   toc: TocItem[];
   position: RelocateEvent | null;
+  /** The first bookmark that is on the screen. */
+  pageBookmarkId: string | null;
   /** How the book is shown. Null until that is known. */
   layout: ReadingLayout | null;
   /** `@font-face` rules for all fonts on offer. They work as long as the book is open. */
@@ -50,8 +54,15 @@ interface ReaderState extends ReaderData {
   /** The next page, or almost a screen further down while scrolling. */
   stepForward: () => void;
   stepBack: () => void;
-  /** Accepts a CFI or an `href` from the table of contents. */
+  /**
+   * Accepts a CFI or an `href` from the table of contents. Remembers where the reader was, so that
+   * they can return.
+   */
   jumpTo: (target: string) => Promise<void>;
+  /** Goes back to where the reader was before the last jump. */
+  returnFromJump: () => Promise<void>;
+  /** Adds a bookmark, or opens the one that is already on this page. */
+  bookmarkPage: () => Promise<void>;
   /** Jumps to a position in the whole book, 0..1. */
   seek: (fraction: number) => Promise<void>;
   setHudVisible: (visible: boolean) => void;
@@ -59,7 +70,7 @@ interface ReaderState extends ReaderData {
   setReadingFlow: (flow: ReadingFlow) => Promise<void>;
   /** Applies to the open book only. */
   setWritingMode: (writingMode: WritingMode) => Promise<void>;
-  /** Moves through the book with the arrow keys. */
+  /** Moves through the book with the arrow keys. Escape closes what floats over the page. */
   handleKey: (event: KeyboardEvent) => void;
 }
 
@@ -69,6 +80,7 @@ const CLOSED: ReaderData = {
   book: null,
   toc: [],
   position: null,
+  pageBookmarkId: null,
   layout: null,
   fontFaces: '',
   writingModeUnsaved: false,
@@ -86,6 +98,26 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
     const writingMode = get().book?.writingMode ?? 'auto';
     return { flow: readingFlow, verticalFlow: verticalReadingFlow, writingMode };
   };
+  const readSpot = (): ReturnSpot | null => {
+    const { book, position } = get();
+    if (!book || !position) return null;
+    return {
+      bookId: book.id,
+      format: book.format,
+      locationCfi: position.cfi,
+      scrollFraction: position.fraction,
+      label: chapterLabel(position.chapterTitle, position.percent),
+    };
+  };
+
+  const updatePageBookmark = () => {
+    const { bookmarks } = useAnnotationStore.getState();
+    const onPage = bookmarks.find(
+      ({ locationCfi }) => locationCfi !== null && engine?.isLocationVisible(locationCfi),
+    );
+    set({ pageBookmarkId: onPage?.id ?? null });
+  };
+
   const applyPreferences = () => void engine?.setPreferences(readPreferences());
 
   /** The look of the pages, from the theme and the preset for books like this one. */
@@ -134,6 +166,37 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (!isSame) applyPreferences();
       });
 
+      const closeAnnotations = useAnnotationStore.getState().openAnnotations(bookId);
+      const stopWatchingAnnotations = useAnnotationStore.subscribe((now, before) => {
+        if (now.highlights !== before.highlights) {
+          showHighlights(reader, now.highlights, before.highlights);
+        }
+        if (now.bookmarks !== before.bookmarks) updatePageBookmark();
+      });
+      const stopWatchingPanels = useUiStore.subscribe((now, before) => {
+        // Closed with Back, or because one of its actions is done.
+        const isDone = before.panel?.kind === 'selection' && now.panel?.kind !== 'selection';
+        if (isDone) reader.clearSelection();
+        // The selection may be gone by the time its menu can be opened.
+        const isLate =
+          now.panel?.kind === 'selection' && useAnnotationStore.getState().selection === null;
+        if (isLate) now.closePanel();
+      });
+      reader.onSelectionChange((selection) => {
+        useAnnotationStore.getState().setSelection(selection);
+        const { panel, openPanel, closePanel } = useUiStore.getState();
+        if (!selection) {
+          if (panel?.kind === 'selection') closePanel();
+        } else if (panel?.kind !== 'selection') {
+          openPanel({ kind: 'selection' });
+        }
+      });
+      reader.onHighlightActivate(({ id, rect }) => {
+        useUiStore
+          .getState()
+          .openPanel({ kind: 'highlight', id, anchor: rect, startsWithNote: false });
+      });
+
       reader.onLayout((layout) => {
         set({ layout });
         // Comes before the first page is drawn, so that already has the right preset.
@@ -141,9 +204,12 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       });
       reader.onRelocate((position) => {
         set({ position });
+        updatePageBookmark();
         // Showing the saved position is not progress, no matter in which layout. Saving it could
         // only do harm, for example when it is not found and the book opens at the start instead.
         if (position.reason !== 'navigation') return;
+        // What it belongs to is somewhere else now. The engine itself watches the selection.
+        if (useUiStore.getState().panel?.kind !== 'selection') closeFloatingPanel();
         saver.schedule({
           locationCfi: position.cfi,
           chapterIndex: position.chapterIndex,
@@ -152,6 +218,9 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         });
       });
       reader.onTap(({ clientX }) => {
+        // The first tap only closes what is in the way. A new bookmark is not.
+        const closedPanel = closeFloatingPanel();
+        if (closedPanel && closedPanel !== 'bookmark') return;
         const { left, width } = host.getBoundingClientRect();
         const { layout } = get();
         const zones = layout ? tapZonesFor(layout.flow, layout.direction) : undefined;
@@ -219,6 +288,10 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       return () => {
         closed = true;
         stopWatchingSettings();
+        stopWatchingAnnotations();
+        stopWatchingPanels();
+        closeAnnotations();
+        useUiStore.getState().clearReturnSpots();
         reader.destroy();
         fonts.close();
         if (engine === reader) {
@@ -240,7 +313,33 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
     },
 
     jumpTo: async (target) => {
-      await engine?.goTo(target);
+      const reader = engine;
+      const from = readSpot();
+      await reader?.goTo(target);
+      const to = readSpot();
+      // The target may be missing, or on the same page.
+      const hasMoved = reader === engine && from && to && !isSameSpot(from, to);
+      if (hasMoved) useUiStore.getState().pushReturnSpot(from);
+    },
+
+    returnFromJump: async () => {
+      const spot = useUiStore.getState().popReturnSpot();
+      if (!spot?.locationCfi || spot.bookId !== get().book?.id) return;
+      set({ hudVisible: false });
+      await engine?.goTo(spot.locationCfi);
+    },
+
+    bookmarkPage: async () => {
+      const { pageBookmarkId, position } = get();
+      if (pageBookmarkId) {
+        useUiStore.getState().openPanel({ kind: 'bookmark', id: pageBookmarkId });
+      } else if (engine && position) {
+        await useAnnotationStore.getState().addBookmark({
+          locationCfi: position.cfi,
+          chapterTitle: position.chapterTitle,
+          excerpt: engine.getExcerpt(),
+        });
+      }
     },
 
     seek: async (fraction) => {
@@ -276,6 +375,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
 
     handleKey: (event) => {
       const { key, altKey, ctrlKey, metaKey, shiftKey, defaultPrevented } = event;
+      closeOnEscape(event);
       if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
       // Alt+Left is Back, Shift+Right extends a selection, and sliders have their own use.
       if (altKey || ctrlKey || metaKey || shiftKey || defaultPrevented) return;
@@ -289,3 +389,19 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
     },
   };
 });
+
+/** Tells the engine only what is different, so that nothing else has to be drawn again. */
+function showHighlights(
+  reader: FoliateWrapper,
+  now: readonly Highlight[],
+  before: readonly Highlight[],
+): void {
+  const previous = new Map(before.map((highlight) => [highlight.id, highlight]));
+  for (const highlight of now) {
+    const known = previous.get(highlight.id);
+    previous.delete(highlight.id);
+    if (!known) reader.addHighlight(highlight);
+    else if (known.color !== highlight.color) reader.updateHighlight(highlight);
+  }
+  for (const id of previous.keys()) reader.removeHighlight(id);
+}

@@ -19,16 +19,24 @@ function toRgb(hex: string): Rgb {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
 }
 
-/** `share` is how much of `second` is in the result, 0..1. */
-export function mixColors(first: string, second: string, share: number): string {
+function combine(first: string, second: string, mix: (a: number, b: number) => number): string {
   const a = toRgb(first);
   const b = toRgb(second);
   const channel = (index: 0 | 1 | 2) =>
-    Math.round(a[index] * (1 - share) + b[index] * share)
-      .toString(16)
-      .padStart(2, '0');
+    Math.round(mix(a[index], b[index])).toString(16).padStart(2, '0');
   return `#${channel(0)}${channel(1)}${channel(2)}`;
 }
+
+/** `share` is how much of `second` is in the result, 0..1. */
+export const mixColors = (first: string, second: string, share: number): string =>
+  combine(first, second, (a, b) => a * (1 - share) + b * share);
+
+/** The blend modes `multiply` and `screen` of CSS. */
+export const multiplyColors = (first: string, second: string): string =>
+  combine(first, second, (a, b) => (a * b) / 255);
+
+export const screenColors = (first: string, second: string): string =>
+  combine(first, second, (a, b) => 255 - ((255 - a) * (255 - b)) / 255);
 
 /** Relative luminance as defined by WCAG: 0 is black, 1 is white. */
 export function luminance(hex: string): number {

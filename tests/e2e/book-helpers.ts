@@ -229,3 +229,101 @@ export async function dragMouse(
   await send('mouseReleased', ...to);
   await client.detach();
 }
+
+/** Selects text like a reader would, but without having to know where it is. */
+export async function selectInBook(page: Page, text: string, until = text): Promise<void> {
+  for (const chapter of chapterFrames(page)) {
+    const isFound = await chapter.evaluate(
+      ([first, last]) => {
+        const range = document.createRange();
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let hasStart = false;
+        for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text) {
+          const start = hasStart ? -1 : node.data.indexOf(first);
+          if (start >= 0) {
+            range.setStart(node, start);
+            hasStart = true;
+          }
+          const end = hasStart ? node.data.indexOf(last, Math.max(0, start)) : -1;
+          if (end < 0) continue;
+          range.setEnd(node, end + last.length);
+          getSelection()?.removeAllRanges();
+          getSelection()?.addRange(range);
+          return true;
+        }
+        return false;
+      },
+      [text, until] as const,
+    );
+    if (isFound) return;
+  }
+  throw new Error(`"${text}" is not on the page`);
+}
+
+interface ScreenBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DrawnHighlight {
+  id: string;
+  color: string;
+  /** As the browser computes it. */
+  fill: string;
+  blendMode: string;
+  /** One box for each line, rounded, in coordinates of the window. */
+  lines: ScreenBox[];
+}
+
+/** The highlights on all chapters of the page, from top to bottom. */
+export function drawnHighlights(page: Page): Promise<DrawnHighlight[]> {
+  return inChapters(page, () => {
+    const frame = window.frameElement;
+    const layer = frame?.parentElement?.querySelector(':scope > svg');
+    if (!frame || !layer) return { top: 0, found: [] };
+    const found = [...layer.querySelectorAll<SVGGElement>('g[data-highlight]')].map((group) => ({
+      id: group.dataset.highlight ?? '',
+      color: group.dataset.color ?? '',
+      fill: window.parent.getComputedStyle(group).fill,
+      blendMode: window.parent.getComputedStyle(layer).mixBlendMode,
+      lines: [...group.querySelectorAll('rect')].map((line) => {
+        const { x, y, width, height } = line.getBoundingClientRect();
+        return {
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.round(width),
+          height: Math.round(height),
+        };
+      }),
+    }));
+    return { top: frame.getBoundingClientRect().top, found };
+  });
+}
+
+/** Where a text is that has no formatting inside, in the same form as the lines of a highlight. */
+export async function linesOf(page: Page, text: string): Promise<ScreenBox[]> {
+  for (const chapter of chapterFrames(page)) {
+    const lines = await chapter.evaluate((wanted) => {
+      const frame = window.frameElement?.getBoundingClientRect();
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text) {
+        const start = node.data.indexOf(wanted);
+        if (start < 0 || !frame) continue;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + wanted.length);
+        return [...range.getClientRects()].map(({ x, y, width, height }) => ({
+          x: Math.round(frame.x + x),
+          y: Math.round(frame.y + y),
+          width: Math.round(width),
+          height: Math.round(height),
+        }));
+      }
+      return null;
+    }, text);
+    if (lines) return lines;
+  }
+  throw new Error(`"${text}" is not on the page`);
+}

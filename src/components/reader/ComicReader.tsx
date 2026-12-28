@@ -1,9 +1,12 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { Bookmark, List, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect } from 'react';
 import { IconButton } from '@/components/common/IconButton';
+import { ComicBookmarksPanel } from '@/components/panels/BookPanel';
 import type { LibraryBook } from '@/services/library-service';
-import { useComicMode, useComicStore } from '@/store/comic-store';
-import { useUiStore } from '@/store/ui-store';
+import { useAnnotationStore } from '@/store/annotation-store';
+import { findPageBookmark, useComicMode, useComicStore } from '@/store/comic-store';
+import { isFloating, useUiStore } from '@/store/ui-store';
+import { BookmarkLabel } from './BookmarkLabel';
 import { ComicViewport } from './ComicViewport';
 import { describePages } from './page-label';
 import { ReaderHud, Scrubber } from './ReaderHud';
@@ -13,10 +16,16 @@ import { useImmersiveMode, useReaderKeys } from './use-reader-page';
 
 export function ComicReader({ book }: { book: LibraryBook }) {
   const { phase, problem, hudVisible, setHudVisible, handleKey, openComic } = useComicStore();
-  const panel = useUiStore((state) => state.panel?.kind);
+  const { bookmarkPage, returnFromJump } = useComicStore.getState();
+  const visible = useComicStore((state) => state.visible);
+  const isBookmarked = useAnnotationStore(
+    (state) => findPageBookmark(state.bookmarks, visible) !== undefined,
+  );
+  const panel = useUiStore((state) => state.panel);
   const openPanel = useUiStore((state) => state.openPanel);
   const failed = phase === 'unreadable';
-  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && !failed));
+  const isReading = !hudVisible && !failed && (!panel || isFloating(panel));
+  useImmersiveMode(panel?.kind === 'lightbox' || isReading);
   useReaderKeys(handleKey);
   useEffect(() => openComic(book), [openComic, book]);
 
@@ -30,17 +39,33 @@ export function ComicReader({ book }: { book: LibraryBook }) {
             title={book.title}
             visible={hudVisible}
             onShow={() => setHudVisible(true)}
+            onReturn={returnFromJump}
             actions={
-              <IconButton
-                icon={SlidersHorizontal}
-                label="Reading settings"
-                onClick={() => openPanel({ kind: 'reader-settings' })}
-              />
+              <>
+                <IconButton
+                  icon={Bookmark}
+                  label={isBookmarked ? 'Edit bookmark' : 'Add bookmark'}
+                  isFilled={isBookmarked}
+                  onClick={() => void bookmarkPage()}
+                />
+                <IconButton
+                  icon={SlidersHorizontal}
+                  label="Reading settings"
+                  onClick={() => openPanel({ kind: 'reader-settings' })}
+                />
+                <IconButton
+                  icon={List}
+                  label="Bookmarks"
+                  onClick={() => openPanel({ kind: 'bookmarks' })}
+                />
+              </>
             }
           >
             <PageScrubber />
           </ReaderHud>
-          {panel === 'reader-settings' && <ComicSettingsSheet book={book} />}
+          {panel?.kind === 'reader-settings' && <ComicSettingsSheet book={book} />}
+          {panel?.kind === 'bookmarks' && <ComicBookmarksPanel />}
+          {panel?.kind === 'bookmark' && <BookmarkLabel key={panel.id} id={panel.id} />}
         </>
       )}
       {failed && <ReaderProblem missing={false} problem={problem} />}

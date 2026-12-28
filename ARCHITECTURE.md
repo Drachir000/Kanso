@@ -123,7 +123,14 @@ Kanso/
 │   │   ├── font-file.ts             # TTF/OTF/WOFF2 recognition by magic bytes
 │   │   ├── reader-css.ts            # Theme + preset + furigana -> CSS for chapters
 │   │   ├── publisher-css.ts         # Makes the CSS of a book adjustable
-│   │   ├── anki-export.ts           # Saved vocab -> Anki TSV & highlights -> Markdown
+│   │   ├── highlight-colors.ts      # Five highlight colours, fitted to every theme
+│   │   ├── cfi.ts                   # Reading order of CFIs
+│   │   ├── annotation-export.ts     # Order of annotations; notebook -> Markdown
+│   │   ├── navigation-history.ts    # Peek & Return stack
+│   │   ├── menu-placement.ts        # Places menus next to selected text
+│   │   ├── file-name.ts             # Safe, dated names for exported files
+│   │   ├── date-format.ts           # Dates for people
+│   │   ├── anki-export.ts           # Saved vocab -> Anki TSV
 │   │   └── backup-schema.ts         # Zod schema for JSON library/progress backup/restore
 │   ├── adapters/                    # LAYER 2: Platform abstractions (Android vs Web)
 │   │   ├── index.ts                 # Runtime adapter registry / singleton factory
@@ -140,6 +147,7 @@ Kanso/
 │   │   │   └── web-db.ts            # SQLite WASM + OPFS (with in-memory test mode)
 │   │   └── native/
 │   │       ├── types.ts             # NativeHooksAdapter interface
+│   │       ├── clipboard.ts         # Copying text, with a fallback
 │   │       ├── android-native.ts    # Bridges KansoNativePlugin.kt & SystemBars
 │   │       └── web-native.ts        # Graceful browser fallbacks
 │   ├── workers/                     # LAYER 2: Background Web Workers
@@ -161,7 +169,10 @@ Kanso/
 │   │   │   ├── writing-mode.ts      # vertical-rl/rtl detection from package & CSS
 │   │   │   ├── chapter-loading.ts   # Serialized chapter unpacking, style sheet fixes
 │   │   │   ├── image-extractor.ts   # Raw unmodified illustration byte extraction
-│   │   │   └── annotations.ts       # SVG highlight rendering & CFI range utilities
+│   │   │   ├── text-selection.ts    # Reports selected text (mouse, touch handles)
+│   │   │   ├── text-range.ts        # Text & line boxes of a range, without readings
+│   │   │   ├── visible-area.ts      # Chapter boxes -> app coordinates, clipping
+│   │   │   └── annotations.ts       # SVG highlight rendering, hit test
 │   │   └── comic/
 │   │       ├── comic-archive.ts     # One open comic: page manifest, raw pages, cover
 │   │       ├── archive-client.ts    # Worker lifecycle, matches answers to requests
@@ -173,7 +184,7 @@ Kanso/
 │   │   ├── settings-service.ts      # Zod-validated app_settings access
 │   │   ├── font-service.ts          # Font import/delete, Blob URLs & @font-face rules
 │   │   ├── file-hash.ts             # SHA-256 of file contents
-│   │   ├── system-service.ts        # System bars (immersive mode, icon contrast)
+│   │   ├── system-service.ts        # System bars, Android's text selection toolbar
 │   │   ├── media-service.ts         # Lossless image export (gallery / download)
 │   │   ├── library-service.ts       # Import, hash dedup, cover extraction, auto-series
 │   │   ├── progress-service.ts      # Debounced CFI/page save, reading session timers
@@ -188,6 +199,7 @@ Kanso/
 │   │   ├── library-store.ts
 │   │   ├── reader-store.ts          # The open ebook
 │   │   ├── comic-store.ts           # The open comic
+│   │   ├── annotation-store.ts      # Bookmarks, highlights & selection of the open book
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -202,16 +214,19 @@ Kanso/
 │       ├── reader/                  # EbookReader, ComicReader, EpubViewport, ComicViewport,
 │       │                            # ComicScroller, ReaderHud, SettingsSheet
 │       │                            # (tabs in settings/),
-│       │                            # SelectionMenu, PeekReturnPill, BrightnessGesture
+│       │                            # SelectionMenu, HighlightEditor, BookmarkLabel,
+│       │                            # PeekReturnPill, BrightnessGesture
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
-│       └── panels/                  # TocPanel, BookmarksPanel, NotebookPanel,
+│       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
 │                                    # SearchPanel, FirstMentionPanel, DictSheet, VocabPanel
 ├── android/                         # Capacitor 9 Android project (generated in Slice 01)
 │   └── app/src/main/
 │       ├── AndroidManifest.xml      # Intent filters (.epub/.cbz/.cbr/.cb7), permissions
 │       ├── res/xml/network_security_config.xml  # Allow localhost loopback for Fast SQL
+│       ├── res/layout/capacitor_bridge_layout_main.xml  # Uses KansoWebView
 │       └── java/app/kanso/reader/
 │           ├── MainActivity.java    # Registers KansoNativePlugin + volume-key hook
+│           ├── KansoWebView.kt      # Hides Android's toolbar for selected text
 │           └── KansoNativePlugin.kt # All Files, MediaStore export, brightness, PROCESS_TEXT
 └── tests/
     ├── fixtures/                    # Programmatic synthetic EPUB/CBZ/RAR/DB generators

@@ -1,6 +1,9 @@
 const IMAGES = ['img', 'image', 'svg', 'video'];
-/** Readings start above the line they belong to, and must never become a position. */
-const IGNORED = ['script', 'style', 'rt', 'rp', 'template'];
+/**
+ * Elements whose text is not part of the line. Readings start above the line they belong to, and
+ * must never become a position.
+ */
+export const IGNORED = 'script, style, rt, rp, template';
 /** Positions on the screen are rounded to its pixels. */
 export const TOLERANCE_PX = 1;
 
@@ -22,7 +25,7 @@ function search(doc: Document, edge: number, skipBoxes: boolean): Range | null {
     (node) => {
       if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
       const element = node as Element;
-      if (IGNORED.includes(element.localName)) return NodeFilter.FILTER_REJECT;
+      if (element.matches(IGNORED)) return NodeFilter.FILTER_REJECT;
       if (IMAGES.includes(element.localName)) return NodeFilter.FILTER_ACCEPT;
       const isAbove = skipBoxes && element.getBoundingClientRect().bottom <= edge;
       return isAbove ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
@@ -92,7 +95,7 @@ export function topOf(target: Range | Element): number {
 }
 
 /** Browsers may not report where an empty range is, so this widens it a little. */
-function expand(target: Range | Element): Range | Element {
+export function expand(target: Range | Element): Range | Element {
   if (!('startContainer' in target) || !target.collapsed) return target;
   const { startContainer, startOffset } = target;
   if (startContainer.nodeType === Node.ELEMENT_NODE) {

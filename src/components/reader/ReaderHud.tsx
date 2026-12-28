@@ -2,15 +2,18 @@ import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { IconButton } from '@/components/common/IconButton';
 import { useUiStore } from '@/store/ui-store';
+import { PeekReturnPill } from './PeekReturnPill';
 
 const BAR =
-  'absolute inset-x-0 border-line bg-bg/85 backdrop-blur-md transition-[opacity,visibility] duration-150 motion-reduce:transition-none px-safe-4';
+  'border-line bg-bg/85 backdrop-blur-md transition-[opacity,visibility] duration-150 motion-reduce:transition-none px-safe-4';
 
 /** Controls on top of the page. They cover it instead of moving or shrinking it. */
 export function ReaderHud(props: {
   title: string | undefined;
   visible: boolean;
   onShow: () => void;
+  /** Leads back to where the reader was before a jump. */
+  onReturn: () => void;
   /** Buttons on the right of the title. */
   actions: ReactNode;
   /** What is in the bar at the bottom. */
@@ -19,7 +22,8 @@ export function ReaderHud(props: {
   const goBack = useUiStore((state) => state.goBack);
   // The settings change the page, so nothing else may cover it.
   const isChangingPage = useUiStore((state) => state.panel?.kind === 'reader-settings');
-  const shown = props.visible && !isChangingPage ? 'visible opacity-100' : 'invisible opacity-0';
+  const isShown = props.visible && !isChangingPage;
+  const shown = isShown ? 'visible opacity-100' : 'invisible opacity-0';
 
   return (
     <>
@@ -33,7 +37,7 @@ export function ReaderHud(props: {
           Show controls
         </button>
       )}
-      <header className={`${BAR} top-0 border-b pt-safe-2 ${shown}`}>
+      <header className={`${BAR} absolute inset-x-0 top-0 border-b pt-safe-2 ${shown}`}>
         <div className="mx-auto -my-px flex h-14 max-w-3xl items-center gap-1">
           <span className="-ml-3">
             <IconButton icon={ArrowLeft} label="Back to library" onClick={goBack} />
@@ -42,8 +46,11 @@ export function ReaderHud(props: {
           <span className="-mr-3 flex">{props.actions}</span>
         </div>
       </header>
-      <div className={`${BAR} bottom-0 border-t pt-3 pb-safe-4 ${shown}`}>
-        <div className="mx-auto max-w-3xl">{props.children}</div>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0">
+        <div className={`${BAR} pointer-events-auto border-t pt-3 pb-safe-4 ${shown}`}>
+          <div className="mx-auto max-w-3xl">{props.children}</div>
+        </div>
+        <PeekReturnPill isLifted={isShown} onReturn={props.onReturn} />
       </div>
     </>
   );

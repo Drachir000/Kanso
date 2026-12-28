@@ -310,6 +310,9 @@ export interface NativeHooksAdapter {
   setImmersiveMode(enabled: boolean): Promise<void>;
   setSystemBarsTheme(theme: { background: string; isDark: boolean }): Promise<void>; // Android: icon contrast; web: theme-color
   exportImageLossless(params: { bytes: Uint8Array; filename: string; mimeType: string }): Promise<{ savedPath: string }>;
+  exportTextFile(params: { text: string; filename: string; mimeType: string }): Promise<{ savedPath: string }>; // web: download; Android 11+: Documents/Kanso/, never overwrites
+  copyText(text: string): Promise<void>; // rejects if the clipboard is not available
+  setSelectionToolbar(enabled: boolean): Promise<void>; // Android: the system's toolbar above selected text; web: no-op
   setVolumeKeyNavigation(enabled: boolean, onKey: (direction: 'up' | 'down') => void): Promise<() => void>;
   getScreenBrightness(): Promise<number>; // 0.0..1.0 or -1 for system default
   setScreenBrightness(value: number): Promise<void>;
@@ -332,6 +335,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`):
 6. `getBrightness()` / `setBrightness({ value })` — modifies `window.attributes.screenBrightness` cleanly on UI thread.
 7. `invokeProcessText({ text })` — fires `Intent.ACTION_PROCESS_TEXT` (`text/plain`, `EXTRA_PROCESS_TEXT_READONLY = true`) with system chooser so Pixel's installed Google Translate / DeepL sheet opens seamlessly.
 8. `getInitialIntentFile()` — returns URI/file path if app was launched via Android `"Open With"`.
+9. `setSelectionToolbar({ enabled })` — hides or shows Android's own floating toolbar for selected text. Hidden while a book is open, where Kanso has its own actions, and shown for text fields. Implemented in `KansoWebView`, because only the web view can change that toolbar.
 
 ---
 

@@ -43,6 +43,20 @@ class KansoNativePlugin : Plugin() {
         }
     }
 
+    /** Android's own toolbar for selected text. Books hide it, because Kanso has a bar there. */
+    @PluginMethod
+    fun setSelectionToolbar(call: PluginCall) {
+        val enabled = call.getBoolean("enabled")
+        if (enabled == null) {
+            call.reject("enabled is required")
+            return
+        }
+        activity.runOnUiThread {
+            (bridge.webView as? KansoWebView)?.showsSelectionToolbar = enabled
+            call.resolve()
+        }
+    }
+
     /** Resolves with the file the app was opened with, or null after a normal launch. */
     @PluginMethod
     fun getInitialIntentFile(call: PluginCall) {

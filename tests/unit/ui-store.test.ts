@@ -22,6 +22,7 @@ beforeEach(() => {
     panel: null,
     lightbox: null,
     toast: null,
+    returnStack: [],
   });
 });
 
@@ -72,5 +73,107 @@ describe('the image viewer', () => {
     ui().showToast('Something else');
     ui().openLightbox(IMAGE);
     expect(ui().toast).toBeNull();
+  });
+});
+
+describe('panels', () => {
+  const selection = { kind: 'selection' } as const;
+  const editor = {
+    kind: 'highlight',
+    id: 'a',
+    anchor: { left: 0, top: 0, right: 9, bottom: 9 },
+    startsWithNote: true,
+  } as const;
+
+  it('opened right after closing another one stay open', async () => {
+    ui().openPanel({ kind: 'toc' });
+    await travel(() => {
+      ui().closePanel();
+      ui().openPanel({ kind: 'notebook' });
+    });
+    expect(ui().panel).toEqual({ kind: 'notebook' });
+    expect(window.history.state).toEqual({ panel: { kind: 'notebook' } });
+    await travel(() => window.history.back());
+    expect(ui().panel).toBeNull();
+    expect(window.location.hash).toBe('#/read/b');
+  });
+
+  it('that were closed before they could open do not appear', async () => {
+    ui().openPanel({ kind: 'toc' });
+    await travel(() => {
+      ui().closePanel();
+      ui().openPanel({ kind: 'notebook' });
+      ui().closePanel();
+    });
+    expect(ui().panel).toBeNull();
+    expect(window.history.state).toBeNull();
+  });
+
+  it('that replace each other are closed with one step back', async () => {
+    ui().openPanel({ kind: 'toc' });
+    const { length } = window.history;
+    ui().replacePanel({ kind: 'bookmarks' });
+    ui().replacePanel({ kind: 'notebook' });
+    expect(ui().panel).toEqual({ kind: 'notebook' });
+    expect(window.history.length).toBe(length);
+    await travel(() => window.history.back());
+    expect(ui()).toMatchObject({ panel: null, route: { page: 'reader', bookId: 'b' } });
+  });
+
+  it('take the place of what floats over the page, and of nothing else', async () => {
+    ui().openPanel(selection);
+    ui().openPanel(editor);
+    expect(ui().panel).toEqual(editor);
+    ui().openPanel({ kind: 'toc' });
+    expect(ui().panel).toEqual({ kind: 'toc' });
+    ui().openPanel(editor);
+    expect(ui().panel).toEqual({ kind: 'toc' });
+    await travel(() => ui().closePanel());
+  });
+
+  it('that float over the page do not come back later', async () => {
+    ui().openPanel(selection);
+    await travel(() => window.history.back());
+    await travel(() => window.history.forward());
+    expect(ui().panel).toBeNull();
+  });
+
+  it('are closed first when the reader leaves the book', async () => {
+    window.history.replaceState(null, '', '#/');
+    ui().openPage({ page: 'reader', bookId: 'b' });
+    ui().openPanel(selection);
+    await travel(() => ui().goBack());
+    expect(ui().panel).toBeNull();
+    await vi.waitFor(() => expect(ui().route).toEqual({ page: 'library' }));
+  });
+});
+
+describe('messages', () => {
+  it('may offer something to do about them', () => {
+    const run = vi.fn();
+    ui().showToast('Bookmark deleted.', { label: 'Undo', run });
+    expect(ui().toast).toMatchObject({ message: 'Bookmark deleted.', action: { label: 'Undo' } });
+    ui().showToast('Copied.');
+    expect(ui().toast).not.toHaveProperty('action');
+  });
+});
+
+describe('places to return to', () => {
+  const spot = (percent: number) => ({
+    bookId: 'b',
+    format: 'epub' as const,
+    locationCfi: `cfi-${percent}`,
+    scrollFraction: percent / 100,
+    label: `${percent}%`,
+  });
+
+  it('come back in reverse order until they are cleared', () => {
+    for (const percent of [10, 40, 40, 70]) ui().pushReturnSpot(spot(percent));
+    expect(ui().returnStack).toHaveLength(3);
+    expect(ui().popReturnSpot()).toEqual(spot(70));
+    expect(ui().popReturnSpot()).toEqual(spot(40));
+    ui().clearReturnSpots();
+    expect(ui().returnStack).toEqual([]);
+    expect(ui().popReturnSpot()).toBeNull();
   });
 });

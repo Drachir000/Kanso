@@ -20,6 +20,16 @@ export function normalizeSortTitle(title: string, language = UNKNOWN_LANGUAGE): 
   return withoutArticle || collapse(title);
 }
 
+/** Cuts a text to at most `maxLength` characters, the ellipsis included. */
+export function shorten(text: string, maxLength: number): string {
+  const characters = Array.from(text);
+  if (characters.length <= maxLength) return text;
+  return `${characters
+    .slice(0, maxLength - 1)
+    .join('')
+    .trimEnd()}…`;
+}
+
 /** Accepts `"Title"` as well as one name per language, such as `{ ja: "草枕", en: "Kusamakura" }`. */
 export function pickText(value: unknown): string {
   if (typeof value === 'string') return collapse(value);

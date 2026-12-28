@@ -17,6 +17,7 @@ import { resolveComicTap } from '@/core/tap-zones';
 import type { DisplayImage } from '@/engines/comic/image-decoder';
 import { comicModeFor, useComicMode, useComicStore } from '@/store/comic-store';
 import { useSettingsStore } from '@/store/settings-store';
+import { closeFloatingPanel } from '@/store/ui-store';
 import { detectComicGestures } from './comic-gestures';
 import { ComicScroller } from './comic-scroller';
 import { describePages } from './page-label';
@@ -129,6 +130,7 @@ function watchGestures(frame: HTMLElement, scroller: ComicScroller): () => void 
   return detectComicGestures(frame, {
     isIgnored: () => readMode() === 'webtoon' && scroller.isMoving,
     onTap: ({ x, y }) => {
+      closeFloatingPanel();
       const { left, top, width, height } = frame.getBoundingClientRect();
       const { step, setHudVisible, hudVisible } = useComicStore.getState();
       switch (resolveComicTap({ x: x - left, y: y - top }, { width, height }, readMode())) {

@@ -10,6 +10,11 @@ export async function setImmersiveReading(enabled: boolean): Promise<void> {
   if (nativeHooks.isNativeAndroid()) await nativeHooks.setImmersiveMode(enabled);
 }
 
+/** Android's own menu for selected text. Does nothing in a browser. */
+export async function setSelectionToolbar(enabled: boolean): Promise<void> {
+  await getAdapters().nativeHooks.setSelectionToolbar(enabled);
+}
+
 /** Adapts the bars of the system, or of the browser window, to the theme of the app. */
 export async function applySystemBarsTheme(theme: ResolvedTheme): Promise<void> {
   const { background } = theme.app;

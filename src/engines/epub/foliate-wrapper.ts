@@ -1,5 +1,7 @@
 import type { FoliateBook, FoliateRelocateDetail, FoliateTocItem, View } from 'foliate-js/view.js';
+import { shorten } from '@/core/book-text';
 import type { ImageFile } from '@/core/image-file';
+import type { Box } from '@/core/menu-placement';
 import {
   needsNewPages,
   resolveReadingLayout,
@@ -9,6 +11,7 @@ import {
   type TextLayout,
 } from '@/core/reading-mode';
 import { clampFraction, clampPercent } from '@/core/reading-progress';
+import { AnnotationLayer, type HighlightMark } from './annotations';
 import { extractMetadata, parseBook, type ExtractedBookMetadata } from './book-metadata';
 import { adaptStyles, manageChapterLoading } from './chapter-loading';
 import { extractImage, illustrationAt } from './image-extractor';
@@ -22,6 +25,10 @@ import {
   type BookStyles,
   type PageMargins,
 } from './style-injector';
+import { readText, textRects, trimToText, visibleBox, wordOfReading } from './text-range';
+import { watchSelection } from './text-selection';
+import { toAppBox, visibleAreaOf } from './visible-area';
+import { expand } from './visible-text';
 import { detectBookLayout, detectShownLayout, readChapterLayout } from './writing-mode';
 
 export interface TocItem {
@@ -52,6 +59,25 @@ export interface RelocateEvent {
   percent: number;
 }
 
+/** Text that the reader has selected. */
+export interface TextSelection {
+  /** Without readings above kanji. Paragraphs are separated by line breaks. */
+  text: string;
+  cfiRange: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  /** The box around its visible part, in viewport coordinates of the app. */
+  rect: Box;
+  /** False in books with a fixed design, on whose pages nothing can be drawn. */
+  canHighlight: boolean;
+}
+
+export interface HighlightActivation {
+  id: string;
+  /** Like in `TextSelection`. */
+  rect: Box;
+}
+
 /** Key repeats and quick taps may queue up this many page turns; more are dropped. */
 const MAX_PENDING_TURNS = 2;
 
@@ -64,6 +90,9 @@ const PAGE_GAP = '0.5%';
 
 /** A font moves the text once it has loaded, but must not hold up page turns for long. */
 const MAX_FONT_WAIT_MS = 1000;
+
+/** Enough to recognise a page. */
+const EXCERPT_LENGTH = 140;
 
 const DEFAULT_PREFERENCES: ReadingPreferences = {
   flow: 'paginated',
@@ -115,6 +144,14 @@ export class FoliateWrapper {
   /** foliate-js silently ignores jumps during a page turn, so all navigation waits in line. */
   private navigation: Promise<unknown> = Promise.resolve();
   private readonly stopHostGestures: (() => void)[];
+  /** Outlives the pages, which are built again for every reading mode. */
+  private readonly annotations = new AnnotationLayer();
+  private selection: {
+    doc: Document;
+    range: Range;
+    details: Omit<TextSelection, 'rect'>;
+  } | null = null;
+  private isFollowingSelection = false;
 
   private readonly relocated = new Listeners<RelocateEvent>();
   private readonly tapped = new Listeners<ClientPoint>();
@@ -123,6 +160,8 @@ export class FoliateWrapper {
   private readonly keyPressed = new Listeners<KeyboardEvent>();
   private readonly externalLinkOpened = new Listeners<string>();
   private readonly layoutChanged = new Listeners<ReadingLayout>();
+  private readonly selectionChanged = new Listeners<TextSelection | null>();
+  private readonly highlightActivated = new Listeners<HighlightActivation>();
 
   /** Each of these returns a function that removes the listener. */
   readonly onRelocate = this.relocated.add;
@@ -137,6 +176,13 @@ export class FoliateWrapper {
   readonly onExternalLink = this.externalLinkOpened.add;
   /** Called once the layout of a book is known, and whenever it changes. */
   readonly onLayout = this.layoutChanged.add;
+  /**
+   * Called when the reader has selected text, and again whenever that text moves on the screen.
+   * Null means that nothing is selected any more, or that it is not visible any more.
+   */
+  readonly onSelectionChange = this.selectionChanged.add;
+  /** Called when the reader taps a highlight, instead of `onTap`. */
+  readonly onHighlightActivate = this.highlightActivated.add;
 
   constructor(
     private readonly host: HTMLElement,
@@ -220,6 +266,63 @@ export class FoliateWrapper {
     return this.book ? this.inLine(() => this.updateLayout()) : Promise.resolve();
   }
 
+  /** Replaces all highlights. They stay when the reading mode changes. */
+  setHighlights(highlights: readonly HighlightMark[]): void {
+    this.annotations.set(highlights);
+  }
+
+  addHighlight(highlight: HighlightMark): void {
+    this.annotations.add(highlight);
+  }
+
+  updateHighlight(highlight: HighlightMark): void {
+    this.annotations.add(highlight);
+  }
+
+  removeHighlight(id: string): void {
+    this.annotations.remove(id);
+  }
+
+  clearHighlights(): void {
+    this.annotations.clear();
+  }
+
+  clearSelection(): void {
+    this.selection?.doc.getSelection()?.removeAllRanges();
+    this.dropSelection();
+  }
+
+  /** Whether the place that a CFI points to, or the start of its range, is on the screen. */
+  isLocationVisible(cfi: string): boolean {
+    const { view } = this;
+    const { index, anchor } = view?.resolveNavigation(cfi) ?? {};
+    // Pages with a fixed design are shown as a whole, and foliate-js knows no places on them.
+    if (view?.isFixedLayout) return index === this.latest?.index;
+    const doc = view?.renderer.getContents().find((chapter) => chapter.index === index)?.doc;
+    if (!doc || typeof anchor !== 'function') return false;
+    try {
+      const target = anchor(doc);
+      if (!target || typeof target === 'number') return false;
+      if ('collapse' in target) target.collapse(true);
+      const [rect] = [...expand(target).getClientRects()].filter(({ height }) => height > 0);
+      return rect !== undefined && visibleBox([toAppBox(doc, rect)], visibleAreaOf(doc)) !== null;
+    } catch {
+      // The text is not in the book any more.
+      return false;
+    }
+  }
+
+  /** How the text on the screen begins. Empty if there is none. */
+  getExcerpt(): string {
+    const start = this.view?.lastLocation?.range;
+    const doc = start?.startContainer.ownerDocument;
+    if (!start || !doc) return '';
+    const rest = doc.createRange();
+    rest.selectNodeContents(doc.body);
+    rest.setStart(start.startContainer, start.startOffset);
+    return shorten(readText(rest, EXCERPT_LENGTH + 1).replaceAll('\n', ' '), EXCERPT_LENGTH);
+  }
+
   /** Removes the book from the page and frees its object URLs. Safe to call at any time. */
   destroy(): void {
     this.reportScrolling();
@@ -283,6 +386,8 @@ export class FoliateWrapper {
   }
 
   private closeView(): void {
+    this.dropSelection();
+    this.annotations.disconnect();
     this.view?.close();
     this.view?.remove();
     this.view = null;
@@ -398,12 +503,14 @@ export class FoliateWrapper {
     renderer.setAttribute('gap', PAGE_GAP);
     this.applyStyles(view);
     this.adaptPages(view);
+    this.annotations.connect(view);
 
     // The view's own `relocate` event does not say why the location changed. It has already
     // updated `lastLocation` when this listener runs.
     renderer.addEventListener('relocate', (event) => {
       this.latest = (event as CustomEvent<FoliateRelocateDetail>).detail;
       this.adaptPages(view);
+      this.followSelection();
       // Before the initial position, foliate-js reports the start of the chapter.
       if (this.opening) return;
       if (this.latest.reason !== 'anchor') this.emitLocation('navigation');
@@ -411,6 +518,8 @@ export class FoliateWrapper {
         this.emitLocation(this.emitted.event.reason);
       }
     });
+
+    renderer.addEventListener('scroll', () => this.followSelection());
 
     view.addEventListener('load', (event) => {
       const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
@@ -423,6 +532,7 @@ export class FoliateWrapper {
       this.fontFaces.addTo(doc);
       this.listenForGestures(doc, index);
       this.listenForPinches(doc, index);
+      watchSelection(doc, (range) => this.onSelected(doc, index, range));
       doc.addEventListener('keydown', (key) => this.keyPressed.emit(key));
     });
 
@@ -482,12 +592,20 @@ export class FoliateWrapper {
       (window.visualViewport?.scale ?? 1) <= 1 &&
       !this.pagesFollowFinger();
     return [
-      detectTaps(target, (point, element) => {
+      detectTaps(target, (point, { element, x, y }) => {
+        // The selection may be in another chapter, or the tap next to the text. Asks the browser,
+        // because the event for a selection that has just been removed comes later than the tap.
+        if (this.selection?.doc.getSelection()?.type === 'Range') {
+          this.clearSelection();
+          return;
+        }
         // In books with a fixed design, a page usually is one large image. If tapping it did not
         // turn the page, nothing would.
         const image = this.view?.isFixedLayout ? null : illustrationAt(element);
         if (image && chapterIndex !== null) this.activateImage(image, chapterIndex);
-        else this.tapped.emit(point);
+        else if (chapterIndex === null || !this.activateHighlight(chapterIndex, x, y)) {
+          this.tapped.emit(point);
+        }
       }),
       detectSwipes(target, isOwnSwipe, (fingerMovedTo) => {
         // The finger pulls the next page over from the opposite side.
@@ -510,6 +628,87 @@ export class FoliateWrapper {
       this.isExtracting = false;
     });
     this.imageActivated.emit(loading);
+  }
+
+  /** Returns whether there is a highlight at this point of a chapter. */
+  private activateHighlight(chapterIndex: number, x: number, y: number): boolean {
+    const id = this.annotations.hitTest(chapterIndex, x, y);
+    const place = id === null ? null : this.annotations.locate(id);
+    const rect = place && this.findVisibleBox(place.doc, place.range);
+    if (id === null || !rect) return false;
+    this.highlightActivated.emit({ id, rect });
+    return true;
+  }
+
+  private findVisibleBox(doc: Document, range: Range): Box | null {
+    return visibleBox(
+      textRects(range).map((rect) => toAppBox(doc, rect)),
+      visibleAreaOf(doc),
+    );
+  }
+
+  private onSelected(doc: Document, chapterIndex: number, selected: Range | null): void {
+    const { view } = this;
+    const word = selected && wordOfReading(selected);
+    if (word) {
+      // The browser reports this as a new selection.
+      doc
+        .getSelection()
+        ?.setBaseAndExtent(
+          word.startContainer,
+          word.startOffset,
+          word.endContainer,
+          word.endOffset,
+        );
+      return;
+    }
+    const range = selected && trimToText(selected);
+    if (!view || !range) {
+      if (this.selection?.doc === doc) this.dropSelection();
+      return;
+    }
+    // Every chapter has a selection of its own, but there is only one menu.
+    for (const chapter of view.renderer.getContents()) {
+      if (chapter.doc !== doc) chapter.doc.getSelection()?.removeAllRanges();
+    }
+    const { tocItem } = view.getProgressOf(chapterIndex, range);
+    this.selection = {
+      doc,
+      range,
+      details: {
+        text: readText(range),
+        cfiRange: view.getCFI(chapterIndex, range),
+        chapterIndex,
+        chapterTitle: tocItem?.label?.trim() ?? '',
+        canHighlight: !view.isFixedLayout,
+      },
+    };
+    this.reportSelection();
+  }
+
+  /** Text that was scrolled out of sight or left by turning the page is given up. */
+  private reportSelection(): void {
+    if (!this.selection) return;
+    const { doc, range, details } = this.selection;
+    const rect = this.findVisibleBox(doc, range);
+    if (rect) this.selectionChanged.emit({ ...details, rect });
+    else this.clearSelection();
+  }
+
+  /** Reports where the selected text is now, at most once per frame. */
+  private followSelection(): void {
+    if (!this.selection || this.isFollowingSelection) return;
+    this.isFollowingSelection = true;
+    requestAnimationFrame(() => {
+      this.isFollowingSelection = false;
+      this.reportSelection();
+    });
+  }
+
+  private dropSelection(): void {
+    if (!this.selection) return;
+    this.selection = null;
+    this.selectionChanged.emit(null);
   }
 
   /** Resolves to whether `initialCfi` was found. */

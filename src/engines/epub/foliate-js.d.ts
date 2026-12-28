@@ -3,6 +3,8 @@
  * not stable, so check this file whenever the pinned commit changes.
  */
 declare module 'foliate-js/view.js' {
+  import type { Overlayer } from 'foliate-js/overlayer.js';
+
   export interface FoliateTocItem {
     /** Assigned in reading order when the view opens the book. */
     id: number;
@@ -61,12 +63,22 @@ declare module 'foliate-js/view.js' {
     fraction: number;
   }
 
+  /** A chapter that is on the page. */
+  export interface FoliateChapter {
+    index: number;
+    doc: Document;
+    /** Missing for fixed-layout books, and until the renderer has sent `create-overlayer`. */
+    overlayer?: Overlayer;
+  }
+
+  /** Sends `create-overlayer` for every chapter, for which the view attaches an overlayer. */
   export interface FoliateRenderer extends HTMLElement {
     open(book: FoliateBook): void;
     goTo(target: FoliateTarget | Promise<FoliateTarget>): Promise<void>;
     next(): Promise<void>;
     prev(): Promise<void>;
-    getContents(): { index: number; doc: Document }[];
+    /** The renderer for fixed-layout books leaves out `index`. */
+    getContents(): FoliateChapter[];
     /** Missing on the renderer for fixed-layout books. */
     setStyles?: (css: string) => void;
     /** Only on the paginator: lays out the pages again, and counts them. */
@@ -79,6 +91,8 @@ declare module 'foliate-js/view.js' {
     /** End of the visible page within the whole book, 0..1. */
     fraction?: number;
     tocItem?: FoliateTocItem | null;
+    /** What is visible, or only where it starts. Null for fixed-layout books. */
+    range?: Range | null;
   }
 
   export class View extends HTMLElement {
@@ -92,6 +106,9 @@ declare module 'foliate-js/view.js' {
     init(options: { lastLocation?: string }): Promise<void>;
     close(): void;
     resolveNavigation(target: string | number): FoliateTarget | null | undefined;
+    getCFI(index: number, range?: Range | null): string;
+    /** Entry of the table of contents that a piece of text belongs to. */
+    getProgressOf(index: number, range?: Range | null): { tocItem?: FoliateTocItem | null };
     goTo(target: string | number): Promise<unknown>;
     goToFraction(fraction: number): Promise<void>;
     prev(): Promise<void>;
@@ -105,4 +122,30 @@ declare module 'foliate-js/view.js' {
       'foliate-view': View;
     }
   }
+}
+
+declare module 'foliate-js/overlayer.js' {
+  interface OverlayTarget {
+    getClientRects: () => readonly DOMRect[];
+  }
+
+  /** A transparent image on top of a chapter. Coordinates are those of the chapter's document. */
+  export class Overlayer {
+    readonly element: SVGSVGElement;
+    /** Replaces what has the same key. */
+    add(key: string, target: OverlayTarget, draw: (rects: readonly DOMRect[]) => SVGElement): void;
+    remove(key: string): void;
+    /** Asks every target again where it is. */
+    redraw(): void;
+    /** What was added last wins. Empty if there is nothing. */
+    hitTest(point: { x: number; y: number }): [key: string, target: OverlayTarget] | [];
+  }
+}
+
+declare module 'foliate-js/epubcfi.js' {
+  /** One entry per file that the CFI leads through. */
+  type Path = { index: number }[][];
+  export function parse(cfi: string): Path & { parent?: Path };
+  export function compare(a: string, b: string): number;
+  export function toRange(doc: Document, path: Path): Range;
 }

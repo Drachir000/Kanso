@@ -1,3 +1,7 @@
+export class ExportUnavailableError extends Error {
+  override readonly name = 'ExportUnavailableError';
+}
+
 /** Contract from SPEC.md §4. */
 export interface NativeHooksAdapter {
   isNativeAndroid(): boolean;
@@ -10,6 +14,19 @@ export interface NativeHooksAdapter {
     filename: string;
     mimeType: string;
   }): Promise<{ savedPath: string }>;
+  /**
+   * Saves a new file where the reader finds it. Never replaces another one. Rejects with
+   * `ExportUnavailableError` if this device cannot do that.
+   */
+  exportTextFile(params: {
+    text: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ savedPath: string }>;
+  /** Must be called from a user gesture. Rejects if there is no access to the clipboard. */
+  copyText(text: string): Promise<void>;
+  /** Shows or hides the system's own toolbar for selected text. Only Android has one. */
+  setSelectionToolbar(enabled: boolean): Promise<void>;
   /** Resolves to a function that stops listening. */
   setVolumeKeyNavigation(
     enabled: boolean,

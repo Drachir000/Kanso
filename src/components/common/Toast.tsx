@@ -10,6 +10,8 @@ const BUBBLE =
 export function Toast() {
   const toast = useUiStore((state) => state.toast);
   const dismiss = useUiStore((state) => state.dismissToast);
+  // The button to return from a jump is at the bottom, too.
+  const isRaised = useUiStore((state) => state.returnStack.length > 0);
   const isImporting = useLibraryStore((state) => state.isImporting);
 
   useEffect(() => {
@@ -22,21 +24,33 @@ export function Toast() {
     // The container always exists, because screen readers only announce changes inside of it.
     <div
       role="status"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center pb-safe-6 px-safe-4"
+      className={`pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-safe-4 ${isRaised ? 'pb-safe-20' : 'pb-safe-6'}`}
     >
       {isImporting ? (
         // Most imports finish before this fades in.
         <p className={`${BUBBLE} animate-[fade-in_150ms_400ms_both]`}>Adding books…</p>
       ) : (
         toast && (
-          <button
+          <div
             key={toast.id}
-            type="button"
-            onClick={dismiss}
-            className={`${BUBBLE} animate-[fade-in_150ms_both] cursor-pointer`}
+            className={`${BUBBLE} flex animate-[fade-in_150ms_both] items-center gap-5`}
           >
-            {toast.message}
-          </button>
+            <button type="button" onClick={dismiss} className="cursor-pointer text-left">
+              {toast.message}
+            </button>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  dismiss();
+                  toast.action?.run();
+                }}
+                className="-my-3.5 -mr-5 min-h-12 shrink-0 cursor-pointer px-5 font-semibold underline underline-offset-4"
+              >
+                {toast.action.label}
+              </button>
+            )}
+          </div>
         )
       )}
     </div>

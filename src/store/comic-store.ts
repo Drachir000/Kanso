@@ -3,16 +3,18 @@ import type { ComicInfo } from '@/core/comic-info';
 import type { ComicPosition } from '@/core/comic-layout';
 import { detectComicMode, type ComicReadingMode } from '@/core/comic-settings';
 import type { ImageSize } from '@/core/image-size';
+import { pageLabel } from '@/core/navigation-history';
 import type { VisiblePages } from '@/core/preload-window';
 import { stepTowards } from '@/core/reading-mode';
-import type { AppSettings } from '@/core/types';
+import type { AppSettings, Bookmark } from '@/core/types';
 import { ComicArchive } from '@/engines/comic/comic-archive';
 import { ComicPreloader, type LivePages } from '@/engines/comic/preloader';
 import { loadBookBytes, type LibraryBook } from '@/services/library-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
+import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
 import { useSettingsStore } from './settings-store';
-import { useUiStore } from './ui-store';
+import { closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
 
 /** What the store needs from the area with the pages. */
 export interface ComicView {
@@ -51,6 +53,12 @@ interface ComicState extends ComicData {
   step: (direction: 'forward' | 'back') => void;
   /** Counts from 0. */
   jumpToPage: (pageIndex: number) => void;
+  /** The same, but remembers where the reader was, so that they can return. */
+  jumpToBookmark: (pageIndex: number) => void;
+  /** Goes back to where the reader was before the last jump. */
+  returnFromJump: () => void;
+  /** Adds a bookmark, or opens the one that is already on this page. */
+  bookmarkPage: () => Promise<void>;
   /** Shows the original of a page on the whole screen. */
   openPage: (pageIndex: number) => Promise<void>;
   setHudVisible: (visible: boolean) => void;
@@ -78,6 +86,12 @@ export function comicModeFor(
   const chosen = book ? settings.comicReadingModes[book.id] : undefined;
   return chosen ?? detectComicMode(info, settings['preset:comic'].readingMode);
 }
+
+export const findPageBookmark = (
+  bookmarks: readonly Bookmark[],
+  { first, last }: VisiblePages,
+): Bookmark | undefined =>
+  bookmarks.find(({ pageIndex }) => pageIndex !== null && pageIndex >= first && pageIndex <= last);
 
 export const useComicMode = (): ComicReadingMode => {
   const book = useComicStore((state) => state.book);
@@ -122,6 +136,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
       });
       saver = ownSaver;
       set({ ...CLOSED, book });
+      const closeAnnotations = useAnnotationStore.getState().openAnnotations(book.id);
 
       const load = async () => {
         const [bytes, progress] = await Promise.all([loadBookBytes(book), getProgress(book.id)]);
@@ -160,6 +175,8 @@ export const useComicStore = create<ComicState>()((set, get) => {
       return () => {
         closed = true;
         ownPreloader?.destroy();
+        closeAnnotations();
+        useUiStore.getState().clearReturnSpots();
         if (saver === ownSaver) {
           saver = null;
           preloader = null;
@@ -183,6 +200,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
     },
 
     moveTo: (position, percent) => {
+      if (position.pageIndex !== get().position.pageIndex) closeFloatingPanel();
       set({ position });
       const { pageIndex, fraction } = position;
       saver?.schedule({ pageIndex, scrollFraction: fraction, percent });
@@ -194,6 +212,36 @@ export const useComicStore = create<ComicState>()((set, get) => {
     },
 
     jumpToPage: (pageIndex) => view?.goTo({ pageIndex, fraction: 0 }),
+
+    jumpToBookmark: (pageIndex) => {
+      const { book, position, visible } = get();
+      const isVisible = pageIndex >= visible.first && pageIndex <= visible.last;
+      if (book && !isVisible) {
+        useUiStore.getState().pushReturnSpot({
+          bookId: book.id,
+          format: book.format,
+          pageIndex: position.pageIndex,
+          scrollFraction: position.fraction,
+          label: pageLabel(position.pageIndex),
+        });
+      }
+      get().jumpToPage(pageIndex);
+    },
+
+    returnFromJump: () => {
+      const spot = useUiStore.getState().popReturnSpot();
+      if (spot?.pageIndex === undefined || spot.bookId !== get().book?.id) return;
+      set({ hudVisible: false });
+      view?.goTo({ pageIndex: spot.pageIndex, fraction: spot.scrollFraction });
+    },
+
+    bookmarkPage: async () => {
+      const { visible, position } = get();
+      const { bookmarks, addBookmark } = useAnnotationStore.getState();
+      const existing = findPageBookmark(bookmarks, visible);
+      if (existing) useUiStore.getState().openPanel({ kind: 'bookmark', id: existing.id });
+      else await addBookmark({ pageIndex: position.pageIndex, chapterTitle: '', excerpt: '' });
+    },
 
     openPage: async (pageIndex) => {
       const source = preloader;
@@ -221,6 +269,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
       const { key, altKey, ctrlKey, metaKey, shiftKey, defaultPrevented } = event;
       // Alt+Left is Back, and sliders and dialogs have their own use for these keys.
       if (altKey || ctrlKey || metaKey || defaultPrevented) return;
+      closeOnEscape(event);
       const target = event.target as Partial<Element> | null;
       if (target?.closest?.('input, textarea, select, dialog')) return;
 

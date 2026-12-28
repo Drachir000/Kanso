@@ -1,23 +1,30 @@
-import { ALargeSmall, TableOfContents } from 'lucide-react';
+import { ALargeSmall, Bookmark, TableOfContents } from 'lucide-react';
 import { IconButton } from '@/components/common/IconButton';
-import { TocPanel } from '@/components/panels/TocPanel';
+import { BookPanel, bookPanelTab } from '@/components/panels/BookPanel';
 import { formatPercent } from '@/core/reading-progress';
 import { useReaderStore } from '@/store/reader-store';
-import { useUiStore } from '@/store/ui-store';
+import { isFloating, useUiStore } from '@/store/ui-store';
+import { BookmarkLabel } from './BookmarkLabel';
 import { EpubViewport } from './EpubViewport';
+import { HighlightEditor } from './HighlightEditor';
 import { ReaderHud, Scrubber } from './ReaderHud';
 import { OpeningMessage, ReaderProblem } from './ReaderMessages';
+import { SelectionMenu } from './SelectionMenu';
 import { SettingsSheet } from './SettingsSheet';
-import { useImmersiveMode, useReaderKeys } from './use-reader-page';
+import { useImmersiveMode, useOwnSelectionMenu, useReaderKeys } from './use-reader-page';
 
 export function EbookReader({ bookId }: { bookId: string }) {
-  const { phase, problem, book, position, hudVisible, setHudVisible, handleKey, seek } =
-    useReaderStore();
-  const panel = useUiStore((state) => state.panel?.kind);
+  const { phase, problem, book, position, pageBookmarkId, hudVisible } = useReaderStore();
+  const { setHudVisible, handleKey, seek, bookmarkPage, returnFromJump } =
+    useReaderStore.getState();
+  const panel = useUiStore((state) => state.panel);
   const openPanel = useUiStore((state) => state.openPanel);
   const failed = phase === 'missing' || phase === 'unreadable';
-  useImmersiveMode(panel === 'lightbox' || (!hudVisible && !panel && !failed));
+  const tab = bookPanelTab(panel);
+  const isReading = !hudVisible && !failed && (!panel || isFloating(panel));
+  useImmersiveMode(panel?.kind === 'lightbox' || isReading);
   useReaderKeys(handleKey);
+  useOwnSelectionMenu();
 
   return (
     <>
@@ -32,8 +39,15 @@ export function EbookReader({ bookId }: { bookId: string }) {
             title={book?.title}
             visible={hudVisible}
             onShow={() => setHudVisible(true)}
+            onReturn={() => void returnFromJump()}
             actions={
               <>
+                <IconButton
+                  icon={Bookmark}
+                  label={pageBookmarkId ? 'Edit bookmark' : 'Add bookmark'}
+                  isFilled={pageBookmarkId !== null}
+                  onClick={() => void bookmarkPage()}
+                />
                 <IconButton
                   icon={ALargeSmall}
                   label="Reading settings"
@@ -60,8 +74,11 @@ export function EbookReader({ bookId }: { bookId: string }) {
               />
             )}
           </ReaderHud>
-          {panel === 'toc' && <TocPanel />}
-          {panel === 'reader-settings' && <SettingsSheet />}
+          {book && tab && <BookPanel book={book} tab={tab} />}
+          {panel?.kind === 'reader-settings' && <SettingsSheet />}
+          {panel?.kind === 'selection' && <SelectionMenu />}
+          {panel?.kind === 'highlight' && <HighlightEditor key={panel.id} {...panel} />}
+          {panel?.kind === 'bookmark' && <BookmarkLabel key={panel.id} id={panel.id} />}
         </>
       )}
       {failed && <ReaderProblem missing={phase === 'missing'} problem={problem} />}

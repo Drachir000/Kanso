@@ -5,6 +5,7 @@ import {
   type ComicReadingModes,
 } from './comic-settings';
 import type { CustomFont } from './fonts';
+import type { HighlightColor } from './highlight-colors';
 import { DEFAULT_CUSTOM_THEME, type ThemeColors, type ThemeId } from './themes';
 import { DEFAULT_PRESETS, type PresetKey, type TypographyPreset } from './typography';
 
@@ -19,7 +20,6 @@ export type StorageKind = 'internal' | 'external' | 'saf_uri' | 'opfs';
 export type BookFormat = 'epub' | 'cbz' | 'cbr' | 'cb7' | 'mobi' | 'azw3' | 'fb2';
 export type WritingMode = 'auto' | 'ltr' | 'rtl' | 'vertical-rl';
 export type ReadStatus = 'unread' | 'reading' | 'finished';
-export type HighlightColor = 'amber' | 'green' | 'blue' | 'pink' | 'purple';
 
 export interface Series {
   id: string;

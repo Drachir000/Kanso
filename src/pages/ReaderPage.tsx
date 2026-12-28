@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ComicReader } from '@/components/reader/ComicReader';
 import { EbookReader } from '@/components/reader/EbookReader';
 import { OpeningMessage, ReaderProblem } from '@/components/reader/ReaderMessages';
+import { useSteadyHeight } from '@/components/reader/use-reader-page';
 import { isComicFormat } from '@/core/book-format';
 import { getBookById, type LibraryBook } from '@/services/library-service';
 
@@ -13,8 +14,10 @@ type Lookup =
 /** Comics and ebooks share nothing but the address, so each kind has a reader of its own. */
 export function ReaderPage({ bookId }: { bookId: string }) {
   const lookup = useBook(bookId);
+  const page = useRef<HTMLDivElement>(null);
+  useSteadyHeight(page);
   return (
-    <div className="fixed inset-0 overflow-hidden bg-bg text-ink">
+    <div ref={page} className="fixed inset-0 overflow-hidden bg-bg text-ink">
       {lookup.status === 'searching' && <OpeningMessage />}
       {lookup.status === 'missing' && <ReaderProblem missing problem={null} />}
       {lookup.status === 'failed' && <ReaderProblem missing={false} problem={lookup.problem} />}

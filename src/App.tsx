@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { StartupError, StartupLoading } from '@/components/common/StartupScreen';
-import { themeVariables } from '@/components/common/theme-variables';
+import { highlightVariables, themeVariables } from '@/components/common/theme-variables';
 import { Toast } from '@/components/common/Toast';
 import { ImageLightbox } from '@/components/lightbox/ImageLightbox';
+import { bookPanelTab } from '@/components/panels/BookPanel';
 import { resolveTheme } from '@/core/themes';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
@@ -30,6 +31,8 @@ export function App() {
 function AppContent() {
   const startup = useStartup();
   const lightbox = useUiStore((state) => state.lightbox);
+  // Messages have to be inside of the dialog that covers the page.
+  const showsOwnToast = useUiStore((state) => bookPanelTab(state.panel) !== null);
   const closePanel = useUiStore((state) => state.closePanel);
   useTheme(startup.phase === 'ready');
   useSavingOnExit(startup.phase === 'ready');
@@ -39,7 +42,8 @@ function AppContent() {
   return (
     <>
       <CurrentPage savesData={startup.savesData} />
-      {lightbox ? <ImageLightbox image={lightbox} onClose={closePanel} /> : <Toast />}
+      {lightbox && <ImageLightbox image={lightbox} onClose={closePanel} />}
+      {!lightbox && !showsOwnToast && <Toast />}
     </>
   );
 }
@@ -83,7 +87,11 @@ function useTheme(isKnown: boolean): void {
     const { dataset, style } = document.documentElement;
     dataset.theme = theme.id;
     style.colorScheme = theme.isDark ? 'dark' : 'light';
-    for (const [name, value] of Object.entries(themeVariables(theme))) {
+    const variables: Record<string, string> = {
+      ...themeVariables(theme),
+      ...highlightVariables(theme),
+    };
+    for (const [name, value] of Object.entries(variables)) {
       style.setProperty(name, value);
     }
   }, [isKnown, theme]);

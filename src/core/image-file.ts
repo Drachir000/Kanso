@@ -1,3 +1,4 @@
+import { replaceUnsafeCharacters } from './file-name';
 import { detectImageFormat, type ImageFormat } from './magic-bytes';
 
 /** An image exactly as it is stored in a book. The bytes are never changed, so it can be exported. */
@@ -18,10 +19,6 @@ const BY_EXTENSION: Readonly<Record<string, ImageFormat>> = {
 
 const JPEG_EXTENSIONS = ['jpg', 'jpeg', 'jpe', 'jfif'];
 
-/** Not allowed in file names on Windows or Android, or invisible. */
-// eslint-disable-next-line no-control-regex
-const UNSAFE_CHARACTERS = /[\\/:*?"<>|\x00-\x1f\x7f]/g;
-
 const FALLBACK_NAME = 'image';
 
 /**
@@ -32,7 +29,7 @@ export function describeImageFile(
   bytes: Uint8Array,
   path: string,
 ): Pick<ImageFile, 'filename' | 'mimeType'> | null {
-  const name = path.slice(path.lastIndexOf('/') + 1).replace(UNSAFE_CHARACTERS, '_');
+  const name = replaceUnsafeCharacters(path.slice(path.lastIndexOf('/') + 1));
   const [, stem = name, extension = ''] = /^(.*)\.([^.]*)$/.exec(name) ?? [];
   const named = extension.toLowerCase();
 

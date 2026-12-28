@@ -1,3 +1,4 @@
+import { copyToClipboard } from './clipboard';
 import { onPageHidden } from './page-hidden';
 import type { NativeHooksAdapter } from './types';
 
@@ -34,14 +35,23 @@ export class WebNativeHooks implements NativeHooksAdapter {
     filename: string;
     mimeType: string;
   }): Promise<{ savedPath: string }> {
-    const blob = new Blob([params.bytes as Uint8Array<ArrayBuffer>], { type: params.mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = params.filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_START_MS);
-    return Promise.resolve({ savedPath: params.filename });
+    return download(params.bytes as Uint8Array<ArrayBuffer>, params);
+  }
+
+  exportTextFile(params: {
+    text: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ savedPath: string }> {
+    return download(params.text, params);
+  }
+
+  copyText(text: string): Promise<void> {
+    return copyToClipboard(text);
+  }
+
+  setSelectionToolbar(): Promise<void> {
+    return Promise.resolve();
   }
 
   setVolumeKeyNavigation(): Promise<() => void> {
@@ -67,4 +77,17 @@ export class WebNativeHooks implements NativeHooksAdapter {
   onAppHidden(listener: () => void): Promise<() => void> {
     return Promise.resolve(onPageHidden(listener));
   }
+}
+
+function download(
+  content: BlobPart,
+  { filename, mimeType }: { filename: string; mimeType: string },
+): Promise<{ savedPath: string }> {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_START_MS);
+  return Promise.resolve({ savedPath: filename });
 }

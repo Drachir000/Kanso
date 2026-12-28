@@ -14,6 +14,10 @@ Nothing outside this folder may import foliate-js; ESLint enforces that.
 | `image-extractor.ts`  | Finds the original file behind an image on the page                 |
 | `book-metadata.ts`    | Title, author, language and cover, without rendering                |
 | `style-injector.ts`   | Places styles and margins; `@font-face` rules for every chapter     |
+| `annotations.ts`      | `AnnotationLayer`: draws highlights and finds the one at a point    |
+| `text-selection.ts`   | Reports selected text once the reader pauses                        |
+| `text-range.ts`       | Text and boxes of a range, without readings                         |
+| `visible-area.ts`     | Boxes in a chapter as coordinates of the app; what is visible       |
 | `foliate-js.d.ts`     | Types for the part of foliate-js that is used                       |
 
 The rules without any browser code are in `src/core/`: `reading-mode.ts` (what is shown and which side
@@ -36,6 +40,8 @@ ReaderPage -> EpubViewport (host element, safe areas)
            onLayout   -> store.layout (flow, direction, detected writing mode) -> preset -> setStyles()
            onTap      -> core/tap-zones -> back | controls | forward
            onImageActivate -> ui-store.openLightbox()
+           onSelectionChange -> annotation-store.selection -> SelectionMenu
+           onHighlightActivate -> HighlightEditor
            onKeydown  -> arrow keys
 
 SettingsSheet -> settings-store (theme, presets, fonts, flow, furigana), reader-store.setWritingMode()
@@ -155,7 +161,8 @@ the same after a restart. Chapters without text report nothing, rather than some
 steps, because the browser's own smooth scrolling stops when a chapter is added above. All other keys are
 left to the browser, except the space bar, which it does not pass on from inside a chapter.
 
-**Later features**: highlights will need the `create-overlayer` event, which the controller does not send yet.
+**Highlights**: like the paginator, the controller sends `create-overlayer` for every chapter and keeps the SVG next
+to its iframe. `fit()` draws it again, because every change of size goes through there.
 
 ## Vertical and right-to-left books
 
@@ -221,6 +228,52 @@ In fixed-layout books a page usually is one image, so nothing would turn pages o
 foliate-js, but the end of the touch does. It has to: the first finger may already have moved the page, and only
 the end makes foliate-js put it back.
 
+## Highlights
+
+`AnnotationLayer` belongs to `FoliateWrapper`, not to a view, because every change of the reading mode builds a new
+view. It knows all highlights of the book and draws those of each chapter when that chapter appears.
+
+```text
+chapter loads -> renderer sends `create-overlayer`
+  -> foliate-view creates an Overlayer (an SVG next to the iframe, in the app's document)
+  -> AnnotationLayer: CFI -> range -> boxes of the lines -> <rect> per line
+```
+
+The same code serves pages, continuous scrolling and vertical text. Only the boxes differ. The iframes stay
+without `allow-scripts`, since nothing has to run inside of them.
+
+- **Boxes come from the text nodes** ([decision 035](../DECISIONS.md)), so whole paragraphs and readings are left out.
+- **Colours** are CSS variables on `<html>` (`highlightVariables()`), which reach the SVG by inheritance. A change of
+  the theme draws nothing again. `core/highlight-colors.ts` keeps text readable on every theme, also on the custom one.
+- **Blending** is set on the `<svg>` itself ([decision 034](../DECISIONS.md)).
+- A CFI that is not in the book any more is skipped. The highlight stays in the notebook.
+- **Pages with a fixed design** have no layer to draw on in foliate-js. Text there can only be copied.
+
+## Selected text
+
+`watchSelection()` is attached to every chapter, because each has a selection of its own. It reports 150 ms after the
+last change: Android's handles send nothing when the finger is lifted. With a mouse it waits for the button.
+
+- Selecting in one chapter clears the selection in all others.
+- A long press often hits a reading instead of its word. `wordOfReading()` then selects the word.
+  Android shows no handles for a selection made by a script.
+- `TextSelection` holds everything that the menu needs, so it does not matter if the browser drops the selection
+  when a button is touched.
+- The box moves along while scrolling. A selection that is completely out of sight is given up. Page turns alone do not
+  remove one in foliate-js.
+- `selectionchange` arrives up to a frame later than the tap that caused it. So `detectTaps` asks the browser whether
+  something is selected and never relies on the last report.
+
+**A tap does one thing**, in this order: remove a selection, follow a link, open an image, open a highlight, and only then turn
+the page or show the controls. If the selection menu or the highlight editor is open, the tap only closes it
+(`reader-store.onTap`).
+
+## Jumps
+
+`reader-store.jumpTo()` is the only way to jump from the contents, bookmarks and notebook. It pushes the place before
+the jump to `ui-store.returnStack`, unless the reader did not move. `returnFromJump()` leads back. The rules are in
+`core/navigation-history.ts`. A spot contains the id of its book, so it could also belong to another one.
+
 ## Taps, swipes and keys
 
 Every chapter is a separate document in an iframe. Its events never reach the app's document.
@@ -241,7 +294,8 @@ Every chapter is a separate document in an iframe. Its events never reach the ap
 
 The size of the host must not depend on the controls or on Android's system bars. Every change of size
 breaks the text into different pages. So the controls lie on top of the page, and the footer always has
-the height of the taller of 3 rem and the navigation bar.
+the height of the taller of 3 rem and the navigation bar. The keyboard of a phone makes the window shorter, too:
+`useSteadyHeight()` keeps the height of the reader while a note is written.
 
 ## foliate-js traps
 
@@ -265,8 +319,9 @@ the height of the taller of 3 rem and the navigation bar.
 - `tests/fixtures/synthetic-epub.ts` builds EPUB 2 and 3 files in memory. Paragraphs are marked
   `[chapter.paragraph]`, so a test can check which page is visible.
 - `tests/e2e/epub-*.spec.ts` drive the engine without the app, through `engine-helpers.ts`.
-  `reader.spec.ts`, `reading-modes.spec.ts`, `reader-settings.spec.ts` and `lightbox.spec.ts` use the whole
-  reader.
+  `reader.spec.ts`, `reading-modes.spec.ts`, `reader-settings.spec.ts`, `lightbox.spec.ts` and `annotations.spec.ts`
+  use the whole reader.
+- `drawnHighlights()` and `linesOf()` in `book-helpers.ts` compare highlights with the text below them, to the pixel.
 - `tests/fixtures/images.ts` has images with their SHA-256. `PLATE` contains metadata, which any program that
   encodes it again would drop. `touch-helpers.ts` sends real touches with several fingers.
 - Do not build (`./kanso apk`, `pnpm build`) while browser tests run. The dev server notices the new files and
@@ -285,6 +340,7 @@ the height of the taller of 3 rem and the navigation bar.
 
 ## Not covered yet
 
+- Fixed-layout books cannot be highlighted.
 - MOBI, AZW3 and FB2 are accepted and use the same path, but no test covers them.
 - Images that a book loads from the internet are not blocked.
 - Vertical text set on an element inside `<body>` instead of the page itself is not detected.

@@ -52,6 +52,17 @@ has no transaction handle:
 - `BEGIN` and `COMMIT` must go through the plugin's transaction methods, which track their own state.
 - fast-sql talks HTTP over loopback, hence `network_security_config.xml`.
 
+## Bookmarks and highlights
+
+`annotation-service.ts` is the only code that uses these tables.
+
+- A bookmark has either `location_cfi` (ebooks) or `page_index` (comics). The service refuses both and neither.
+- `label` and `note` are empty strings, never NULL.
+- SQL can only sort by `chapter_index`. The order within a chapter comes from `core/cfi.ts`, because CFIs do not
+  sort as text (`/10` comes after `/2`).
+- Undo inserts the old row again, with the same id and dates.
+- Deleting a book deletes both through `ON DELETE CASCADE`.
+
 ## Full-text search: known traps
 
 `book_text_fts` is an external-content FTS5 table over `book_chunks`, and nothing keeps the two in
