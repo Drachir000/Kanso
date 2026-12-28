@@ -71,6 +71,19 @@ An earlier complete run had five failures. Two tests needed the changes above. T
 the project were being edited. They passed when repeated three times, and in the complete run above, both without edits. That the dev
 server reloaded the pages is likely, but was not proven.
 
+## CI fix after the push
+
+`storage.spec.ts`, "reopens reliably when reloaded in quick succession", failed once in CI with `Page.reload: Not attached to an
+active page`. Neither Kanso nor this slice was the cause: the same error came up on a blank page without any script.
+
+- **Cause**: Playwright reports a reload as committed shortly before Chromium accepts commands for the new document. A reload that is
+  sent in between is refused. With a slowed down page, this happened in 66 of 2384 reloads.
+- **Fix**: the test reloads with `window.location.reload()`, like the buttons of the app do. This failed in 0 of 1820 reloads under the
+  same conditions. There are still five reloads in a row, each as soon as the new document exists, and the same checks after them.
+- **Stress test** on two cores, all of `storage.spec.ts` ten times: 50 of 50 passed with 2 workers (CI uses 1). With 12 workers on two
+  cores, the start often takes longer than the 5 seconds that the tests allow: 27 of 50 failed, before and after this slice alike.
+  With 30 seconds, all 50 passed.
+
 ## How to run
 
 - `./kanso web`: the app in the browser

@@ -13,6 +13,21 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
 }
 
+/**
+ * Reloads like the buttons of the app do, and returns as soon as the new document exists.
+ *
+ * `page.reload()` cannot be repeated that fast. The browser reports a new document shortly before
+ * it accepts commands for it, and refuses a reload in between: "Not attached to an active page".
+ */
+async function reloadFromPage(page: Page): Promise<void> {
+  await Promise.all([
+    page.waitForEvent('framenavigated'),
+    page.evaluate(() => {
+      window.location.reload();
+    }),
+  ]);
+}
+
 test('runs SQLite on persistent storage with WAL, foreign keys and full-text search', async ({
   page,
 }) => {
@@ -96,7 +111,7 @@ test('stores app files across reloads', async ({ page }) => {
 
 test('reopens reliably when reloaded in quick succession', async ({ page }) => {
   await openApp(page);
-  for (let i = 0; i < 5; i += 1) await page.reload({ waitUntil: 'commit' });
+  for (let i = 0; i < 5; i += 1) await reloadFromPage(page);
   await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
 });
 
