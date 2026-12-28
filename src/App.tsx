@@ -10,6 +10,7 @@ import { lookupPanelTab } from '@/components/panels/LookupPanel';
 import { VocabPanel } from '@/components/panels/VocabPanel';
 import { resolveTheme } from '@/core/themes';
 import { ExplorerPage } from '@/pages/ExplorerPage';
+import { JellyfinPage } from '@/pages/JellyfinPage';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { ReaderPage } from '@/pages/ReaderPage';
 import { SettingsPage } from '@/pages/SettingsPage';
@@ -69,6 +70,7 @@ function CurrentPage({ savesData }: { savesData: boolean }) {
   if (route.page === 'settings') {
     return <SettingsPage savesData={savesData} section={route.section} />;
   }
+  if (route.page === 'jellyfin') return <JellyfinPage />;
   if (route.page === 'explorer') return <ExplorerPage trail={route.trail} />;
   return <LibraryPage route={route} savesData={savesData} />;
 }
@@ -131,7 +133,7 @@ function useSavingOnExit(isKnown: boolean): void {
   }, [isKnown]);
 }
 
-/** Files that other apps hand over, and new books in watched folders. */
+/** Files that other apps hand over, new books in watched folders, and what servers should know. */
 function useDeviceEvents(isKnown: boolean): void {
   useEffect(() => (isKnown ? watchDevice() : undefined), [isKnown]);
 }

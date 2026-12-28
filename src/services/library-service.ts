@@ -4,7 +4,7 @@ import { detectBookFormat, isComicFormat } from '@/core/book-format';
 import { normalizeSortTitle } from '@/core/book-text';
 import { deviceFilename, isOwnFile, storageKindOf } from '@/core/device-path';
 import { createQueue } from '@/core/queue';
-import { detectSeriesInfo, type SeriesInfo } from '@/core/series-parser';
+import { detectSeriesInfo, normalizeSeriesKey, type SeriesInfo } from '@/core/series-parser';
 import type { Book, BookFormat, StorageKind, WritingMode } from '@/core/types';
 import { ArchiveError } from '@/engines/comic/comic-archive';
 import { readComicMetadata } from '@/engines/comic/comic-metadata';
@@ -24,6 +24,10 @@ export interface BookFile {
   externalPath?: string;
   /** Kanso keeps access to the file, so it does not need a copy. */
   staysAccessible?: boolean;
+  /** One of the app files. It is moved, because a large comic should not need its space twice. */
+  appFile?: string;
+  /** What somebody else says about the series. Only counts if the file does not name one. */
+  seriesFallback?: { name: string; index: number } | null;
 }
 
 /** A file in a folder that Kanso has permanent access to. */
@@ -124,7 +128,10 @@ async function importBookFile(file: BookFile): Promise<ImportResult> {
     const size = bytes.length;
     let details: BookDetails;
     try {
-      details = await readDetails(format, bytes, name, { givesAway: isUsedOnDevice(file) });
+      details = await readDetails(format, bytes, name, {
+        givesAway: file.appFile !== undefined || isUsedOnDevice(file),
+        seriesFallback: file.seriesFallback ?? null,
+      });
     } catch (error) {
       console.info(`Could not read "${name}"`, error);
       if (!isComicFormat(format)) return failed('damaged');
@@ -157,17 +164,30 @@ async function readDetails(
   format: BookFormat,
   bytes: Uint8Array,
   filename: string | null,
-  { givesAway }: { givesAway: boolean },
+  options: { givesAway: boolean; seriesFallback?: BookFile['seriesFallback'] },
 ): Promise<BookDetails> {
   const name = filename ?? `book.${format}`;
   if (isComicFormat(format)) {
-    const comic = await readComicMetadata(bytes, name, { transfer: givesAway });
-    const { title, comicInfo } = comic;
-    return { ...comic, series: detectSeriesInfo({ title, filename, comicInfo }) };
+    const comic = await readComicMetadata(bytes, name, { transfer: options.givesAway });
+    const { title, author, comicInfo } = comic;
+    const detected = detectSeriesInfo({ title, filename, comicInfo });
+    return { ...comic, series: withFallback(detected, author, options) };
   }
   const ebook = await readBookMetadata(bytes, name);
-  const { title, series: epub } = ebook;
-  return { ...ebook, pageCount: null, series: detectSeriesInfo({ title, filename, epub }) };
+  const { title, author, series: epub } = ebook;
+  const detected = detectSeriesInfo({ title, filename, epub });
+  return { ...ebook, pageCount: null, series: withFallback(detected, author, options) };
+}
+
+/** Many people have one folder per author, which other programs then take for a series. */
+function withFallback(
+  detected: SeriesInfo | null,
+  author: string,
+  { seriesFallback }: Pick<BookFile, 'seriesFallback'>,
+): SeriesInfo | null {
+  if (detected?.isCertain || !seriesFallback) return detected;
+  const isAuthor = normalizeSeriesKey(seriesFallback.name) === normalizeSeriesKey(author);
+  return isAuthor ? detected : { ...seriesFallback, isCertain: true };
 }
 
 interface FileContent {
@@ -233,7 +253,7 @@ interface Place {
 }
 
 /** Covers and copies of books. */
-const appStorage = (): StorageKind =>
+export const appStorage = (): StorageKind =>
   getAdapters().nativeHooks.isNativeAndroid() ? 'internal' : 'opfs';
 
 /** Null for a file that belongs to the reader. Kanso must never delete those. */
@@ -254,7 +274,9 @@ function placeFor(file: BookFile, id: string, format: BookFormat): Place {
 async function storeFile(file: BookFile, place: Place, bytes: Uint8Array): Promise<void> {
   if (!isOwnFile(place.storageKind)) return;
   const { fileSystem } = getAdapters();
-  if (file.externalPath !== undefined && isUsedOnDevice(file)) {
+  if (file.appFile !== undefined) {
+    await fileSystem.moveAppFile(file.appFile, place.path);
+  } else if (file.externalPath !== undefined && isUsedOnDevice(file)) {
     await fileSystem.copyIntoAppFiles(file.externalPath, place.path);
   } else {
     await fileSystem.writeAppFile(place.path, bytes);

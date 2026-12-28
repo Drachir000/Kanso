@@ -144,7 +144,7 @@ class KansoNativePlugin : Plugin() {
         thread(name = "kanso-download") {
             try {
                 val destination = call.require("destination")
-                downloads.run(URL(call.require("url")), appFile(destination)) { received, total ->
+                downloads.run(downloadRequest(call), appFile(destination)) { received, total ->
                     val status = JSObject()
                         .put("destination", destination)
                         .put("received", received)
@@ -158,6 +158,15 @@ class KansoNativePlugin : Plugin() {
                 call.reject("The file could not be downloaded", error)
             }
         }
+    }
+
+    private fun downloadRequest(call: PluginCall): DownloadRequest {
+        val headers = call.getObject("headers") ?: JSObject()
+        return DownloadRequest(
+            url = URL(call.require("url")),
+            headers = headers.keys().asSequence().associateWith { headers.getString(it).orEmpty() },
+            followRedirects = call.getBoolean("followRedirects", true) == true,
+        )
     }
 
     @PluginMethod

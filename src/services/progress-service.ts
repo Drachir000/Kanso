@@ -1,6 +1,6 @@
 import { getAdapters } from '@/adapters';
 import { clampFraction, clampPercent, readStatusFor } from '@/core/reading-progress';
-import type { Progress } from '@/core/types';
+import type { EpochMs, Progress, ReadStatus } from '@/core/types';
 
 interface PositionInBook {
   /** Position within the chapter, or within the page of a comic, 0..1. */
@@ -111,6 +111,56 @@ export async function saveProgress(bookId: string, update: ProgressUpdate): Prom
   ]);
 }
 
+/** What the reader says about a book. The position stays, so the next page turn decides again. */
+export async function setReadStatus(
+  bookId: string,
+  status: Extract<ReadStatus, 'finished' | 'unread'>,
+): Promise<void> {
+  await getAdapters().database.execute('UPDATE books SET read_status = ? WHERE id = ?', [
+    status,
+    bookId,
+  ]);
+}
+
+/**
+ * Stores a position from another device. Chapter and offset are not known until the book is opened.
+ * As long as they are 0, a search for first mentions finds too little instead of too much.
+ *
+ * `replaces` is the time of the position that was compared with it. If the reader has turned a page
+ * since then, that one stays. Resolves to whether the position was stored.
+ */
+export async function receiveProgress(
+  bookId: string,
+  position: { locationCfi: string | null; pageIndex: number; percent: number },
+  { isFinished, replaces }: { isFinished: boolean; replaces: EpochMs | null },
+): Promise<boolean> {
+  const { database } = getAdapters();
+  const percent = clampPercent(position.percent);
+  const now = Date.now();
+  await database.execute(
+    `INSERT INTO progress (book_id, location_cfi, chapter_index, char_offset, page_index,
+       scroll_fraction, percent, updated_at)
+     VALUES (?, ?, 0, 0, ?, 0, ?, ?)
+     ON CONFLICT (book_id) DO UPDATE SET
+       location_cfi = excluded.location_cfi,
+       chapter_index = 0,
+       char_offset = 0,
+       page_index = excluded.page_index,
+       scroll_fraction = 0,
+       percent = excluded.percent,
+       updated_at = excluded.updated_at
+     WHERE progress.updated_at = ?`,
+    [bookId, position.locationCfi, position.pageIndex, percent, now, replaces],
+  );
+  const stored = await getProgress(bookId);
+  if (stored?.updatedAt !== now || stored.percent !== percent) return false;
+  await database.execute('UPDATE books SET read_status = ? WHERE id = ?', [
+    isFinished ? 'finished' : readStatusFor(percent),
+    bookId,
+  ]);
+  return true;
+}
+
 const SAVE_DELAY_MS = 400;
 
 /** Saves the position of one open book shortly after the last page turn, or at once on demand. */
@@ -120,10 +170,13 @@ export class ProgressSaver {
   /** Saves run one after another, so an older position never overwrites a newer one. */
   private saving: Promise<void> = Promise.resolve();
   private stopListening: Promise<() => void>;
+  private wasFinished = false;
 
+  /** `onFinished` is called once the first position at the end of the book is saved. */
   constructor(
     private readonly bookId: string,
     private readonly onError: (error: unknown) => void,
+    private readonly onFinished: () => void = () => undefined,
   ) {
     this.stopListening = getAdapters().nativeHooks.onAppHidden(() => void this.flush());
   }
@@ -141,7 +194,12 @@ export class ProgressSaver {
     this.pending = null;
     if (update) {
       this.saving = this.saving
-        .then(() => saveProgress(this.bookId, update))
+        .then(async () => {
+          await saveProgress(this.bookId, update);
+          if (this.wasFinished || readStatusFor(update.percent) !== 'finished') return;
+          this.wasFinished = true;
+          this.onFinished();
+        })
         .catch((error: unknown) => {
           // Try again with the next flush, unless the reader has moved on since.
           this.pending ??= update;

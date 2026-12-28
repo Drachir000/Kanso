@@ -70,6 +70,20 @@ export class AndroidFileSystem implements FileSystemAdapter {
     return target;
   }
 
+  async moveAppFile(from: string, to: string): Promise<string> {
+    const [source, target] = [locate(from), locate(to)];
+    const folder = target.path.slice(0, target.path.lastIndexOf('/'));
+    // Fails if the folder exists. If it does not exist afterwards either, moving the file will tell.
+    await Filesystem.mkdir({ ...target, path: folder, recursive: true }).catch(() => undefined);
+    await Filesystem.rename({
+      from: source.path,
+      directory: source.directory,
+      to: target.path,
+      toDirectory: target.directory,
+    });
+    return normalizeAppPath(to);
+  }
+
   async deleteAppFile(relativePath: string): Promise<void> {
     const target = locate(relativePath);
     const exists = await Filesystem.stat(target).then(

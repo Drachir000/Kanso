@@ -7,7 +7,9 @@ import {
   getProgress,
   markOpened,
   ProgressSaver,
+  receiveProgress,
   saveProgress,
+  setReadStatus,
   type ProgressUpdate,
 } from '@/services/progress-service';
 import { insertBook } from '../helpers/fixtures';
@@ -128,7 +130,63 @@ describe('saveProgress', () => {
   });
 });
 
+describe('what does not come from turning pages', () => {
+  const statusOf = async () =>
+    (await db.query<{ read_status: string }>("SELECT read_status FROM books WHERE id = 'b'"))[0]
+      ?.read_status;
+  const remote = { locationCfi: 'epubcfi(/6/8)', pageIndex: 0, percent: 60 };
+
+  it('changes the status, but not the position', async () => {
+    await saveProgress('b', at(30));
+    await setReadStatus('b', 'finished');
+    expect(await statusOf()).toBe('finished');
+    expect(await getProgress('b')).toMatchObject({ percent: 30 });
+    await setReadStatus('b', 'unread');
+    expect(await statusOf()).toBe('unread');
+    await saveProgress('b', at(31));
+    expect(await statusOf()).toBe('reading');
+  });
+
+  it('takes over a position, with a chapter that gives nothing away', async () => {
+    expect(await receiveProgress('b', remote, { isFinished: false, replaces: null })).toBe(true);
+    expect(await getProgress('b')).toMatchObject({
+      locationCfi: 'epubcfi(/6/8)',
+      percent: 60,
+      chapterIndex: 0,
+      charOffset: 0,
+    });
+    expect(await statusOf()).toBe('reading');
+    const replaces = (await getProgress('b'))?.updatedAt ?? null;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const further = { ...remote, percent: 80 };
+    expect(await receiveProgress('b', further, { isFinished: true, replaces })).toBe(true);
+    expect(await statusOf()).toBe('finished');
+  });
+
+  it('never overwrites a page that was turned in the meantime', async () => {
+    await saveProgress('b', at(30));
+    for (const replaces of [null, 1]) {
+      expect(await receiveProgress('b', remote, { isFinished: true, replaces })).toBe(false);
+    }
+    expect(await getProgress('b')).toMatchObject({ percent: 30 });
+    expect(await statusOf()).toBe('reading');
+  });
+});
+
 describe('ProgressSaver', () => {
+  it('tells once that the end was reached, after that is saved', async () => {
+    const finished: (number | undefined)[] = [];
+    const own = new ProgressSaver('b', vi.fn(), () => {
+      void getProgress('b').then((progress) => finished.push(progress?.percent));
+    });
+    for (const percent of [50, 100, 100, 20, 100]) {
+      own.schedule(at(percent));
+      await own.flush();
+    }
+    await own.close();
+    await vi.waitFor(() => expect(finished).toEqual([100]));
+  });
+
   const onError = vi.fn();
   let saver: ProgressSaver;
 

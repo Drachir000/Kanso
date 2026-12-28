@@ -9,6 +9,7 @@ import { useUiStore } from '@/store/ui-store';
 const mocks = vi.hoisted(() => ({
   deleteBook: vi.fn<(id: string) => Promise<void>>(),
   saveSetting: vi.fn(() => Promise.resolve()),
+  markBook: vi.fn<(id: string, isRead: boolean) => Promise<void>>(),
 }));
 
 vi.mock('@/services/library-service', async (importOriginal) => ({
@@ -16,6 +17,7 @@ vi.mock('@/services/library-service', async (importOriginal) => ({
   deleteBook: mocks.deleteBook,
   listBooks: () => Promise.resolve([]),
 }));
+vi.mock('@/services/jellyfin-service', () => ({ markBook: mocks.markBook }));
 vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
 vi.mock('@/services/shelf-service', () => ({ listShelves: () => Promise.resolve([]) }));
 vi.mock('@/services/settings-service', () => ({ saveSetting: mocks.saveSetting }));
@@ -55,5 +57,29 @@ describe('removing a comic', () => {
     expect(useUiStore.getState().toast).toMatchObject({
       message: 'Couldn’t remove “Tide”. Try again.',
     });
+  });
+});
+
+describe('marking a book', () => {
+  const mark = (isRead: boolean) => useLibraryStore.getState().markBook(comic, isRead);
+  const toast = () => useUiStore.getState().toast?.message;
+
+  it('tells what has changed', async () => {
+    mocks.markBook.mockResolvedValue();
+    await mark(true);
+    expect(toast()).toBe('Marked “Tide” as read.');
+    await mark(false);
+    expect(toast()).toBe('Marked “Tide” as unread.');
+    expect(mocks.markBook.mock.calls).toEqual([
+      ['c', true],
+      ['c', false],
+    ]);
+  });
+
+  it('tells if that did not work', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mocks.markBook.mockRejectedValue(new Error('disk full'));
+    await mark(true);
+    expect(toast()).toBe('Couldn’t change “Tide”. Try again.');
   });
 });

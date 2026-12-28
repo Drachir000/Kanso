@@ -1,4 +1,4 @@
-import { ChevronRight, LibraryBig, Layers, type LucideIcon } from 'lucide-react';
+import { BookCheck, ChevronRight, LibraryBig, Layers, type LucideIcon } from 'lucide-react';
 import { useId, useState, type SubmitEvent } from 'react';
 import { ConfirmDialog, Dialog } from '@/components/common/Dialog';
 import {
@@ -35,7 +35,8 @@ export function BookActionsDialog({ book }: { book: LibraryBook }) {
 
 function Actions({ book, onShow }: { book: LibraryBook; onShow: (view: View) => void }) {
   const closePanel = useUiStore((state) => state.closePanel);
-  const { series, shelves } = useLibraryStore();
+  const { series, shelves, markBook } = useLibraryStore();
+  const isFinished = book.readStatus === 'finished';
   const current = series.find(({ id }) => id === book.seriesId);
   const number = book.seriesIndex === null ? '' : `, volume ${book.seriesIndex}`;
   const own = shelves.filter(({ id }) => book.shelfIds.includes(id));
@@ -56,6 +57,17 @@ function Actions({ book, onShow }: { book: LibraryBook; onShow: (view: View) => 
           value={own.length > 0 ? own.map(({ name }) => name).join(', ') : 'None'}
           onClick={() => onShow('shelves')}
         />
+        <button
+          type="button"
+          onClick={() => {
+            closePanel();
+            void markBook(book, !isFinished);
+          }}
+          className={ROW}
+        >
+          <BookCheck aria-hidden size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+          {isFinished ? 'Mark as unread' : 'Mark as read'}
+        </button>
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={closePanel} className={PLAIN_BUTTON}>
@@ -73,14 +85,12 @@ function Actions({ book, onShow }: { book: LibraryBook; onShow: (view: View) => 
   );
 }
 
+const ROW = 'flex min-h-14 w-full cursor-pointer items-center gap-3 text-left -outline-offset-2';
+
 function Row(props: { icon: LucideIcon; label: string; value: string; onClick: () => void }) {
   const Icon = props.icon;
   return (
-    <button
-      type="button"
-      onClick={props.onClick}
-      className="flex min-h-14 w-full cursor-pointer items-center gap-3 text-left -outline-offset-2"
-    >
+    <button type="button" onClick={props.onClick} className={ROW}>
       <Icon aria-hidden size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
       <span className="shrink-0">{props.label}</span>
       <span className="min-w-0 grow truncate text-right text-sm text-muted">{props.value}</span>

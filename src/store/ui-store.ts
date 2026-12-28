@@ -26,15 +26,25 @@ export type Route =
   | { page: 'shelves'; shelfId?: string }
   /** The start of the explorer, or a folder with everything above it. */
   | { page: 'explorer'; trail: readonly Crumb[] }
+  /** The books on a server. */
+  | { page: 'jellyfin' }
   | { page: 'settings'; section?: SettingsSection }
   | { page: 'reader'; bookId: string };
 
 /** What the main navigation leads to. */
-export type Section = 'library' | 'explorer' | 'settings';
+export type Section = 'library' | 'explorer' | 'jellyfin' | 'settings';
 
 export function sectionOf(route: Route): Section | null {
-  if (route.page === 'reader') return null;
-  return route.page === 'explorer' || route.page === 'settings' ? route.page : 'library';
+  switch (route.page) {
+    case 'reader':
+      return null;
+    case 'explorer':
+    case 'jellyfin':
+    case 'settings':
+      return route.page;
+    default:
+      return 'library';
+  }
 }
 
 /** Something that covers the page. Back closes it before it leaves the page. */
@@ -59,6 +69,9 @@ export type Panel =
   | { kind: 'new-shelf' }
   | { kind: 'rename-shelf' | 'delete-shelf' | 'add-to-shelf'; shelfId: string }
   | { kind: 'forget-folder'; folder: Crumb }
+  /** For another server, or to sign in to one of them again. */
+  | { kind: 'server-login'; serverId?: string }
+  | { kind: 'server-settings'; serverId: string }
   | { kind: 'lightbox' }
   | FloatingPanel;
 
@@ -95,6 +108,8 @@ const DIALOGS: readonly Panel['kind'][] = [
   'delete-shelf',
   'add-to-shelf',
   'forget-folder',
+  'server-login',
+  'server-settings',
 ];
 
 /** Whether it is a question or a small form in the middle of the screen. */
@@ -104,6 +119,9 @@ export const isDialog = (panel: Panel | null): boolean =>
 /** Whether it is about words or passages. These panels show messages by themselves. */
 export const isWordPanel = (panel: Panel | null): boolean =>
   panel !== null && ['dictionary', 'translation', 'vocabulary'].includes(panel.kind);
+
+/** For readers who find a book at another place than they left it on this device. */
+export const CAUGHT_UP = 'Moved to where you stopped on another device.';
 
 export interface ToastAction {
   label: string;
@@ -130,6 +148,7 @@ const ADDRESSES = {
   series: '#/series',
   shelves: '#/shelves',
   explorer: '#/explorer',
+  jellyfin: '#/jellyfin',
   settings: '#/settings',
   reader: '#/read',
 } as const satisfies Record<Route['page'], string>;
@@ -161,6 +180,8 @@ function readRoute(): Route {
       return id ? { page: 'shelves', shelfId: id } : { page: 'shelves' };
     case 'explorer':
       return { page: 'explorer', trail: readHistoryState().trail ?? [] };
+    case 'jellyfin':
+      return { page: 'jellyfin' };
     case 'settings':
       return id === 'dictionaries' || id === 'translation'
         ? { page: 'settings', section: id }

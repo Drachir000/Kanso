@@ -4,8 +4,10 @@ import { relayPathOf } from '@/core/dictionary-sources';
 import {
   ANSWER_TIMEOUT_MS,
   HttpError,
+  problemOfStatus,
   type DownloadProgress,
   type HttpAdapter,
+  type HttpAnswer,
   type HttpRequest,
 } from './types';
 
@@ -27,33 +29,41 @@ const findRelay = (url: string): string | null => {
 export class WebHttp implements HttpAdapter {
   constructor(private readonly files: Pick<FileSystemAdapter, 'writeAppFile'>) {}
 
-  async post({ url, headers, body }: HttpRequest): Promise<{ status: number; body: string }> {
-    const relay = findRelay(url);
-    const response = await send(relay ?? url, {
-      method: 'POST',
-      headers,
-      body,
-      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
-    });
+  get(request: HttpRequest): Promise<HttpAnswer> {
+    return answerOf('GET', request);
+  }
+
+  async post(request: HttpRequest): Promise<HttpAnswer> {
+    const relay = findRelay(request.url);
+    if (relay === null) return answerOf('POST', request);
+    const response = await send('POST', { ...request, url: relay }, answerTimeout());
     const isJson = /\bjson\b/i.test(response.headers.get('content-type') ?? '');
-    if (relay !== null && !isJson) throw withoutRelayAnswer(response);
+    if (!isJson) throw withoutRelayAnswer(response);
     return { status: response.status, body: await guarded(response.text()) };
   }
 
-  async get(url: string): Promise<string> {
-    const response = await send(url, { signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
-    if (!response.ok) throw new HttpError('not-found');
-    return guarded(response.text());
+  put(request: HttpRequest): Promise<HttpAnswer> {
+    return answerOf('PUT', request);
+  }
+
+  delete(request: HttpRequest): Promise<HttpAnswer> {
+    return answerOf('DELETE', request);
+  }
+
+  async getBytes(request: HttpRequest): Promise<Uint8Array> {
+    const response = await send('GET', request, answerTimeout());
+    if (!response.ok) throw new HttpError(problemOfStatus(response.status));
+    return new Uint8Array(await guarded(response.arrayBuffer()));
   }
 
   async download(
-    url: string,
+    request: HttpRequest,
     appFile: string,
     onProgress: DownloadProgress,
     signal?: AbortSignal,
   ): Promise<void> {
     try {
-      await this.save(url, appFile, onProgress, signal);
+      await this.save(request, appFile, onProgress, signal);
     } catch (error) {
       signal?.throwIfAborted();
       throw error;
@@ -61,17 +71,17 @@ export class WebHttp implements HttpAdapter {
   }
 
   private async save(
-    url: string,
+    request: HttpRequest,
     appFile: string,
     onProgress: DownloadProgress,
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    const relay = findRelay(url);
-    const response = await send(relay ?? url, signal ? { signal } : {});
+    const relay = findRelay(request.url);
+    const response = await send('GET', { ...request, url: relay ?? request.url }, signal);
     // None of the files that a relay passes on is a page.
     const isPage = /\bhtml\b/i.test(response.headers.get('content-type') ?? '');
     if (relay !== null && (isPage || response.status >= 500)) throw withoutRelayAnswer(response);
-    if (!response.ok) throw new HttpError('not-found');
+    if (!response.ok) throw new HttpError(problemOfStatus(response.status));
     // What arrives is larger than this if the server has packed it.
     const isPacked = response.headers.has('content-encoding');
     const size = isPacked ? 0 : Number(response.headers.get('content-length') ?? 0);
@@ -86,9 +96,36 @@ export class WebHttp implements HttpAdapter {
 const withoutRelayAnswer = ({ status }: Response) =>
   new HttpError(status >= 500 ? 'unreachable' : 'blocked');
 
+const answerTimeout = () => AbortSignal.timeout(ANSWER_TIMEOUT_MS);
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+async function answerOf(method: Method, request: HttpRequest): Promise<HttpAnswer> {
+  const response = await send(method, request, answerTimeout());
+  return { status: response.status, body: await guarded(response.text()) };
+}
+
 /** Neither the address nor the key may be sent anywhere else. */
-const send = (url: string, options: RequestInit): Promise<Response> =>
-  guarded(fetch(url, { ...options, credentials: 'omit', referrerPolicy: 'no-referrer' }));
+async function send(
+  method: Method,
+  { url, headers, body, followRedirects = true }: HttpRequest,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const response = await guarded(
+    fetch(url, {
+      method,
+      ...(headers && { headers }),
+      ...(body !== undefined && { body }),
+      ...(signal && { signal }),
+      ...(!followRedirects && { redirect: 'manual' }),
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    }),
+  );
+  // Browsers do not even tell the status of an answer that they were told not to follow.
+  if (response.type === 'opaqueredirect') throw new HttpError('moved');
+  return response;
+}
 
 /** The original errors contain the address, and are not needed for anything. */
 async function guarded<T>(call: Promise<T>): Promise<T> {

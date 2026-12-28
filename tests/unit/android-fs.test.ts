@@ -15,7 +15,7 @@ const { plugin, filesystem } = vi.hoisted(() => ({
     pickDirectory: vi.fn(),
     releaseDirectory: vi.fn(),
   },
-  filesystem: { stat: vi.fn(), deleteFile: vi.fn() },
+  filesystem: { stat: vi.fn(), deleteFile: vi.fn(), mkdir: vi.fn(), rename: vi.fn() },
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -162,6 +162,25 @@ describe('private files', () => {
     });
     await expect(files.copyIntoAppFiles('content://a/1', '../databases/x')).rejects.toThrow();
     expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('moves its own files instead of copying them', async () => {
+    // The folder is there already.
+    filesystem.mkdir.mockRejectedValue(nativeError('OS-PLUG-FILE-0010'));
+    filesystem.rename.mockResolvedValue(undefined);
+    expect(await files.moveAppFile('incoming/book', 'books//1.cbz')).toBe('books/1.cbz');
+    expect(filesystem.mkdir).toHaveBeenCalledExactlyOnceWith({
+      path: 'app-files/books',
+      directory: 'DATA',
+      recursive: true,
+    });
+    expect(filesystem.rename).toHaveBeenCalledExactlyOnceWith({
+      from: 'app-files/incoming/book',
+      directory: 'DATA',
+      to: 'app-files/books/1.cbz',
+      toDirectory: 'DATA',
+    });
+    await expect(files.moveAppFile('incoming/book', '../databases/x')).rejects.toThrow();
   });
 
   it('are the only ones that can be deleted', async () => {

@@ -236,6 +236,18 @@ describe('a place in another book', () => {
 });
 
 describe('the main navigation', () => {
+  it('leads from the servers to the library, however often somebody changes', async () => {
+    window.history.replaceState(null, '', '#/');
+    useUiStore.setState({ route: { page: 'library' } });
+    ui().openSection({ page: 'jellyfin' });
+    expect(window.location.hash).toBe('#/jellyfin');
+    ui().openSection({ page: 'settings' });
+    ui().openSection({ page: 'jellyfin' });
+    expect(ui().route).toEqual({ page: 'jellyfin' });
+    await travel(() => window.history.back());
+    expect(ui().route).toEqual({ page: 'library' });
+  });
+
   const route = () => ui().route;
   const books = { page: 'reader', bookId: 'b' } as const;
   const folders = ['Books', 'Manga', 'Tide'].map((label) => ({ label, path: `/${label}` }));

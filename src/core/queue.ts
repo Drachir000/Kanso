@@ -11,3 +11,21 @@ export function createQueue(): <T>(change: () => Promise<T>) => Promise<T> {
     return result;
   };
 }
+
+/** Lets a few calls run at the same time. The others wait for their turn. */
+export function createPool(size: number): <T>(call: () => Promise<T>) => Promise<T> {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  return async (call) => {
+    if (running >= size) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      return await call();
+    } finally {
+      // Whoever is next takes over the place.
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}

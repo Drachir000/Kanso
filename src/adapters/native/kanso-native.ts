@@ -59,9 +59,16 @@ export interface KansoNativePlugin {
   invokeProcessText(options: { text: string }): Promise<{ available: boolean }>;
   /**
    * Saves a file from the web. `destination` is relative to the private files of the app. Rejects with
-   * the code `NOT_FOUND`, `TIMEOUT` or `CANCELLED`, and with none if there is no connection.
+   * the code `UNAUTHORIZED`, `FORBIDDEN`, `MOVED`, `NOT_FOUND`, `TIMEOUT` or `CANCELLED`, and with
+   * none if there is no connection.
    */
-  downloadFile(options: { url: string; destination: string }): Promise<void>;
+  downloadFile(options: {
+    url: string;
+    destination: string;
+    headers?: Record<string, string>;
+    /** True unless said otherwise. If not, a redirect ends in `MOVED`. */
+    followRedirects?: boolean;
+  }): Promise<void>;
   /** Stops a download at once. Does nothing if there is none for this destination. */
   cancelDownload(options: { destination: string }): Promise<void>;
   /** `total` is -1 if the server does not say how large the file is. */

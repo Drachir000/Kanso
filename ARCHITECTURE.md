@@ -241,13 +241,16 @@ Kanso/
 │   │   ├── dict-builder-client.ts   # Lifecycle of the builder worker, cancellation
 │   │   ├── vocab-service.ts         # Saved words & their export
 │   │   ├── translation-service.ts   # Tier 1 ACTION_PROCESS_TEXT + Tier 2 DeepL/LibreTranslate
-│   │   ├── jellyfin-service.ts      # Auth, browse, covers, download, played/bookreader sync
+│   │   ├── jellyfin-service.ts      # Servers, browsing & downloads; entry point for the next three
+│   │   ├── jellyfin-client.ts       # Requests with a token, the only place that sees one
+│   │   ├── jellyfin-covers.ts       # Covers with a limit per server
+│   │   ├── jellyfin-sync.ts         # Finished books & plugin positions, both directions
 │   │   └── backup-service.ts        # Full JSON export/import & merge
 │   ├── store/                       # LAYER 4: Zustand State Stores
 │   │   ├── library-store.ts         # Books, series, shelves, filters, import
 │   │   ├── library-actions.ts       # What the reader changes about series and shelves
 │   │   ├── explorer-store.ts        # Folders of the device, selection, scans
-│   │   ├── launch.ts                # "Open with", scans when the app comes back
+│   │   ├── launch.ts                # "Open with", scans & sync when the app comes back
 │   │   ├── reader-store.ts          # The open ebook
 │   │   ├── comic-store.ts           # The open comic
 │   │   ├── annotation-store.ts      # Bookmarks, highlights & selection of the open book
@@ -258,6 +261,7 @@ Kanso/
 │   │   ├── pack-store.ts            # Installed dictionary packs, running installation, catalog
 │   │   ├── translation-store.ts     # Translation sheet & connection test
 │   │   ├── vocab-store.ts           # Saved words with undo
+│   │   ├── jellyfin-store.ts        # The server on the screen, downloads, messages
 │   │   ├── settings-store.ts        # Themes, per-format/language presets, tap zones
 │   │   └── ui-store.ts              # Modals, lightbox state, Peek & Return stack, toasts
 │   ├── pages/                       # LAYER 4: Top-Level Routes / Views
@@ -276,6 +280,7 @@ Kanso/
 │       │                            # SelectionMenu, HighlightEditor, BookmarkLabel,
 │       │                            # KanjiHint, KanjiHintToggle, PeekReturnPill, BrightnessGesture
 │       ├── settings/                # DictionarySettings, TranslationSettings
+│       ├── jellyfin/                # ServerLogin, ServerBrowser, ServerBookCard, ServerSettings
 │       ├── lightbox/                # ImageLightbox (zero-chrome pinch/zoom + lossless export)
 │       └── panels/                  # BookPanel (drawer with TocPanel, BookmarksPanel, NotebookPanel),
 │                                    # LookupPanel (drawer with SearchPanel, FirstMentionPanel,

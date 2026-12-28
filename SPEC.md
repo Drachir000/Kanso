@@ -304,15 +304,31 @@ export interface DictionaryDbAdapter {
   release(): Promise<void>; // closes all packs and frees their memory
 }
 
-// `reason` is 'unreachable', 'blocked' (the browser does not allow it), 'timeout', 'no-local-access' or 'not-found'.
+// `reason` is 'unreachable', 'blocked' (the browser does not allow it), 'timeout', 'no-local-access', 'unauthorized' (401),
+// 'forbidden' (403), 'moved' (a redirect that was not followed) or 'not-found' (every other answer without a file).
 export class HttpError extends Error { readonly reason: HttpProblem }
 
-// The only way to the network. Errors never contain headers or the body, because those hold API keys.
+export interface HttpRequest {
+  url: string; // never contains a key or token
+  headers?: Record<string, string>;
+  body?: string; // only for `post` and `put`
+  followRedirects?: boolean; // default true. Must be false with a token, or the next server would get it, too
+}
+export interface HttpAnswer { status: number; body: string }
+
+// The only way to the network. Errors never contain the address, headers or the body, because those hold keys.
+// On Android, every method first asks for access to the local network if the server is in there.
 export interface HttpAdapter {
-  post(request: { url: string; headers: Record<string, string>; body: string }): Promise<{ status: number; body: string }>;
-  get(url: string): Promise<string>; // small public files, such as a list
-  // Into the app files. Rejects with the reason of `signal` if it is aborted, and leaves no file behind.
-  download(url: string, appFile: string, onProgress: (received: number, total: number | null) => void, signal?: AbortSignal): Promise<void>;
+  // These four also resolve if the server reports a problem.
+  get(request: HttpRequest): Promise<HttpAnswer>;
+  post(request: HttpRequest): Promise<HttpAnswer>;
+  put(request: HttpRequest): Promise<HttpAnswer>;
+  delete(request: HttpRequest): Promise<HttpAnswer>;
+  // Small files, such as a cover. Rejects unless the server sends one.
+  getBytes(request: HttpRequest): Promise<Uint8Array>;
+  // Into the app files, on Android without passing through JavaScript. Rejects with the reason of `signal` if it is
+  // aborted, and leaves no file behind.
+  download(request: HttpRequest, appFile: string, onProgress: (received: number, total: number | null) => void, signal?: AbortSignal): Promise<void>;
 }
 
 export interface DirectoryEntry {
@@ -335,6 +351,7 @@ export interface FileSystemAdapter {
   statFile(path: string, storageKind: StorageKind): Promise<{ size: number; modifiedAt: number } | null>; // null: the file is gone
   writeAppFile(relativePath: string, data: Uint8Array): Promise<string>;
   copyIntoAppFiles(path: string, relativePath: string): Promise<string>; // Android: stream to stream in Kotlin
+  moveAppFile(from: string, to: string): Promise<string>; // both in the app files
   deleteAppFile(relativePath: string): Promise<void>;
   listDirectory(path: string): Promise<DirectoryEntry[]>; // folders and supported files, folders first
   pickBookFiles(): Promise<Array<{ name: string; read(): Promise<Uint8Array>; externalPath?: string }>>; // read one at a time
@@ -384,7 +401,7 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 10. `statFile({ path })` → `{ file: { size, modifiedAt } | null }`; `copyToAppFiles({ path, destination })` — copies a file into the app's private storage, stream to stream.
 11. `pickFiles()` — the system's file picker for any number of books. `pickDirectory()` — `ACTION_OPEN_DOCUMENT_TREE` with a persisted read permission. `releaseDirectory({ path })` gives that up.
 12. `requestLocalNetworkAccess({ host })` → `{ granted }` — asks for `ACCESS_LOCAL_NETWORK` if `host` is in the local network and Android 17 or newer requires it. Everything else is granted without a question.
-13. `downloadFile({ url, destination })` — downloads into the app's private storage, on a thread of its own. The file gets its name only when it is complete. Rejects with `NOT_FOUND`, `TIMEOUT` or `CANCELLED`. `cancelDownload({ destination })` ends it at once. Event `downloadProgress`: `{ destination, received, total }`, `total` is -1 if unknown.
+13. `downloadFile({ url, destination, headers?, followRedirects? })` — downloads into the app's private storage, on a thread of its own. The file gets its name only when it is complete. Rejects with `UNAUTHORIZED`, `FORBIDDEN`, `MOVED` (a redirect, if `followRedirects` is false), `NOT_FOUND`, `TIMEOUT` or `CANCELLED`. No message contains the address or a header. `cancelDownload({ destination })` ends it at once. Event `downloadProgress`: `{ destination, received, total }`, `total` is -1 if unknown.
 
 `AndroidManifest.xml` declares `MANAGE_EXTERNAL_STORAGE` and three `ACTION_VIEW` filters: the MIME types of §2, `application/octet-stream` for `content://`, and file name suffixes. It also declares `ACCESS_LOCAL_NETWORK`, and `<queries>` for `ACTION_PROCESS_TEXT` with `text/plain`.
 
@@ -417,15 +434,21 @@ Plugin name: `KansoNative` (`package app.kanso.reader`). Wherever a method takes
 ### A. Jellyfin REST API
 - **Authorization Header**:
   `Authorization: MediaBrowser Client="Kanso", Device="<deviceName>", DeviceId="<uuid>", Version="<appVersion>", Token="<accessToken>"`
-- **Endpoints Used**:
-  - `POST /Users/AuthenticateByName` — login `{ Username, Pw }` → `{ AccessToken, User: { Id } }`
+  - Values are percent-encoded. Jellyfin decodes them. Before the login, there is no `Token`.
+  - Every request sends the header, also for covers and downloads. The token never becomes a part of an address (`?api_key=`), and requests never follow redirects.
+- **Endpoints Used** (checked with Jellyfin 10.11 and 12.4):
+  - `POST /Users/AuthenticateByName` — login `{ Username, Pw }` → `{ AccessToken, ServerId, User: { Id, Name } }`
   - `GET /Users/{userId}/Views` — discover Book libraries (`CollectionType === 'books'`)
-  - `GET /Users/{userId}/Items?ParentId={libId}&IncludeItemTypes=Book&Recursive=true&Fields=Overview,Path,ProviderIds,SeriesName,IndexNumber`
+  - `GET /Users/{userId}/Items?ParentId={libId}&IncludeItemTypes=Book&Recursive=true&Fields=Overview,Path,ProviderIds,SeriesName,IndexNumber` — plus `SearchTerm`, `StartIndex`, `Limit`, `SortBy` and `SortOrder`. With `Ids` instead of `ParentId`: the played state of known books. If the name of a file says nothing about a series, `SeriesName` is only the name of its folder.
   - `GET /Items/{itemId}/Images/Primary?maxWidth=480&quality=85` — cover art
-  - `GET /Items/{itemId}/Download` — raw unmodified `.epub`/`.cbz`/`.cbr` binary download
+  - `GET /Items/{itemId}/Download` — raw unmodified `.epub`/`.cbz`/`.cbr` binary download. 403 if the user may not download.
   - `POST /Users/{userId}/PlayedItems/{itemId}` / `DELETE /Users/{userId}/PlayedItems/{itemId}` — Standard Mode read-status sync
-- **Optional `jellyfin-plugin-bookreader` Sync Mode**:
-  - Opt-in toggle per server. Gracefully checks endpoint availability (`GET /books/{itemId}/progress` / `POST /books/{itemId}/progress`); if server returns 404, silently falls back to Standard Mode with a subtle status note in server settings.
+  - `POST /Sessions/Logout` — makes the token worthless when a server is disconnected
+- **Optional `jellyfin-plugin-bookreader` Sync Mode** ([codevardhan/jellyfin-plugin-bookreader](https://github.com/codevardhan/jellyfin-plugin-bookreader), opt-in toggle per server):
+  - `GET /api/BookReader/books/{itemId}/progress` → `{ percentage, isFinished, lastReadAt, position, currentPage, totalPages, chapterIndex, … }`. `percentage` is 0..100, `position` any text (Kanso: the CFI), and `currentPage` counts from 1.
+  - `PUT /api/BookReader/books/{itemId}/progress` with the same fields. `lastReadAt` is the one of the last `GET`. 409 `{ error, serverProgress }` if there is newer progress by now. The server stores the time of the request as the new `lastReadAt`.
+  - 404 with `{ error }`: the plugin is there, but nothing is saved for this book. Any other 404: there is no plugin. Then Kanso falls back to Standard Mode, with a subtle status note in the server settings.
+  - It has no endpoint for bookmarks.
 
 ### B. Optional Tier-2 In-App Translation APIs
 - **DeepL API Free**: `POST https://api-free.deepl.com/v2/translate` (`Authorization: DeepL-Auth-Key <key>`), user-supplied key stored locally in `app_settings`. Body `{ text: [passage], target_lang }` → `{ translations: [{ detected_source_language, text }] }`. 403: key refused, 413: too long, 429: too many requests, 456: quota used up.

@@ -12,11 +12,24 @@ import java.util.concurrent.CountDownLatch
 class DownloadException(val code: String, message: String, cause: Throwable? = null) :
     IOException(message, cause) {
     companion object {
+        const val UNAUTHORIZED = "UNAUTHORIZED"
+        const val FORBIDDEN = "FORBIDDEN"
+        const val MOVED = "MOVED"
         const val NOT_FOUND = "NOT_FOUND"
         const val TIMEOUT = "TIMEOUT"
         const val CANCELLED = "CANCELLED"
     }
 }
+
+/**
+ * What to ask a server for. Android sends the same headers to the next address after a redirect, so a
+ * request with a token must not follow any.
+ */
+class DownloadRequest(
+    val url: URL,
+    val headers: Map<String, String> = emptyMap(),
+    val followRedirects: Boolean = true,
+)
 
 /**
  * Files from the web. Unlike the downloads of Capacitor's own plugin, these can be cancelled, and then
@@ -30,8 +43,8 @@ class Downloads {
      * Blocks until the file is there. `onProgress` gets the number of bytes that have arrived, and the
      * size of the file or -1. An older download to the same place is cancelled.
      */
-    fun run(url: URL, target: File, onProgress: (received: Long, total: Long) -> Unit) {
-        val download = Download(url, target)
+    fun run(request: DownloadRequest, target: File, onProgress: (received: Long, total: Long) -> Unit) {
+        val download = Download(request, target)
         val previous = running.put(target, download)
         try {
             previous?.cancel()
@@ -53,7 +66,7 @@ class Downloads {
     }
 }
 
-private class Download(private val url: URL, private val target: File) {
+private class Download(private val request: DownloadRequest, private val target: File) {
     val ended = CountDownLatch(1)
 
     @Volatile private var isCancelled = false
@@ -87,7 +100,7 @@ private class Download(private val url: URL, private val target: File) {
     }
 
     private fun save(file: File, onProgress: (received: Long, total: Long) -> Unit) {
-        val open = url.openConnection() as HttpURLConnection
+        val open = request.url.openConnection() as HttpURLConnection
         connection = open
         open.connectTimeout = CONNECT_TIMEOUT_MS
         open.readTimeout = READ_TIMEOUT_MS
@@ -95,10 +108,11 @@ private class Download(private val url: URL, private val target: File) {
         open.setRequestProperty("Accept-Encoding", "identity")
         // The default contains the model of the phone.
         open.setRequestProperty("User-Agent", "Kanso")
+        for ((name, value) in request.headers) open.setRequestProperty(name, value)
+        open.instanceFollowRedirects = request.followRedirects
         if (isCancelled) throw cancelled()
-        if (open.responseCode !in 200..299) {
-            throw DownloadException(DownloadException.NOT_FOUND, "The server answers with ${open.responseCode}")
-        }
+        val status = open.responseCode
+        if (status !in 200..299) throw DownloadException(codeOf(status), "The server answers with $status")
 
         val total = open.contentLengthLong
         var received = 0L
@@ -122,6 +136,13 @@ private class Download(private val url: URL, private val target: File) {
         }
         if (total >= 0 && received != total) throw IOException("The connection ended too early")
         onProgress(received, total)
+    }
+
+    private fun codeOf(status: Int) = when (status) {
+        401 -> DownloadException.UNAUTHORIZED
+        403 -> DownloadException.FORBIDDEN
+        in 300..399 -> DownloadException.MOVED
+        else -> DownloadException.NOT_FOUND
     }
 
     private fun cancelled(cause: Throwable? = null) =

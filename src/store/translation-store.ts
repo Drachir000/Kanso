@@ -1,10 +1,6 @@
 import { create } from 'zustand';
-import {
-  isUnencrypted,
-  PROVIDER_NAMES,
-  toServerUrl,
-  type TranslationProblem,
-} from '@/core/translation';
+import { PROVIDER_NAMES, toServerUrl, type TranslationProblem } from '@/core/translation';
+import { isUnencrypted } from '@/core/server-url';
 import {
   testConnection,
   translateInApp,

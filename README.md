@@ -22,7 +22,7 @@ stopped.
 - [x] Series, shelves, filters, device file browser with watched folders, and "Open with" on Android
 - [x] Kanji hints: how a word is read in its sentence, offline and only when you ask
 - [x] Offline dictionary, installed with one tap, saved words with Anki export, and translation
-- [ ] Jellyfin client
+- [x] Jellyfin: browse your server, download books, and sync what you have read
 - [ ] Volume-key page turns, reading stats, backup and restore
 
 ## Library
@@ -119,6 +119,23 @@ stopped.
   copy until you delete the font there.
 - **Remove a book**: open its menu with ⋮, a long press or a right click. The file you imported it from
   is not touched.
+
+## Jellyfin
+
+Reads the books of your own [Jellyfin](https://jellyfin.org) server without its web page. Made for the versions 10.11 to 12.4. Open _Jellyfin_ in the navigation and
+sign in with the address, such as `192.168.1.20:8096`, your username and your password.
+
+- **Browse** the libraries of the type "Books", with covers. Search them, or sort them by title or by date.
+- **Download** gets the original file. From then on, it is a book in your library like any other, and needs no server. Formats that Kanso
+  cannot open, such as PDF, are marked. Your account needs the permission to download.
+- **Finished books** are marked as played on the server. If it cannot be reached, Kanso tells it later. In the actions of a book (`⋮`),
+  _Mark as read_ and _Mark as unread_ do the same by hand. Paging back in a finished book changes nothing on the server.
+- **Exact place**: with the plugin [BookReader](https://github.com/codevardhan/jellyfin-plugin-bookreader) on the server, switch on _Bookreader
+  plugin sync_ in the server settings. Kanso then goes on where you stopped on another device, with a way back.
+- **Several servers** are possible. _Disconnect_ keeps all books that you have downloaded.
+
+Kanso does not keep your password, only a token of Jellyfin, which stays on your device. It is not encrypted there. Without `https`, others in the
+same network could read along. Android asks once whether Kanso may use the local network.
 
 ## Dictionaries
 

@@ -61,6 +61,8 @@ export interface FileSystemAdapter {
   writeAppFile(relativePath: string, data: Uint8Array): Promise<string>;
   /** Copies a file of the device there, without loading it into memory if possible. */
   copyIntoAppFiles(path: string, relativePath: string): Promise<string>;
+  /** Both are app files. Whatever was there before is replaced. Returns the new path. */
+  moveAppFile(from: string, to: string): Promise<string>;
   /** Succeeds when the file is already gone. */
   deleteAppFile(relativePath: string): Promise<void>;
   /**

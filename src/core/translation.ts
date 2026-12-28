@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { languageName } from './library-filter';
+import { parseServerUrl } from './server-url';
 
 /*
  * Translating a passage with a service that the reader has set up. Only builds requests and reads
@@ -137,26 +138,9 @@ export function activeProvider(settings: TranslationSettings): ActiveProvider | 
   return null;
 }
 
-/**
- * The address of a server as people type it, such as `192.168.178.20:5000/`, without a slash at the
- * end. Null if it is none.
- */
-export function toServerUrl(typed: string): string | null {
-  const text = typed.trim();
-  if (text === '') return null;
-  try {
-    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `http://${text}`);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-    return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/translate$/, '');
-  } catch {
-    return null;
-  }
-}
-
-/** Whether anybody in the same network could read along. Not on this device itself. */
-export function isUnencrypted(serverUrl: string): boolean {
-  return /^http:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$))/i.test(serverUrl);
-}
+/** The address of a LibreTranslate server as people type or copy it. Null if it is none. */
+export const toServerUrl = (typed: string): string | null =>
+  parseServerUrl(typed)?.replace(/\/translate$/, '') ?? null;
 
 export function buildTranslationRequest(
   provider: ActiveProvider,

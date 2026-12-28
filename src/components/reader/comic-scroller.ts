@@ -93,7 +93,11 @@ export class ComicScroller {
 
   goTo(position: ComicPosition): void {
     const { layout } = this;
-    if (!layout) return;
+    if (!layout) {
+      // The first layout starts there.
+      this.position = position;
+      return;
+    }
     this.jump(offsetOf(layout, position));
     this.position = position;
     this.events.onShow(layout, this.offset);

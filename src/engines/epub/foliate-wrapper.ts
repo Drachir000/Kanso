@@ -128,6 +128,9 @@ const PAGE_GAP = '0.5%';
 /** A font moves the text once it has loaded, but must not hold up page turns for long. */
 const MAX_FONT_WAIT_MS = 1000;
 
+/** Far less than a page, as a share of the whole book. */
+const WITHIN_PAGE = 0.0005;
+
 /** Enough to recognise a page. */
 const EXCERPT_LENGTH = 140;
 
@@ -237,12 +240,13 @@ export class FoliateWrapper {
   }
 
   /**
-   * Shows the book at a place, or at the start, and then reports it with an `open` event.
+   * Shows the book at a place, or at the start, and then reports it with an `open` event. If the
+   * place is not in the book, `fraction` says about where it should be, 0..1.
    * Rejects when the file cannot be read, but not because of `destroy()`. After that call, the
    * promise may stay pending, since the browser stops loading a removed page.
    */
-  open(bytes: Uint8Array, filename: string, place?: JumpTarget): Promise<void> {
-    const opened = this.load(bytes, filename, place).catch((error: unknown) => {
+  open(bytes: Uint8Array, filename: string, place?: JumpTarget, fraction = 0): Promise<void> {
+    const opened = this.load(bytes, filename, place, fraction).catch((error: unknown) => {
       if (!this.destroyed) throw error;
     });
     this.navigation = opened.catch(() => undefined);
@@ -276,6 +280,11 @@ export class FoliateWrapper {
 
   goToFraction(fraction: number): Promise<void> {
     return this.navigate((view) => view.goToFraction(clampFraction(fraction)));
+  }
+
+  /** Goes to a CFI that may come from another file of the same book, or else to `fraction`. */
+  resume(cfi: string | null, fraction: number): Promise<void> {
+    return this.navigate((view) => this.showPlace(view, cfi ?? undefined, fraction));
   }
 
   getToc(): TocItem[] {
@@ -416,7 +425,12 @@ export class FoliateWrapper {
     void this.endChapterLoading().then(freeUrls);
   }
 
-  private async load(bytes: Uint8Array, filename: string, place?: JumpTarget): Promise<void> {
+  private async load(
+    bytes: Uint8Array,
+    filename: string,
+    place: JumpTarget | undefined,
+    fraction: number,
+  ): Promise<void> {
     const book = await parseBook(bytes, filename);
     if (this.isDestroyed()) {
       book.destroy?.();
@@ -431,14 +445,14 @@ export class FoliateWrapper {
     const detected = await detectBookLayout(book);
     if (this.isDestroyed()) return;
     this.setLayout(this.resolveLayout(detected));
-    await this.showBook(book, place);
+    await this.showBook(book, place, fraction);
     if (this.isDestroyed()) return;
     this.opening = false;
     this.emitLocation('open');
   }
 
   /** Builds the pages for the current layout and shows the one at `place`. */
-  private async showBook(book: FoliateBook, place?: JumpTarget): Promise<void> {
+  private async showBook(book: FoliateBook, place?: JumpTarget, fraction = 0): Promise<void> {
     const { flow } = this.layout;
     const view = document.createElement('foliate-view');
     Object.assign(view.style, {
@@ -459,7 +473,7 @@ export class FoliateWrapper {
       return;
     }
     this.connect(view);
-    const isFound = await this.showInitialPage(view, place);
+    const isFound = await this.showInitialPage(view, place, fraction);
     this.place = isFound && typeof place === 'string' ? place : null;
   }
 
@@ -849,20 +863,42 @@ export class FoliateWrapper {
     if (!found || !this.findVisibleBox(found.doc, found.range)) this.annotations.setFound(null);
   }
 
-  /** Resolves to whether `place` was found. */
-  private async showInitialPage(view: View, place?: JumpTarget): Promise<boolean> {
-    if (place !== undefined && place !== '') {
-      let isFound = true;
-      try {
-        if (typeof place === 'string') await view.init({ lastLocation: place });
-        else await this.showPassage(view, place);
-      } catch {
-        // The place is in text that does not exist. Its chapter is on screen already.
-        isFound = false;
+  /** Shows a place, or what is at `fraction` if it is not there. Resolves to whether it was. */
+  private async showPlace(
+    view: View,
+    place: JumpTarget | undefined,
+    fraction: number,
+  ): Promise<boolean> {
+    let isFound = false;
+    try {
+      if (typeof place === 'object') {
+        await this.showPassage(view, place);
+        isFound = true;
+      } else if (place) {
+        const target = view.resolveNavigation(place);
+        isFound = target ? this.book?.sections[target.index] !== undefined : false;
+        if (target && isFound) await view.renderer.goTo(target);
       }
-      if (this.isDestroyed()) return false;
-      if (view.renderer.getContents().length > 0) return isFound;
+    } catch {
+      // The place is in text that does not exist. Its chapter is on screen already.
+      isFound = false;
     }
+    if (!isFound && fraction > 0 && !this.isDestroyed()) {
+      // `fraction` is where the page ends, and the next one would start there.
+      await view.goToFraction(clampFraction(fraction - WITHIN_PAGE));
+    }
+    return isFound;
+  }
+
+  /** Resolves to whether `place` was found. */
+  private async showInitialPage(
+    view: View,
+    place: JumpTarget | undefined,
+    fraction: number,
+  ): Promise<boolean> {
+    const isFound = await this.showPlace(view, place, fraction);
+    if (this.isDestroyed()) return false;
+    if (view.renderer.getContents().length > 0) return isFound;
     await view.init({});
     if (!this.isDestroyed() && view.renderer.getContents().length === 0) {
       throw new Error('The book has no readable pages');

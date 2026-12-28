@@ -24,6 +24,7 @@ import {
   type FileProblem,
   type LibraryBook,
 } from '@/services/library-service';
+import { bookFinished, receiveNewerPosition, syncAfterReading } from '@/services/jellyfin-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
 import { useDictionaryStore } from './dictionary-store';
@@ -31,7 +32,7 @@ import { useHintStore } from './hint-store';
 import { useLibraryStore } from './library-store';
 import { useSearchStore } from './search-store';
 import { useSettingsStore } from './settings-store';
-import { closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
+import { CAUGHT_UP, closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
 
 interface OpenBookOptions {
   bookId: string;
@@ -160,10 +161,14 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
       // A function, because TypeScript assumes that a variable stays the same across an `await`.
       const isClosed = () => closed;
       const reader = new FoliateWrapper(host, { animatePageTurns });
-      const saver = new ProgressSaver(bookId, (error) => {
-        console.error('Could not save the reading position', error);
-        useUiStore.getState().showToast('Couldn’t save your reading position.');
-      });
+      const saver = new ProgressSaver(
+        bookId,
+        (error) => {
+          console.error('Could not save the reading position', error);
+          useUiStore.getState().showToast('Couldn’t save your reading position.');
+        },
+        () => void bookFinished(bookId),
+      );
       const fonts = new FontLoader();
       engine = reader;
       set(CLOSED);
@@ -192,6 +197,20 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         void rememberOpening();
       };
       endPeek = isPeeking ? endOwnPeek : null;
+
+      let hasMoved = false;
+      /** Goes on where the reader stopped on another device, unless they are already reading here. */
+      const catchUp = async (book: LibraryBook) => {
+        const newer = await receiveNewerPosition(book);
+        if (!newer || hasMoved || isClosed()) return;
+        const from = readSpot();
+        await reader.resume(newer.cfi, newer.percent / 100);
+        const to = readSpot();
+        if (isClosed() || !from || !to || isSameSpot(from, to)) return;
+        const { pushReturnSpot, showToast } = useUiStore.getState();
+        pushReturnSpot(from);
+        showToast(CAUGHT_UP);
+      };
 
       const loadFonts = async () => {
         const { customFonts } = useSettingsStore.getState();
@@ -267,6 +286,7 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         // Showing the saved position is not progress, no matter in which layout. Saving it could
         // only do harm, for example when it is not found and the book opens at the start instead.
         if (position.reason !== 'navigation') return;
+        hasMoved = true;
         // What it belongs to is somewhere else now. The engine itself watches the selection.
         if (useUiStore.getState().panel?.kind !== 'selection') closeFloatingPanel();
         useHintStore.getState().forget();
@@ -334,11 +354,16 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
         if (isClosed()) return;
         const { arrival, finishArrival } = useUiStore.getState();
         const target = arrival?.bookId === bookId ? arrival.target : progress?.locationCfi;
-        await reader.open(bytes, book.filePath, target ?? undefined);
+        // A position from another device may only fit roughly.
+        const fraction = arrival?.bookId === bookId ? 0 : (progress?.percent ?? 0) / 100;
+        await reader.open(bytes, book.filePath, target ?? undefined, fraction);
         if (isClosed()) return;
         finishArrival(bookId);
         set({ phase: 'reading', toc: reader.getToc() });
-        if (!isPeeking) void rememberOpening();
+        if (isPeeking) return;
+        void rememberOpening();
+        // Whoever has come for a certain place wants to stay there.
+        if (arrival?.bookId !== bookId) await catchUp(book);
       };
       load().catch((error: unknown) => {
         if (isClosed()) return;
@@ -363,7 +388,10 @@ export const useReaderStore = create<ReaderState>()((set, get) => {
           engine = null;
           set(CLOSED);
         }
-        void saver.close().then(() => useLibraryStore.getState().refresh());
+        void saver
+          .close()
+          .then(() => useLibraryStore.getState().refresh())
+          .then(() => syncAfterReading(bookId));
       };
     },
 

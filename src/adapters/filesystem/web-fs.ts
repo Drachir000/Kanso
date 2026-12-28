@@ -157,6 +157,12 @@ export class WebFileSystem implements FileSystemAdapter {
     return this.writeAppFile(relativePath, await this.readFileBytes(path, 'external'));
   }
 
+  async moveAppFile(from: string, to: string): Promise<string> {
+    const path = await this.writeAppFile(to, await this.readFileBytes(from, 'opfs'));
+    await this.deleteAppFile(from);
+    return path;
+  }
+
   async deleteAppFile(relativePath: string): Promise<void> {
     await (await this.store()).delete(normalizeAppPath(relativePath));
   }

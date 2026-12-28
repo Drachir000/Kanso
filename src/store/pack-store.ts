@@ -52,6 +52,9 @@ const PROBLEM_TEXT: Readonly<Record<PackProblem, (filename: string) => string>> 
   blocked: () => 'Couldn’t download from there. You can also import the file from this device.',
   timeout: () => 'The download took too long. Try again.',
   'no-local-access': () => 'Kanso isn’t allowed to use your local network.',
+  unauthorized: () => 'You have to sign in there. Download the file yourself, and then import it.',
+  forbidden: () => 'The server doesn’t allow this download.',
+  moved: () => 'There is no file at that address.',
   'not-found': () => 'There is no file at that address.',
 };
 
@@ -70,6 +73,8 @@ export function describePackImport(result: PackImportResult): string | null {
 const INSTALL_PROBLEM_TEXT: Partial<Record<PackProblem, string>> = {
   unreachable: 'Couldn’t download the dictionary. Check your connection and try again.',
   blocked: 'This only works in the Kanso app, or if you start Kanso on this computer.',
+  unauthorized: 'This dictionary isn’t available at the moment.',
+  forbidden: 'This dictionary isn’t available at the moment.',
   'not-found': 'This dictionary isn’t available at the moment.',
 };
 

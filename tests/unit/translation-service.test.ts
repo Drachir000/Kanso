@@ -6,13 +6,13 @@ import {
   activeProvider,
   buildTranslationRequest,
   DEFAULT_TRANSLATION_SETTINGS,
-  isUnencrypted,
   TARGET_LANGUAGES,
   toServerUrl,
   translationSettingsSchema,
   type TranslationProblem,
   type TranslationSettings,
 } from '@/core/translation';
+import { isUnencrypted } from '@/core/server-url';
 import { testConnection, translateInApp, translatePassage } from '@/services/translation-service';
 import { describeTranslationProblem } from '@/store/translation-store';
 import { createTestAdapters, type TestAdapters } from '../helpers/test-adapters';
@@ -205,7 +205,7 @@ it('tests a connection with a word that is not in the target language already', 
   await testConnection(DEEPL);
   await testConnection({ ...DEEPL, targetLanguage: 'en' });
   const texts = adapters.http.post.mock.calls.map(
-    ([{ body }]) => (JSON.parse(body) as { text: string[] }).text[0],
+    ([{ body = '' }]) => (JSON.parse(body) as { text: string[] }).text[0],
   );
   expect(texts).toEqual(['Hello', 'こんにちは']);
 });

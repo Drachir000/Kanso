@@ -113,6 +113,35 @@ test('falls back to a readable page when the saved position is unusable', async 
   }
 });
 
+test('goes on about where it should be if a position does not fit this file', async ({ page }) => {
+  const { bytes } = createSyntheticEpub();
+  for (const cfi of ['epubcfi(/6/4!/4/9998/1:5)', 'epubcfi(/6/998!/4/2)', undefined]) {
+    await openBook(page, bytes, cfi, { fraction: 0.5 });
+    const { reason, percent } = await settledPosition(page);
+    expect(reason).toBe('open');
+    expect(percent).toBeCloseTo(50, 0);
+  }
+  // Another layout keeps that place.
+  const { chapterIndex } = await settledPosition(page);
+  await page.evaluate(() =>
+    window.reader.setPreferences({ ...window.preferences, flow: 'scrolled' }),
+  );
+  expect(await settledPosition(page)).toMatchObject({ reason: 'layout', chapterIndex });
+
+  // One that fits is exact, no matter what the percentage says.
+  await openBook(page, bytes);
+  await page.evaluate(() => window.reader.goTo('OEBPS/text/chapter-3.xhtml'));
+  const { cfi } = await settledPosition(page);
+  await openBook(page, bytes, cfi, { fraction: 0.9 });
+  expect(await settledPosition(page)).toMatchObject({ reason: 'open', chapterIndex: 2 });
+
+  // The same while the book is open.
+  await page.evaluate(() => window.reader.resume('epubcfi(/6/998!/4/2)', 0.5));
+  expect((await settledPosition(page)).percent).toBeCloseTo(50, 0);
+  await page.evaluate((known) => window.reader.resume(known, 0.9), cfi);
+  expect(await settledPosition(page)).toMatchObject({ reason: 'navigation', chapterIndex: 2, cfi });
+});
+
 test('does not lose a jump that is made during a page turn', async ({ page }) => {
   await openBook(page, createSyntheticEpub().bytes);
   await page.evaluate(async () => {

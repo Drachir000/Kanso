@@ -125,6 +125,7 @@ about 650 MB in the renderer while reading, of which the archive is 403 MB. 270 
 - Sizes from the headers can be wrong. `comic-store` corrects them after decoding, and `ComicScroller.setLayout()` keeps
   the place. It must be called right after React has laid out the slots, before the browser paints.
 - Only `onMove` may lead to saving. `setLayout()` never calls it.
+- `goTo()` can come before the first layout, for example with a position from a server. `ComicScroller` keeps it and starts there.
 - `data-settled` belongs to `ComicScroller`, not to React. Without it, fast swipes stop in the middle of wide pages.
   See [decision 028](../DECISIONS.md).
 

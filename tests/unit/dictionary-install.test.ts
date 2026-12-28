@@ -53,7 +53,7 @@ beforeEach(async () => {
   publish(ENGLISH, [buildWordnetZip()]);
   publish(JAPANESE, buildJmdictFiles());
   publish(GERMAN, [buildFreedictArchive()]);
-  adapters.http.download.mockImplementation(async (url, appFile, onProgress, signal) => {
+  adapters.http.download.mockImplementation(async ({ url }, appFile, onProgress, signal) => {
     const bytes = online.get(url);
     if (!bytes) throw new HttpError('not-found');
     onProgress(1, bytes.length);
@@ -141,7 +141,7 @@ describe('installing a dictionary with one tap', () => {
       '食べる | Ichidan verb, transitive verb | to eat | to live on (e.g. a salary); to live off',
     ]);
     expect(kanji).toMatchObject([{ literal: '食', meanings: ['eat', 'food'], strokeCount: 9 }]);
-    expect(adapters.http.download.mock.calls.map(([url]) => url)).toEqual(urlsOf(JAPANESE));
+    expect(adapters.http.download.mock.calls.map(([{ url }]) => url)).toEqual(urlsOf(JAPANESE));
   });
 
   it('works for a dictionary of FreeDict, which names its authors itself', async () => {
@@ -368,14 +368,16 @@ describe('dictionaries for more languages', () => {
     size: '740',
     version,
   });
-  const list = (...pairs: [pair: string, version: string][]) =>
-    JSON.stringify(
+  const list = (...pairs: [pair: string, version: string][]) => ({
+    status: 200,
+    body: JSON.stringify(
       pairs.map(([name, version]) => ({
         name,
         headwords: '2',
         releases: [release(name, version)],
       })),
-    );
+    ),
+  });
 
   it('are only asked for when somebody wants to see them, and once', async () => {
     await service.installCatalogPack(ENGLISH);
@@ -390,7 +392,7 @@ describe('dictionaries for more languages', () => {
       'freedict-pol-eng',
     ]);
     await service.fetchMoreCatalogPacks();
-    expect(adapters.http.get.mock.calls).toEqual([[LIST], [LIST]]);
+    expect(adapters.http.get.mock.calls).toEqual([[{ url: LIST }], [{ url: LIST }]]);
   });
 
   it('can be installed, from the format that FreeDict uses', async () => {

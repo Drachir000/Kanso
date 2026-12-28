@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidHttp } from '@/adapters/http/android-http';
 import { HttpError } from '@/adapters/http/types';
 import { WebHttp } from '@/adapters/http/web-http';
+import capacitorConfig from '../../capacitor.config';
 
 const { plugin, http } = vi.hoisted(() => ({
   plugin: {
@@ -26,6 +27,11 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
+
+const TOKEN = { Authorization: 'MediaBrowser Token="secret"' };
+/** What a browser returns for a redirect that it must not follow. */
+const redirected = () =>
+  Object.defineProperty(new Response(null), 'type', { value: 'opaqueredirect' });
 
 async function problemOf(call: Promise<unknown>): Promise<string> {
   const error = await call.then(
@@ -90,36 +96,85 @@ describe('in a browser', () => {
     const onProgress = vi.fn();
     const headers = { 'content-length': '3' };
     answer.mockResolvedValueOnce(new Response(bytes, { headers }));
-    await web.download('https://example.org/a.db', 'incoming/a', onProgress);
+    await web.download({ url: 'https://example.org/a.db' }, 'incoming/a', onProgress);
     expect(writeAppFile).toHaveBeenCalledExactlyOnceWith('incoming/a', bytes);
     expect(onProgress).toHaveBeenLastCalledWith(3, 3);
 
     // The size is that of the packed file.
     const packed = { 'content-length': '2', 'content-encoding': 'gzip' };
     answer.mockResolvedValueOnce(new Response(bytes, { headers: packed }));
-    await web.download('https://example.org/a.db', 'incoming/a', onProgress);
+    await web.download({ url: 'https://example.org/a.db' }, 'incoming/a', onProgress);
     expect(onProgress).toHaveBeenLastCalledWith(3, null);
 
     answer.mockResolvedValueOnce(new Response('gone', { status: 404 }));
     writeAppFile.mockClear();
-    const missing = web.download('https://example.org/a.db', 'incoming/a', onProgress);
+    const missing = web.download({ url: 'https://example.org/a.db' }, 'incoming/a', onProgress);
     expect(await problemOf(missing)).toBe('not-found');
     expect(writeAppFile).not.toHaveBeenCalled();
   });
 
   it('reads a list that everybody may read', async () => {
     answer.mockResolvedValueOnce(json(['list']));
-    expect(await web.get('https://freedict.org/freedict-database.json')).toBe('["list"]');
+    expect(await web.get({ url: 'https://freedict.org/freedict-database.json' })).toEqual({
+      status: 200,
+      body: '["list"]',
+    });
     expect(answer.mock.calls[0]?.[0]).toBe('https://freedict.org/freedict-database.json');
+    // Its text may say more than the status.
     answer.mockResolvedValueOnce(json('gone', 404));
-    expect(await problemOf(web.get('https://example.org/'))).toBe('not-found');
+    expect(await web.get({ url: 'https://example.org/' })).toEqual({ status: 404, body: '"gone"' });
     answer.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    expect(await problemOf(web.get('https://example.org/'))).toBe('unreachable');
+    expect(await problemOf(web.get({ url: 'https://example.org/' }))).toBe('unreachable');
+  });
+
+  it('sends a token only as a header, and only to the server it is for', async () => {
+    const request = { url: 'http://nas.local:8096/x', headers: TOKEN, followRedirects: false };
+    const calls = {
+      GET: () => web.get(request),
+      POST: () => web.post(request),
+      PUT: () => web.put({ ...request, body: '{}' }),
+      DELETE: () => web.delete(request),
+    };
+    for (const [method, call] of Object.entries(calls)) {
+      answer.mockReset().mockResolvedValue(json({}, 401));
+      // The answer may explain the problem.
+      expect(await call()).toEqual({ status: 401, body: '{}' });
+      const [url, options] = answer.mock.calls[0] ?? [];
+      expect(url).toBe('http://nas.local:8096/x');
+      expect(options).toMatchObject({ method, headers: TOKEN, redirect: 'manual' });
+      expect(options).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
+
+      answer.mockReset().mockResolvedValue(redirected());
+      expect(await problemOf(call())).toBe('moved');
+    }
+
+    answer.mockReset().mockImplementation(() => Promise.resolve(new Response(Uint8Array.of(1, 2))));
+    expect(await web.getBytes(request)).toEqual(Uint8Array.of(1, 2));
+    await web.download(request, 'incoming/a', () => undefined);
+    for (const [, options] of answer.mock.calls) {
+      expect(options).toMatchObject({ method: 'GET', headers: TOKEN, redirect: 'manual' });
+    }
+  });
+
+  it.each([
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+    [404, 'not-found'],
+    [500, 'not-found'],
+  ])('explains why there is no file after status %i', async (status, problem) => {
+    const request = { url: 'http://nas.local:8096/x', headers: TOKEN, followRedirects: false };
+    answer.mockImplementation(() => Promise.resolve(new Response('secret', { status })));
+    expect(await problemOf(web.getBytes(request))).toBe(problem);
+    expect(await problemOf(web.download(request, 'incoming/a', () => undefined))).toBe(problem);
+    answer.mockResolvedValue(redirected());
+    expect(await problemOf(web.getBytes(request))).toBe('moved');
+    expect(await problemOf(web.download(request, 'incoming/a', () => undefined))).toBe('moved');
+    expect(writeAppFile).not.toHaveBeenCalled();
   });
 
   const WORDNET = 'https://en-word.net/downloads/english-wordnet-2026-json.zip';
   const downloadWordnet = (signal?: AbortSignal) =>
-    web.download(WORDNET, 'incoming/a', () => undefined, signal);
+    web.download({ url: WORDNET }, 'incoming/a', () => undefined, signal);
 
   it('asks its own server for the dictionaries that refuse web pages', async () => {
     const headers = { 'content-type': 'application/zip' };
@@ -218,10 +273,16 @@ describe('on Android', () => {
 
   it('reads a list', async () => {
     http.request.mockResolvedValueOnce({ status: 200, data: ['parsed'] });
-    expect(await android.get('https://example.org/list.json')).toBe('["parsed"]');
+    expect(await android.get({ url: 'https://example.org/list.json' })).toEqual({
+      status: 200,
+      body: '["parsed"]',
+    });
     expect(http.request.mock.calls[0]?.[0]).toMatchObject({ method: 'GET' });
     http.request.mockResolvedValueOnce({ status: 404, data: 'gone' });
-    expect(await problemOf(android.get('https://example.org/list.json'))).toBe('not-found');
+    expect(await android.get({ url: 'https://example.org/list.json' })).toEqual({
+      status: 404,
+      body: 'gone',
+    });
   });
 
   it('downloads straight into a file, and only reports its own progress', async () => {
@@ -240,7 +301,7 @@ describe('on Android', () => {
       return Promise.resolve();
     });
     const onProgress = vi.fn();
-    await android.download(url, 'incoming/dictionary.db', onProgress);
+    await android.download({ url }, 'incoming/dictionary.db', onProgress);
     expect(plugin.downloadFile).toHaveBeenCalledExactlyOnceWith({ url, destination });
     expect(plugin.addListener.mock.calls[0]?.[0]).toBe('downloadProgress');
     expect(onProgress.mock.calls).toEqual([
@@ -249,11 +310,91 @@ describe('on Android', () => {
     ]);
 
     plugin.downloadFile.mockRejectedValue(javaError('NOT_FOUND'));
-    expect(await problemOf(android.download(url, 'incoming/a', onProgress))).toBe('not-found');
+    expect(await problemOf(android.download({ url }, 'incoming/a', onProgress))).toBe('not-found');
     expect(remove).toHaveBeenCalledTimes(2);
     plugin.downloadFile.mockRejectedValue(javaError('TIMEOUT'));
-    expect(await problemOf(android.download(url, 'incoming/a', onProgress))).toBe('timeout');
+    expect(await problemOf(android.download({ url }, 'incoming/a', onProgress))).toBe('timeout');
     expect(plugin.cancelDownload).not.toHaveBeenCalled();
+  });
+
+  it('sends a token only as a header, and never follows a redirect with it', async () => {
+    const url = 'http://192.168.1.20:8096/x';
+    const request = { url, headers: TOKEN, followRedirects: false };
+    const calls = {
+      GET: () => android.get(request),
+      POST: () => android.post(request),
+      PUT: () => android.put({ ...request, body: '{}' }),
+      DELETE: () => android.delete(request),
+    };
+    for (const [method, call] of Object.entries(calls)) {
+      http.request.mockReset().mockResolvedValue({ status: 404, data: { error: 'none' } });
+      expect(await call()).toEqual({ status: 404, body: '{"error":"none"}' });
+      expect(http.request).toHaveBeenCalledExactlyOnceWith({
+        url,
+        method,
+        headers: TOKEN,
+        ...(method === 'PUT' && { data: '{}' }),
+        disableRedirects: true,
+        connectTimeout: 10_000,
+        readTimeout: 30_000,
+      });
+    }
+
+    // Android breaks long base64 texts into lines.
+    http.request.mockReset().mockResolvedValue({ status: 200, data: 'AQID\nBA==\n' });
+    expect(await android.getBytes(request)).toEqual(Uint8Array.of(1, 2, 3, 4));
+    expect(http.request.mock.calls[0]?.[0]).toMatchObject({
+      method: 'GET',
+      headers: TOKEN,
+      disableRedirects: true,
+      responseType: 'blob',
+    });
+
+    await android.download(request, 'incoming/a', () => undefined);
+    expect(plugin.downloadFile).toHaveBeenCalledExactlyOnceWith({
+      url,
+      destination: 'app-files/incoming/a',
+      headers: TOKEN,
+      followRedirects: false,
+    });
+  });
+
+  it.each([
+    [401, 'UNAUTHORIZED', 'unauthorized'],
+    [403, 'FORBIDDEN', 'forbidden'],
+    [302, 'MOVED', 'moved'],
+    [404, 'NOT_FOUND', 'not-found'],
+  ])('explains why there is no file after status %i', async (status, code, problem) => {
+    http.request.mockResolvedValue({ status, data: 'secret' });
+    expect(await problemOf(android.getBytes({ url: DEEPL }))).toBe(problem);
+    plugin.downloadFile.mockRejectedValue(javaError(code));
+    expect(await problemOf(android.download({ url: DEEPL }, 'incoming/a', vi.fn()))).toBe(problem);
+  });
+
+  it('asks for the local network whatever the request is', async () => {
+    const request = { url: 'http://192.168.1.20:8096/x', headers: TOKEN };
+    const calls = [
+      () => android.get(request),
+      () => android.post(request),
+      () => android.put(request),
+      () => android.delete(request),
+      () => android.getBytes(request),
+      () => android.download(request, 'incoming/a', vi.fn()),
+    ];
+    for (const call of calls) {
+      plugin.requestLocalNetworkAccess.mockReset().mockResolvedValue({ granted: false });
+      expect(await problemOf(call())).toBe('no-local-access');
+      expect(plugin.requestLocalNetworkAccess).toHaveBeenCalledExactlyOnceWith({
+        host: '192.168.1.20',
+      });
+    }
+    expect(http.request).not.toHaveBeenCalled();
+    expect(plugin.downloadFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps messages to the app out of the log of the phone', () => {
+    // They contain keys and tokens.
+    expect(capacitorConfig.loggingBehavior).toBe('none');
   });
 
   it('stops the download of the app itself', async () => {
@@ -269,13 +410,18 @@ describe('on Android', () => {
           controller.abort();
         }),
     );
-    const download = android.download('https://example.org/', 'incoming/a', vi.fn(), signal);
+    const download = android.download(
+      { url: 'https://example.org/' },
+      'incoming/a',
+      vi.fn(),
+      signal,
+    );
     await expect(download).rejects.toMatchObject({ name: 'AbortError' });
     const destination = 'app-files/incoming/a';
     expect(plugin.cancelDownload).toHaveBeenCalledExactlyOnceWith({ destination });
 
     plugin.downloadFile.mockClear();
-    const late = android.download('https://example.org/', 'incoming/a', vi.fn(), signal);
+    const late = android.download({ url: 'https://example.org/' }, 'incoming/a', vi.fn(), signal);
     await expect(late).rejects.toBe(signal.reason);
     expect(plugin.downloadFile).not.toHaveBeenCalled();
   });

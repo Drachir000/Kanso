@@ -15,11 +15,12 @@ import {
   type FileProblem,
   type LibraryBook,
 } from '@/services/library-service';
+import { bookFinished, receiveNewerPosition, syncAfterReading } from '@/services/jellyfin-service';
 import { getProgress, markOpened, ProgressSaver } from '@/services/progress-service';
 import { useAnnotationStore } from './annotation-store';
 import { useLibraryStore } from './library-store';
 import { useSettingsStore } from './settings-store';
-import { closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
+import { CAUGHT_UP, closeFloatingPanel, closeOnEscape, useUiStore } from './ui-store';
 
 /** What the store needs from the area with the pages. */
 export interface ComicView {
@@ -114,6 +115,21 @@ export const useComicStore = create<ComicState>()((set, get) => {
   let preloader: ComicPreloader | null = null;
   let saver: ProgressSaver | null = null;
   let view: ComicView | null = null;
+  /** Whether the reader has turned a page since the comic was opened. */
+  let hasMoved = false;
+
+  /** Goes on where the reader stopped on another device, unless they are already reading here. */
+  const catchUp = async (book: LibraryBook, isClosed: () => boolean) => {
+    const newer = await receiveNewerPosition(book);
+    if (!newer || newer.pageIndex === null || hasMoved || isClosed()) return;
+    const { visible, sizes } = get();
+    const pageIndex = Math.min(newer.pageIndex, sizes.length - 1);
+    if (pageIndex >= visible.first && pageIndex <= visible.last) return;
+    get().jumpToBookmark(pageIndex);
+    // Without a layout, the pages do not say yet that they have moved.
+    set({ position: { pageIndex, fraction: 0 } });
+    useUiStore.getState().showToast(CAUGHT_UP);
+  };
 
   /** Decoding shows the real size, for example of a photo that is stored rotated. */
   const correctSizes = (pages: LivePages) => {
@@ -138,11 +154,16 @@ export const useComicStore = create<ComicState>()((set, get) => {
       // A function, because TypeScript assumes that a variable stays the same across an `await`.
       const isClosed = () => closed;
       let ownPreloader: ComicPreloader | null = null;
-      const ownSaver = new ProgressSaver(book.id, (error) => {
-        console.error('Could not save the reading position', error);
-        useUiStore.getState().showToast('Couldn’t save your reading position.');
-      });
+      const ownSaver = new ProgressSaver(
+        book.id,
+        (error) => {
+          console.error('Could not save the reading position', error);
+          useUiStore.getState().showToast('Couldn’t save your reading position.');
+        },
+        () => void bookFinished(book.id),
+      );
       saver = ownSaver;
+      hasMoved = false;
       set({ ...CLOSED, book });
       const closeAnnotations = useAnnotationStore.getState().openAnnotations(book.id);
 
@@ -160,18 +181,18 @@ export const useComicStore = create<ComicState>()((set, get) => {
           if (!isClosed()) set({ pages: livePages, sizes: correctSizes(livePages) });
         });
         preloader = ownPreloader;
+        const pageIndex = Math.min(progress?.pageIndex ?? 0, pages.length - 1);
         set({
           phase: 'reading',
           info: comicInfo,
           sizes: pages.map(({ width, height }) => (width && height ? { width, height } : null)),
-          position: {
-            pageIndex: Math.min(progress?.pageIndex ?? 0, pages.length - 1),
-            fraction: progress?.scrollFraction ?? 0,
-          },
+          position: { pageIndex, fraction: progress?.scrollFraction ?? 0 },
+          visible: { first: pageIndex, last: pageIndex },
         });
         markOpened(book.id).catch((error: unknown) =>
           console.error('Could not mark the comic as opened', error),
         );
+        await catchUp(book, isClosed);
       };
       load().catch((error: unknown) => {
         if (isClosed()) return;
@@ -189,7 +210,10 @@ export const useComicStore = create<ComicState>()((set, get) => {
           preloader = null;
           set(CLOSED);
         }
-        void ownSaver.close().then(() => useLibraryStore.getState().refresh());
+        void ownSaver
+          .close()
+          .then(() => useLibraryStore.getState().refresh())
+          .then(() => syncAfterReading(book.id));
       };
     },
 
@@ -208,6 +232,7 @@ export const useComicStore = create<ComicState>()((set, get) => {
 
     moveTo: (position, percent) => {
       if (position.pageIndex !== get().position.pageIndex) closeFloatingPanel();
+      hasMoved = true;
       set({ position });
       const { pageIndex, fraction } = position;
       saver?.schedule({ pageIndex, scrollFraction: fraction, percent });

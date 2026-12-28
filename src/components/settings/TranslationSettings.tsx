@@ -1,5 +1,6 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect } from 'react';
 import { ChoiceGroup } from '@/components/common/ChoiceGroup';
+import { Field } from '@/components/common/Field';
 import { FIELD, SMALL_BUTTON } from '@/components/common/styles';
 import {
   activeProvider,
@@ -140,23 +141,6 @@ export function TranslationSettings() {
         )}
       </div>
     </section>
-  );
-}
-
-function Field(props: {
-  label: string;
-  hint?: string | undefined;
-  children: (id: string) => ReactNode;
-}) {
-  const id = useId();
-  return (
-    <div>
-      <label htmlFor={id} className="mb-2 block text-sm font-medium">
-        {props.label}
-      </label>
-      {props.children(id)}
-      {props.hint && <p className="mt-2 text-xs text-muted">{props.hint}</p>}
-    </div>
   );
 }
 

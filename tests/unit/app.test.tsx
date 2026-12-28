@@ -7,6 +7,7 @@ import { DatabaseOpenError } from '@/adapters/database/types';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type * as AppStartup from '@/services/app-startup';
 import type * as FolderService from '@/services/folder-service';
+import type * as JellyfinService from '@/services/jellyfin-service';
 import type * as LibraryService from '@/services/library-service';
 import type * as SystemService from '@/services/system-service';
 import { useSettingsStore } from '@/store/settings-store';
@@ -38,6 +39,12 @@ vi.mock('@/services/folder-service', async (importOriginal) => ({
   listWatchedFolders: () => Promise.resolve([]),
   scanAllWatchedFolders: () =>
     Promise.resolve({ results: [], unavailable: [], isStopped: false, isCapped: false }),
+}));
+const syncPending = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('@/services/jellyfin-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof JellyfinService>()),
+  syncPending,
+  listServers: () => Promise.resolve([]),
 }));
 const saveSetting = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('@/services/series-service', () => ({ listSeries: () => Promise.resolve([]) }));
@@ -94,6 +101,29 @@ describe('App', () => {
     expect(system.applySystemBarsTheme).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'custom', isDark: true }),
     );
+  });
+
+  it('syncs what is left from earlier at the start, and whenever it comes back', async () => {
+    startApp.mockResolvedValue({ settings: DEFAULT_APP_SETTINGS, savesData: true });
+    syncPending.mockClear();
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Library' });
+    await vi.waitFor(() => expect(syncPending).toHaveBeenCalledTimes(1));
+    system.onAppShown.mock.lastCall?.[0]();
+    expect(syncPending).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for a server if there is none yet', async () => {
+    startApp.mockResolvedValue({ settings: DEFAULT_APP_SETTINGS, savesData: true });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Jellyfin' }));
+    expect(window.location.hash).toBe('#/jellyfin');
+    const signIn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Sign in' });
+    expect(signIn.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText('Server address'), 'nas.local');
+    screen.getByText(/isn’t encrypted/);
+    await userEvent.type(screen.getByLabelText('Username'), 'me');
+    expect(signIn.disabled).toBe(false);
   });
 
   it('saves waiting changes when the app is left', async () => {

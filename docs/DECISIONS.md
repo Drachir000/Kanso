@@ -535,10 +535,46 @@ they are rows of the key-value table that is already there: `form:went` → `["g
 
 Regular endings are tried by rule. The word itself always comes first, because "left" and "saw" are also words of their own.
 
+## 063: Requests with a token do not follow redirects
+
+Android's HTTP client would send the header `Authorization` on to wherever a redirect leads, even to another host. Browsers drop it,
+but then the answer is a confusing 401. So such requests end with `moved`, and the reader signs in with the new address. That mostly
+concerns servers that redirect from `http` to `https`, where the token should not go through the network in the clear anyway.
+
+`HttpAdapter` therefore reports the status of an answer instead of rejecting it, and takes headers for every kind of request.
+
+## 064: `codevardhan/jellyfin-plugin-bookreader` for exact positions
+
+Jellyfin itself only knows whether a book is finished. Several plugins add a position. This one has a plain REST interface, and
+stores a CFI for ebooks and a page for comics.
+
+- Its interface is `GET` and `PUT /api/BookReader/books/{id}/progress`, not `/books/{id}/progress` as first planned.
+- Bookmarks are one block of data that only its own reader understands. Kanso does not touch them.
+- It is optional. Without it, finished books are still synced.
+
+## 065: A sync remembers what both sides last agreed on
+
+The plugin stores when it received a position. After a weekend offline, a page that was read on Saturday would look newer than one
+that was read elsewhere on Sunday. So Kanso notes the last position that both sides had. If only one side differs from it, that one is
+newer, whatever the clocks say. Times only decide if both have changed.
+
+The notes are values in `app_settings`, one per server, since the schema is locked and they are worthless without the server.
+
+## 066: A book only becomes unread if the reader says so
+
+Kanso calls a book "reading" again when somebody pages back in it. If that went to the server, looking something up in a finished book
+would delete the mark there. So only "Mark as unread" does that. The other way round, "played" from the server never changes a book
+that was opened on this device.
+
+## 067: The series of Jellyfin is only a fallback
+
+If a file name contains no series, Jellyfin takes the name of the folder, such as "Books" or the author. Imported as it is, half of a
+library would become one series. So it only counts together with a volume number, and only if the file itself names no series.
+
 ## Open points for later work
 
 - **Remote images in books** are loaded when a page shows them, which tells their server that the
   book is being read. Blocking them needs a content security policy for the chapter documents.
 
-- **Jellyfin on the local network**: permission and plain HTTP are solved (decision 059). Requests should go through
-  `HttpAdapter`, which asks for the permission by itself. `get()` sends no headers so far.
+- **Backups must not contain secrets**: `jellyfin_servers.access_token` and the keys in the setting `translation`. Whoever restores
+  a backup has to sign in again.

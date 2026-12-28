@@ -189,9 +189,9 @@ describe('downloading packs', () => {
     const onProgress = vi.fn();
     const result = await service.importPackFromUrl(' example.org/files/dict%20en.db ', onProgress);
     expect(result).toMatchObject({ status: 'imported', pack: { id: 'en-test' } });
-    expect(adapters.http.download.mock.calls[0]?.[0]).toBe(
-      'https://example.org/files/dict%20en.db',
-    );
+    expect(adapters.http.download.mock.calls[0]?.[0]).toEqual({
+      url: 'https://example.org/files/dict%20en.db',
+    });
     expect(onProgress).toHaveBeenCalledWith(10, englishPack.length);
     expect(files()).toEqual(['dicts/en-test.db']);
   });

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { LibraryFilters } from '@/core/library-filter';
 import { DEFAULT_APP_SETTINGS, type AppSettings, type LibraryView, type Shelf } from '@/core/types';
 import { bookIndexer } from '@/services/index-service';
+import { markBook } from '@/services/jellyfin-service';
 import {
   autoGroupUngroupedBooks,
   deleteBook,
@@ -40,6 +41,10 @@ interface LibraryState {
   /** Opens a file as a book. Adds it to the library if it is not there yet. */
   openFile: (file: BookFile) => Promise<void>;
   removeBook: (book: LibraryBook) => Promise<void>;
+  /** The position in the book stays. */
+  markBook: (book: LibraryBook, isRead: boolean) => Promise<void>;
+  /** Shows books that were added by somebody else, and makes them searchable. */
+  welcomeBooks: () => Promise<void>;
   /** Looks for the series of books that were added before Kanso could do that. */
   findSeries: () => Promise<void>;
   setView: (view: LibraryView) => Promise<void>;
@@ -61,9 +66,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => {
 
   const add = async (files: readonly BookFile[]): Promise<ImportResult[]> => {
     const results = await importBookFiles(files);
-    await get().refresh();
-    // Only now, so that nobody has to wait for it.
-    bookIndexer.start();
+    await get().welcomeBooks();
     return results;
   };
 
@@ -121,6 +124,21 @@ export const useLibraryStore = create<LibraryState>()((set, get) => {
       }, `Couldn’t remove “${book.title}”. Try again.`);
       if (isRemoved) notify(`Removed “${book.title}”.`);
       await get().refresh();
+    },
+
+    markBook: async ({ id, title }, isRead) => {
+      const isMarked = await attempt(
+        () => markBook(id, isRead),
+        `Couldn’t change “${title}”. Try again.`,
+      );
+      if (isMarked) notify(`Marked “${title}” as ${isRead ? 'read' : 'unread'}.`);
+      await get().refresh();
+    },
+
+    welcomeBooks: async () => {
+      await get().refresh();
+      // Only now, so that nobody has to wait for it.
+      bookIndexer.start();
     },
 
     findSeries: () =>

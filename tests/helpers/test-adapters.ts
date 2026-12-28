@@ -62,6 +62,13 @@ export class MemoryFileSystem implements Partial<FileSystemAdapter> {
     return this.writeAppFile(relativePath, bytes);
   }
 
+  async moveAppFile(from: string, to: string): Promise<string> {
+    const bytes = this.files.get(from);
+    if (!bytes) throw new FileUnavailableError('missing', from);
+    this.files.delete(from);
+    return this.writeAppFile(to, bytes);
+  }
+
   /** Paths of folders are never stored, so an empty folder looks like one that does not exist. */
   async listDirectory(path: string): Promise<DirectoryEntry[]> {
     this.checkAccess(path);
@@ -135,7 +142,14 @@ export function createTestAdapters(database: DatabaseAdapter): TestAdapters {
     database,
     fileSystem,
     dictionaries: new WebDictionaries(fileSystem, () => new InThreadDictionaryClient()),
-    http: { post: vi.fn(noNetwork), get: vi.fn(noNetwork), download: vi.fn(noNetwork) },
+    http: {
+      get: vi.fn(noNetwork),
+      post: vi.fn(noNetwork),
+      put: vi.fn(noNetwork),
+      delete: vi.fn(noNetwork),
+      getBytes: vi.fn(noNetwork),
+      download: vi.fn(noNetwork),
+    },
     nativeHooks: {
       isNativeAndroid: () => false,
       setImmersiveMode: vi.fn(() => Promise.resolve()),

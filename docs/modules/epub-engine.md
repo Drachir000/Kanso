@@ -69,7 +69,8 @@ The danger is overwriting it with a wrong one. These rules prevent that:
      itself through `anchor` events. The wrapper passes those on, with the original reason, as long as
      chapter and view size are unchanged. Without this, a percentage could stay wrong.
 4. **An unusable CFI falls back** to its chapter, or to the start of the book. Because of rule 2, the
-   stored value stays until the reader turns a page.
+   stored value stays until the reader turns a page. If `open()` also gets a percentage, that comes first. It is
+   where the page _ends_, so the wrapper goes to just before it.
 5. **Switching modes and changing styles starts from the reader's place**, not from what is on the screen.
    `place` in the wrapper is the last CFI that came from navigation. So trying out every mode or dragging
    a slider to its end and back always leads to the same page, although the text breaks differently.
@@ -286,6 +287,9 @@ the jump to `ui-store.returnStack`, unless the reader did not move. `returnFromJ
 `goTo()` and `open()` also accept a `Passage` in characters. `showPassage()` passes a function to `renderer.goTo()`, which
 finds the range once the chapter is there. `AnnotationLayer.setFound()` then draws a frame around it, on the same layer as
 the highlights. It disappears as soon as the passage is no longer on the screen.
+
+`resume()` goes to a position from another device, with the same fallback to the percentage
+([jellyfin.md](jellyfin.md#sync)).
 
 ## Staying next to a word
 

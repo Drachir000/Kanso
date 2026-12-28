@@ -2,11 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ComicInfo } from '@/core/comic-info';
+import type { ExchangedPosition } from '@/core/jellyfin';
 import { DEFAULT_APP_SETTINGS } from '@/core/types';
 import type { DisplayImage } from '@/engines/comic/image-decoder';
 import type * as AnnotationService from '@/services/annotation-service';
 import type * as LibraryService from '@/services/library-service';
-import type { ProgressUpdate } from '@/services/progress-service';
+import { ProgressSaver, type ProgressUpdate } from '@/services/progress-service';
 import { comicModeFor, useComicStore, type ComicView } from '@/store/comic-store';
 import { useSettingsStore } from '@/store/settings-store';
 import { useUiStore } from '@/store/ui-store';
@@ -26,6 +27,13 @@ const mocks = vi.hoisted(() => ({
   decode: vi.fn(),
 }));
 
+const jellyfin = vi.hoisted(() => ({
+  bookFinished: vi.fn(() => Promise.resolve()),
+  receiveNewerPosition: vi.fn<() => Promise<ExchangedPosition | null>>(),
+  syncAfterReading: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock('@/services/jellyfin-service', () => jellyfin);
 vi.mock('@/engines/comic/comic-archive', () => ({ ComicArchive: { open: mocks.openArchive } }));
 vi.mock('@/engines/comic/image-decoder', () => ({ decodeForDisplay: mocks.decode }));
 vi.mock('@/services/library-service', async (importOriginal) => ({
@@ -102,6 +110,7 @@ beforeEach(() => {
   useUiStore.setState({ panel: null, lightbox: null, toast: null, returnStack: [] });
   mocks.loadBookBytes.mockResolvedValue(Uint8Array.of(9));
   mocks.getProgress.mockResolvedValue(null);
+  jellyfin.receiveNewerPosition.mockResolvedValue(null);
   mocks.extractRawPage.mockResolvedValue(ORIGINAL);
   mocks.decode.mockImplementation((): Promise<DisplayImage> =>
     Promise.resolve({
@@ -362,5 +371,76 @@ describe('bookmarks', () => {
     expect(view.goTo).toHaveBeenLastCalledWith({ pageIndex: 7, fraction: 0.35 });
     expect(ui().returnStack).toEqual([]);
     close();
+  });
+});
+
+describe('other devices', () => {
+  const ui = () => useUiStore.getState();
+  const at = (pageIndex: number) => ({ pageIndex, percent: 50, cfi: null });
+  const start = async () => {
+    let answer!: (position: ExchangedPosition | null) => void;
+    jellyfin.receiveNewerPosition.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    mocks.getProgress.mockResolvedValue({ pageIndex: 2, scrollFraction: 0 });
+    const close = await open();
+    const view = attachView();
+    store().showPages({ first: 2, last: 2 }, false);
+    const settle = async (newer: ExchangedPosition | null) => {
+      answer(newer);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    return { view, settle, close };
+  };
+
+  it('decide where to go on, but there is a way back', async () => {
+    const { view, settle, close } = await start();
+    await settle(at(6));
+    expect(view.goTo.mock.calls).toEqual([[{ pageIndex: 6, fraction: 0 }]]);
+    expect(ui().toast?.message).toBe('Moved to where you stopped on another device.');
+    expect(ui().returnStack).toMatchObject([{ bookId: 'c', pageIndex: 2, label: 'Page 3' }]);
+    close();
+  });
+
+  it('can be faster than the first layout', async () => {
+    jellyfin.receiveNewerPosition.mockResolvedValue(at(0));
+    mocks.getProgress.mockResolvedValue({ pageIndex: 5, scrollFraction: 0.5 });
+    const close = await open();
+    await vi.waitFor(() => expect(store().position).toEqual({ pageIndex: 0, fraction: 0 }));
+    expect(ui().returnStack).toMatchObject([{ pageIndex: 5 }]);
+    close();
+  });
+
+  it('may have a longer file', async () => {
+    const { view, settle, close } = await start();
+    await settle(at(99));
+    expect(view.goTo.mock.calls).toEqual([[{ pageIndex: 11, fraction: 0 }]]);
+    close();
+  });
+
+  it('never turn the page of somebody who is reading', async () => {
+    const { view, settle, close } = await start();
+    store().moveTo({ pageIndex: 3, fraction: 0 }, 33);
+    await settle(at(6));
+    close();
+    const second = await start();
+    await second.settle(at(2));
+    second.close();
+    const third = await start();
+    third.close();
+    await third.settle(at(6));
+    expect([view, second.view, third.view].flatMap(({ goTo }) => goTo.mock.calls)).toEqual([]);
+    expect(ui()).toMatchObject({ toast: null, returnStack: [] });
+  });
+
+  it('hear about it when the comic is finished or closed', async () => {
+    const close = await open();
+    const [, , onFinished] = vi.mocked(ProgressSaver).mock.lastCall ?? [];
+    onFinished?.();
+    expect(jellyfin.bookFinished.mock.calls).toEqual([['c']]);
+    close();
+    await vi.waitFor(() => expect(jellyfin.syncAfterReading.mock.calls).toEqual([['c']]));
   });
 });

@@ -8,6 +8,7 @@ import {
 import { FileUnavailableError } from '@/adapters/filesystem/types';
 import type { ImageFile } from '@/core/image-file';
 import type { SentenceContext } from '@/core/japanese-text';
+import type { ExchangedPosition } from '@/core/jellyfin';
 import type { JumpTarget, Passage } from '@/core/navigation-history';
 import {
   DEFAULT_APP_SETTINGS,
@@ -26,7 +27,7 @@ import type {
 import type { BookStyles } from '@/engines/epub/style-injector';
 import type * as AnnotationService from '@/services/annotation-service';
 import type * as LibraryService from '@/services/library-service';
-import type { ProgressUpdate } from '@/services/progress-service';
+import { ProgressSaver, type ProgressUpdate } from '@/services/progress-service';
 import { useAnnotationStore } from '@/store/annotation-store';
 import { useHintStore } from '@/store/hint-store';
 import { useReaderStore } from '@/store/reader-store';
@@ -41,7 +42,11 @@ class FakeEngine {
   tap!: (point: { clientX: number; clientY: number }) => void;
   link!: (href: string) => void;
   activateImage!: (loading: Promise<ImageFile>) => void;
-  open = vi.fn<(bytes: Uint8Array, name: string, place?: JumpTarget) => Promise<void>>();
+  open =
+    vi.fn<
+      (bytes: Uint8Array, name: string, place?: JumpTarget, fraction?: number) => Promise<void>
+    >();
+  resume = vi.fn<(cfi: string | null, fraction: number) => Promise<void>>(() => Promise.resolve());
   next = vi.fn(() => Promise.resolve());
   prev = vi.fn(() => Promise.resolve());
   destroy = vi.fn();
@@ -130,12 +135,19 @@ const annotations = vi.hoisted(() => ({
   deleteHighlight: vi.fn(() => Promise.resolve()),
 }));
 
+const jellyfin = vi.hoisted(() => ({
+  bookFinished: vi.fn(() => Promise.resolve()),
+  receiveNewerPosition: vi.fn<() => Promise<ExchangedPosition | null>>(),
+  syncAfterReading: vi.fn(() => Promise.resolve()),
+}));
+
 const japanese = vi.hoisted(() => ({
   warmUp: vi.fn<() => Promise<void>>(),
   getKanjiHint: vi.fn<(context: SentenceContext) => Promise<object | null>>(),
   dispose: vi.fn(),
 }));
 
+vi.mock('@/services/jellyfin-service', () => jellyfin);
 vi.mock('@/services/japanese-service', () => ({ japaneseService: japanese }));
 vi.mock('@/engines/epub/foliate-wrapper', () => ({
   FoliateWrapper: vi.fn(() => new FakeEngine()),
@@ -194,7 +206,8 @@ beforeEach(() => {
     format: 'epub',
     writingMode: 'auto',
   });
-  services.getProgress.mockResolvedValue({ locationCfi: 'cfi-40' });
+  services.getProgress.mockResolvedValue({ locationCfi: 'cfi-40', percent: 40 });
+  jellyfin.receiveNewerPosition.mockResolvedValue(null);
   annotations.listBookmarks.mockResolvedValue([]);
   annotations.listHighlights.mockResolvedValue([]);
 });
@@ -207,6 +220,7 @@ describe('opening a book', () => {
       expect.any(Uint8Array),
       'books/b.epub',
       'cfi-40',
+      0.4,
     );
     expect(services.markOpened).toHaveBeenCalledWith('b');
 
@@ -915,6 +929,102 @@ describe('annotations', () => {
       expect(engine.goTo.mock.calls).toEqual([[mention]]);
       expect(ui().arrival).toBeNull();
     });
+  });
+});
+
+describe('other devices', () => {
+  const ui = () => useUiStore.getState();
+  const NEWER = { cfi: 'cfi-70', percent: 70, pageIndex: null };
+  /** Opens the book, while the server still thinks about its answer. */
+  const start = async () => {
+    let answer!: (position: ExchangedPosition | null) => void;
+    jellyfin.receiveNewerPosition.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const close = open();
+    // Reading can start without it.
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    const engine = FakeEngine.latest;
+    engine.relocate(position('open', 40));
+    engine.resume.mockImplementation(() => {
+      engine.relocate(position('navigation', 70));
+      return Promise.resolve();
+    });
+    const settle = async (newer: ExchangedPosition | null) => {
+      answer(newer);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    return { engine, settle, close };
+  };
+  beforeEach(() => useUiStore.setState({ toast: null, returnStack: [], arrival: null }));
+
+  it('decide where to go on, but there is a way back', async () => {
+    const { engine, settle, close } = await start();
+    await settle(NEWER);
+    expect(engine.resume.mock.calls).toEqual([['cfi-70', 0.7]]);
+    expect(ui().toast?.message).toBe('Moved to where you stopped on another device.');
+    expect(ui().returnStack).toMatchObject([{ bookId: 'b', locationCfi: 'cfi-40' }]);
+    close();
+  });
+
+  it('say nothing if the reader is there already, or has nothing to say', async () => {
+    const { engine, settle, close } = await start();
+    engine.resume.mockResolvedValue();
+    await settle({ ...NEWER, cfi: 'cfi-40', percent: 40 });
+    expect(ui()).toMatchObject({ toast: null, returnStack: [] });
+    close();
+    const second = await start();
+    await second.settle(null);
+    expect(second.engine.resume).not.toHaveBeenCalled();
+    second.close();
+  });
+
+  it('never move the page of somebody who is reading', async () => {
+    const { engine, settle, close } = await start();
+    engine.relocate(position('navigation', 41));
+    await settle(NEWER);
+    expect(engine.resume).not.toHaveBeenCalled();
+    close();
+
+    const second = await start();
+    second.close();
+    await second.settle(NEWER);
+    expect(second.engine.resume).not.toHaveBeenCalled();
+    expect(ui().toast).toBeNull();
+  });
+
+  it('are not asked if the reader has come for a certain place', async () => {
+    useUiStore.setState({ arrival: { bookId: 'b', target: 'cfi-7' } });
+    const close = open();
+    await vi.waitFor(() => expect(phase()).toBe('reading'));
+    // The percentage belongs to the saved place, not to this one.
+    expect(FakeEngine.latest.open.mock.calls[0]?.slice(2)).toEqual(['cfi-7', 0]);
+    expect(jellyfin.receiveNewerPosition).not.toHaveBeenCalled();
+    close();
+  });
+
+  it('hear about it when the book is finished or closed', async () => {
+    const { settle, close } = await start();
+    await settle(null);
+    const [, , onFinished] = vi.mocked(ProgressSaver).mock.lastCall ?? [];
+    expect(jellyfin.bookFinished).not.toHaveBeenCalled();
+    onFinished?.();
+    expect(jellyfin.bookFinished.mock.calls).toEqual([['b']]);
+
+    let finishSaving = () => {};
+    services.close.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSaving = () => resolve();
+      }),
+    );
+    close();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The last page has to be saved first.
+    expect(jellyfin.syncAfterReading).not.toHaveBeenCalled();
+    finishSaving();
+    await vi.waitFor(() => expect(jellyfin.syncAfterReading.mock.calls).toEqual([['b']]));
   });
 });
 

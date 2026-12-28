@@ -1,4 +1,4 @@
-import { FolderOpen, LibraryBig, Settings, type LucideIcon } from 'lucide-react';
+import { FolderOpen, LibraryBig, Server, Settings, type LucideIcon } from 'lucide-react';
 import { sectionOf, useUiStore, type Section } from '@/store/ui-store';
 
 type SectionRoute = Parameters<ReturnType<typeof useUiStore.getState>['openSection']>[0];
@@ -16,6 +16,7 @@ const SECTIONS: readonly {
     icon: FolderOpen,
     route: { page: 'explorer', trail: [] },
   },
+  { section: 'jellyfin', label: 'Jellyfin', icon: Server, route: { page: 'jellyfin' } },
   { section: 'settings', label: 'Settings', icon: Settings, route: { page: 'settings' } },
 ];
 

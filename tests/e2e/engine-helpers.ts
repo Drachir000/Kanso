@@ -29,14 +29,18 @@ export async function openBook(
   page: Page,
   bytes: Uint8Array,
   initialCfi?: string,
-  options: { animatePageTurns?: boolean; preferences?: Partial<ReadingPreferences> } = {},
+  options: {
+    animatePageTurns?: boolean;
+    preferences?: Partial<ReadingPreferences>;
+    fraction?: number;
+  } = {},
 ): Promise<void> {
   if (!page.url().endsWith('/manifest.webmanifest')) {
     // Any same-origin page without the app will do.
     await page.goto('/manifest.webmanifest');
   }
   await page.evaluate(
-    async ([modulePath, encoded, cfi, { preferences, ...wrapperOptions }]) => {
+    async ([modulePath, encoded, cfi, { preferences, fraction, ...wrapperOptions }]) => {
       const { FoliateWrapper } = (await import(modulePath)) as typeof Wrapper;
       (window.reader as Wrapper.FoliateWrapper | undefined)?.destroy();
       document.documentElement.style.cssText = 'margin:0;height:100%';
@@ -59,7 +63,7 @@ export async function openBook(
       };
       void window.reader.setPreferences(window.preferences);
       const file = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-      await window.reader.open(file, 'book.epub', cfi);
+      await window.reader.open(file, 'book.epub', cfi, fraction);
     },
     [WRAPPER_MODULE, Buffer.from(bytes).toString('base64'), initialCfi, options] as const,
   );

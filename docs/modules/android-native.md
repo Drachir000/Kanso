@@ -49,12 +49,14 @@ In a browser, the same file is a download.
 
 ## Downloads
 
-`Downloads.kt` writes straight to the disk, so a dictionary of 18 MB never passes the bridge. `AndroidHttp.download()` uses it.
+`Downloads.kt` writes straight to the disk, so a comic of 400 MB never passes the bridge. `AndroidHttp.download()` uses it.
 
 - Every download has a thread and a connection of its own. `cancelDownload()` closes the connection, which ends it at once, even while
   the server is silent.
 - The file is called `<name>.partial` until it is complete. After a failure or a cancellation it is deleted.
 - `downloadProgress` goes to every listener, so each one has to compare `destination`.
+- `headers` may contain a token. With `followRedirects: false`, it only goes to the address that was asked for, and a redirect rejects
+  with `MOVED` ([decision 063](../DECISIONS.md)). Messages contain neither the address nor the headers.
 - [Decision 061](../DECISIONS.md) says why this is not `Filesystem.downloadFile()`.
 
 ## Selected text
@@ -80,6 +82,7 @@ It resolves with `available: false` if there is none, and `translation-service.t
 
 `requestLocalNetworkAccess({ host })` shows Android's dialog the first time a request goes to a private address. Older versions,
 public addresses and the phone itself need nothing. It is called by `android-http.ts` only, so nothing else has to think about it.
+Servers for Jellyfin and LibreTranslate are the usual reason.
 Plain HTTP is allowed for the app, but not for books ([decision 059](../DECISIONS.md)).
 
 Capacitor logs nothing, because it would log keys ([decision 058](../DECISIONS.md)).

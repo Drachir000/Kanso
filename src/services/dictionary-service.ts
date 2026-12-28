@@ -1,7 +1,7 @@
 import { getAdapters } from '@/adapters';
 import type { DictionaryQuery } from '@/adapters/database/types';
 import { FileUnavailableError } from '@/adapters/filesystem/types';
-import { HttpError, type HttpProblem } from '@/adapters/http/types';
+import { HttpError, isSuccess, problemOfStatus, type HttpProblem } from '@/adapters/http/types';
 import { formKey, META_KEYS } from '@/core/dict-pack';
 import {
   buildLookupCandidates,
@@ -166,7 +166,7 @@ export class DictionaryService {
     const name = fileNameOf(url);
     return this.import(name, async () => {
       try {
-        await getAdapters().http.download(url, INCOMING, onProgress);
+        await getAdapters().http.download({ url }, INCOMING, onProgress);
       } catch (error) {
         throw new ImportError(error instanceof HttpError ? error.reason : 'not-saved');
       }
@@ -209,8 +209,11 @@ export class DictionaryService {
     const urlsOf = (packs: readonly CatalogPack[]) => packs.map(({ files }) => files[0]?.url);
     const known = urlsOf(DICTIONARY_CATALOG);
     const loading = getAdapters()
-      .http.get(FREEDICT_LIST)
-      .then((json) => parseFreedictCatalog(JSON.parse(json)))
+      .http.get({ url: FREEDICT_LIST })
+      .then(({ status, body }) => {
+        if (!isSuccess(status)) throw new HttpError(problemOfStatus(status));
+        return parseFreedictCatalog(JSON.parse(body));
+      })
       // A newer version of a known one stays in the list, and is what gets installed then.
       .then((packs) => packs.filter((pack) => !urlsOf([pack]).some((url) => known.includes(url))));
     this.morePacks = loading;
@@ -335,7 +338,7 @@ export class DictionaryService {
           const fraction = Math.min(1, (before + received) / total);
           onProgress({ phase: 'downloading', fraction });
         };
-        await http.download(url, path, report, signal);
+        await http.download({ url }, path, report, signal);
         files.push(await fileSystem.readFileBytes(path, appStorage()));
       } catch (error) {
         throw error instanceof HttpError ? new ImportError(error.reason) : error;

@@ -1,5 +1,6 @@
 import { createQueue } from '@/core/queue';
 import { toBookFile } from '@/services/library-service';
+import { syncPending } from '@/services/jellyfin-service';
 import { onAppShown, onLaunchFile, type LaunchFile } from '@/services/system-service';
 import { useExplorerStore } from './explorer-store';
 import { useLibraryStore } from './library-store';
@@ -35,18 +36,21 @@ export function openLaunchFile({ name, path, storageKind }: LaunchFile): Promise
 }
 
 /**
- * Reacts to what happens outside of the app: files that are opened with it, and folders that may
- * have new books. Returns a function that stops.
+ * Reacts to what happens outside of the app: files that are opened with it, folders that may have
+ * new books, and servers that can be reached again. Returns a function that stops.
  */
 export function watchDevice(): () => void {
-  const { scanQuietly } = useExplorerStore.getState();
+  const catchUp = () => {
+    void useExplorerStore.getState().scanQuietly();
+    void syncPending();
+  };
   const listening = [
     // First, so that nobody waits for a scan.
     onLaunchFile((file) => void openLaunchFile(file)).then((stop) => {
-      void scanQuietly();
+      catchUp();
       return stop;
     }),
-    onAppShown(() => void scanQuietly()),
+    onAppShown(catchUp),
   ];
   return () => {
     for (const stopped of listening) {

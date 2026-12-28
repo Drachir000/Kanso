@@ -65,8 +65,16 @@ export const testConnection = (settings: TranslationSettings): Promise<InAppTran
 
 function problemOf(error: unknown): TranslationProblem {
   if (error instanceof TranslationError) return error.problem;
-  // A server without the expected address answers, so this never comes from a translation.
-  if (error instanceof HttpError && error.reason !== 'not-found') return error.reason;
+  if (error instanceof HttpError) {
+    // The other reasons are only for files. Here, the status is a part of the answer.
+    switch (error.reason) {
+      case 'unreachable':
+      case 'blocked':
+      case 'timeout':
+      case 'no-local-access':
+        return error.reason;
+    }
+  }
   // Everything else is a mistake in this app. Its message could contain the request.
   console.error('Could not translate, for an unexpected reason');
   return 'unexpected-answer';
